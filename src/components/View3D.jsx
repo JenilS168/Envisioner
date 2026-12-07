@@ -3,7 +3,7 @@ import { Canvas, useThree, useFrame } from '@react-three/fiber';
 import { OrbitControls, Grid } from '@react-three/drei';
 import * as THREE from 'three';
 import { FURNITURE_CATALOG, furnitureFootprint, checkFurnitureOverlap, checkFurnitureWallOverlap } from '../utils/furniture';
-import { findClosedLoops, computePolygonOverhang, computeSupportFraction, pointInPolygon } from '../utils/geometry';
+import { floorRoomLoops, computePolygonOverhang, computeSupportFraction, pointInPolygon } from '../utils/geometry';
 import { STAIR_CATALOG, getStairPolygons, getStairOutline } from '../utils/stairs';
 
 
@@ -1116,7 +1116,7 @@ function Stair3D({ stair, floorHeight, isSelected, isOverlapping, onClick }) {
         );
       }
     } else if (type === 'u_shape') {
-      const gap = 0.2;
+      const gap = stair.flightGap ?? 0.2;
       const f1Run = d/2;
       const f2Run = d/2;
       const N1 = Math.floor((N - 1) / 2);
@@ -1594,7 +1594,7 @@ export default function View3D({
   // Pre-compute closed loops for all floors when showing all
   const allFloorLoops = useMemo(() => {
     if (!showAllFloors) return [];
-    return allFloors.map((floor) => findClosedLoops(floor.walls || []));
+    return allFloors.map((floor) => floorRoomLoops(floor));
   }, [showAllFloors, allFloors]);
 
   // ---------------------------------------------------------------------------
@@ -1612,7 +1612,7 @@ export default function View3D({
     if (!showAllFloors || allFloors.length < 2) return {};
 
     // Compute loops for every floor (self-contained so this memo is independent)
-    const loopsPerFloor = allFloors.map((f) => findClosedLoops(f.walls || []));
+    const loopsPerFloor = allFloors.map((f) => floorRoomLoops(f));
     const result = {};
 
     for (let upperIdx = 1; upperIdx < allFloors.length; upperIdx++) {

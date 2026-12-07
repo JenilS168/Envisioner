@@ -9,8 +9,9 @@ import DebugPanel from './components/DebugPanel';
 import LandingPage from './components/LandingPage';
 import StatusBar from './components/StatusBar';
 import TemplateGuideDrawer from './components/TemplateGuideDrawer';
+import AiConvertModal from './components/AiConvertModal';
 import useHistory from './hooks/useHistory';
-import { findClosedLoops } from './utils/geometry';
+import { floorRoomLoops, findClosedLoops } from './utils/geometry';
 import { FURNITURE_CATALOG } from './utils/furniture';
 import {
   DEFAULT_MATERIALS,
@@ -54,6 +55,7 @@ const INITIAL_DESIGN = migrateToFloors(null); // { floors: [{ id:'floor-0', labe
 // pushState(newDesign) directly — unchanged.
 // ---------------------------------------------------------------------------
 function App() {
+  const [showAiModal, setShowAiModal] = useState(false);
   // ---- History-managed design state ----
   const {
     state: design,
@@ -194,7 +196,7 @@ function App() {
   const stairs    = activeFloor?.stairs    || [];
 
   // Compute closed loops from the active floor's walls
-  const closedLoops = useMemo(() => findClosedLoops(walls), [walls]);
+  const closedLoops = useMemo(() => floorRoomLoops(activeFloor), [activeFloor]);
 
   // ---- Below-floor data: the floor directly beneath the active one ----
   const activeFloorIndex = useMemo(
@@ -207,7 +209,7 @@ function App() {
   );
   const belowFloorWalls = belowFloor?.walls || [];
   const belowFloorLoops = useMemo(
-    () => (belowFloor ? findClosedLoops(belowFloor.walls || []) : []),
+    () => (belowFloor ? floorRoomLoops(belowFloor) : []),
     [belowFloor]
   );
 
@@ -234,7 +236,7 @@ function App() {
     // ---- Gate: block if the current top floor has any pitched (non-flat) roof ----
     const topFloor = floors[floors.length - 1];
     if (topFloor) {
-      const topLoops = findClosedLoops(topFloor.walls || []);
+      const topLoops = floorRoomLoops(topFloor);
       const topRooms = topFloor.rooms || [];
       const pitchedRoom = topLoops.reduce((found, loop) => {
         if (found) return found;
@@ -474,6 +476,46 @@ function App() {
   const handleToggleGuide = useCallback(() => {
     setIsGuideOpen((prev) => !prev);
   }, []);
+
+  const handleAiGenerateProject = useCallback(({ design: newDesign, projectName: newName }) => {
+    // Normalise through the project pipeline to fill in any missing fields
+    let loadedDesign;
+    try {
+      const rawProject = {
+        schemaVersion: 1,
+        projectId:     `ai-${Date.now()}`,
+        projectName:   newName || 'AI Floor Plan',
+        units:         'meters',
+        floors:        newDesign.floors || [],
+        settings:      {},
+        metadata:      { createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
+      };
+      const { project } = normaliseProject(rawProject);
+      loadedDesign = projectToDesign(project);
+    } catch {
+      // If normalisation fails, use the design as-is
+      loadedDesign = newDesign;
+    }
+
+    // Atomic push — the entire AI conversion is ONE undo entry
+    pushState(loadedDesign);
+
+    // Update metadata
+    const pName = newName || 'AI Floor Plan';
+    setProjectName(pName);
+    setProjectMeta({ projectName: pName });
+    setActiveFloorId(loadedDesign.floors?.[0]?.id || 'floor-0');
+    setSelectedId(null);
+    setMode('wall');
+    setIsGuideOpen(false);
+    setShowAllFloors(false);
+    setCanvas2dCenterTrigger((n) => n + 1); // auto-fit 2D canvas
+
+    // Close modal and navigate to studio
+    setShowAiModal(false);
+    setCurrentView('studio');
+
+  }, [pushState]);
 
   /** Update the project name */
   const handleProjectNameChange = useCallback((name) => {
@@ -1083,6 +1125,7 @@ function App() {
         isDirty={isDirty}
         guideActive={isGuideOpen && activeTemplateGuide !== null}
         onToggleGuide={handleToggleGuide}
+        onAiConvert={() => setShowAiModal(true)}
       />
 
       <Toolbar mode={mode} onModeChange={setMode} />
@@ -1345,6 +1388,7 @@ function App() {
             onClose={handleCloseGuide}
           />
         )}
+        {showAiModal && <AiConvertModal onClose={() => setShowAiModal(false)} onGenerateProject={handleAiGenerateProject} />}
       </main>
     </div>
   );

@@ -97,6 +97,13 @@ function pointOnSegmentT(vertices, pIdx, u, v, tolerance) {
  * @param {number} tolerance - Snapping distance in meters (default 0.15m)
  * @returns {Array} Array of closed loop objects: [{ points: [{x,y},...], area: number, bounds: object }]
  */
+export function floorRoomLoops(floor) {
+  const loops = findClosedLoops(floor?.walls || []);
+  if (!floor?.excludedRoomIds?.length) return loops;
+  const excluded = new Set(floor.excludedRoomIds);
+  return loops.filter(loop => !excluded.has(loop.id));
+}
+
 export function findClosedLoops(walls, tolerance = 0.15) {
   if (!walls || walls.length < 3) return [];
 
@@ -154,6 +161,10 @@ export function findClosedLoops(walls, tolerance = 0.15) {
     const { u, v, wallId } = edges[i];
     adj[u].push({ to: v, edgeIdx: i, wallId });
     adj[v].push({ to: u, edgeIdx: i, wallId });
+  }
+
+  if (walls.some(wall => wall.source === 'floor-plan-ml')) {
+    return traceImportedRooms(vertices, adj);
   }
 
   // 3. Find simple cycles using bounded DFS.
@@ -252,6 +263,58 @@ export function findClosedLoops(walls, tolerance = 0.15) {
   }
 
   return uniqueLoops;
+}
+
+// Segmented image walls may have dozens of junctions around one open-plan room.
+// Walk the bounded faces of the already split planar graph, once per directed edge.
+function traceImportedRooms(vertices, adjacency) {
+  const firstVisit = Array(vertices.length).fill(-1);
+  const low = Array(vertices.length);
+  const bridges = new Set();
+  let clock = 0;
+  function visit(vertex, parentEdge) {
+    firstVisit[vertex] = low[vertex] = clock++;
+    for (const { to, edgeIdx } of adjacency[vertex]) {
+      if (edgeIdx === parentEdge) continue;
+      if (firstVisit[to] === -1) {
+        visit(to, edgeIdx);
+        low[vertex] = Math.min(low[vertex], low[to]);
+        if (low[to] > firstVisit[vertex]) bridges.add(edgeIdx);
+      } else {
+        low[vertex] = Math.min(low[vertex], firstVisit[to]);
+      }
+    }
+  }
+  vertices.forEach((_, i) => { if (firstVisit[i] === -1) visit(i, -1); });
+  const rings = adjacency.map((edges, i) => {
+    const origin = vertices[i];
+    const angle = to => Math.atan2(vertices[to].y-origin.y, vertices[to].x-origin.x);
+    return edges.filter(e => !bridges.has(e.edgeIdx)).sort((a,b) => angle(a.to)-angle(b.to));
+  });
+  const seen = new Set();
+  const rooms = [];
+  for (const [i, ring] of rings.entries()) {
+    for (const start of ring) {
+      if (seen.has(start)) continue;
+      let edge = start, from = i;
+      const points = [], ids = [];
+      do {
+        seen.add(edge);
+        points.push(vertices[from]);
+        ids.push(edge.wallId);
+        from = edge.to;
+        const nextRing = rings[from];
+        const back = nextRing.findIndex(other => other.edgeIdx === edge.edgeIdx);
+        edge = nextRing[(back + nextRing.length - 1) % nextRing.length];
+      } while (!seen.has(edge));
+      const area = computeSignedArea(points);
+      if (edge === start && area >= 0.2) {
+        rooms.push({ id: ids.sort().join(','), points, area: Math.round(area*100)/100,
+          bounds: computePolygonBounds(points) });
+      }
+    }
+  }
+  return rooms;
 }
 
 export const GEOMETRY_EPSILON = 1e-6;

@@ -1,0 +1,44 @@
+{
+  "control": {
+    "wall_samples_within_4px": 1007,
+    "wall_samples": 1007,
+    "matched_wall_angle_p95_degrees": 0.0,
+    "marked_junctions": 11,
+    "junctions_connected_within_5px": 11,
+    "doors": {
+      "marked": 5,
+      "matched": 5,
+      "center_errors_px": [
+        1.26,
+        1.25,
+        1.83,
+        0.75,
+        0.45
+      ]
+    },
+    "windows": {
+      "marked": 10,
+      "matched": 10,
+      "center_errors_px": [
+        2.1,
+        2.08,
+        1.95,
+        1.95,
+        1.99,
+        1.97,
+        1.96,
+        2.5,
+        1.38,
+        1.73
+      ]
+    }
+  },
+  "passage_bedroom_doors": {
+    "marked": 2,
+    "matched": 2,
+    "center_errors_px": [
+      0.5,
+      1.0
+    ]
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "note": "Image fixture manifest for Module 2 evaluation",
+  "created": "2026-10-27",
+  "fixtures": [
+    {
+      "id": "plan_a",
+      "filename": "plan_a_colored_residential.jpg",
+      "original_name": "media_1793019526758.jpg",
+      "dimensions": "514x612",
+      "file_size_bytes": 51397,
+      "style": "Colored residential plan with thick red walls, cyan dimension lines/text, stair treads",
+      "features": ["thick_filled_walls", "dimension_text", "room_labels", "stairs", "imperial_units"],
+      "evaluation_role": "Primary regression target — colored style",
+      "is_original_resolution": true,
+      "notes": "This is a relatively small JPEG. May have compression artifacts."
+    }
+  ],
+  "missing_fixtures": [
+    {
+      "id": "plan_b",
+      "intended_style": "Black-and-white double-line plan",
+      "status": "NOT_AVAILABLE — user mentioned reattaching three styles but only one source plan image was found in the upload directory. The second uploaded image (media_1793019538584.jpg) is a screenshot of the failed conversion output, not a source plan."
+    },
+    {
+      "id": "plan_c",
+      "intended_style": "Detailed architectural drawing with furniture and annotations",
+      "status": "NOT_AVAILABLE — not found in uploaded images."
+    }
+  ],
+  "action_required": "User needs to re-upload plan_b (B&W double-line) and plan_c (detailed architectural) images. Inference will run on plan_a only until additional images are provided."
+}

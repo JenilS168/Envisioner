@@ -1,0 +1,983 @@
+"""
+server.py — Local HTTP inference server for the CubiCasa5K floor-plan ML pipeline.
+
+Endpoints
+---------
+  GET  /health   → {"status":"ready", ...}
+  POST /convert  → multipart/form-data, field "image" (PNG/JPEG/WEBP ≤ 15 MB)
+                 → JSON result with wall segments, room/icon segmentation, timings
+
+Usage
+-----
+  python ml/server.py
+  python ml/server.py --checkpoint ml/model_best_val_loss_var.pkl --device auto --port 7437
+
+Dependencies: Python stdlib + torch, numpy, Pillow, opencv-python, scipy
+"""
+
+from __future__ import annotations
+
+import argparse
+import cgi
+import io
+import json
+import math
+import os
+import secrets
+import shutil
+import signal
+import socket
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+# ---------------------------------------------------------------------------
+# Ensure the ml/ directory is on the path so hg_furukawa_original_raw is found
+# ---------------------------------------------------------------------------
+_SCRIPT_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(_SCRIPT_DIR))
+
+import cv2
+import numpy as np
+import torch
+from PIL import Image
+
+from hg_furukawa_original_raw import hg_furukawa_original
+from structural_lines import host_lines, supported_bridges, supported_tips
+from furniture_detection import detect_furniture, merge_suggestions
+from cad_furniture import paper_rgb, production_model, suggestions
+from stair_detection import detect_stairs
+from symbol_model import classifier
+from opening_alignment import align_openings
+from printed_spans import printed_spans
+from wall_alignment import straighten
+from dense_symbols import filters as dense_filters, overlaps
+from preprocessing import normalize_rgb
+from wallgraph import (
+    build_wall_graph,
+    extract_opening_candidates,
+    group_opening_candidates,
+    icon_class_names as _icon_class_names,
+    GraphStats,
+)
+
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
+
+MAX_IMAGE_BYTES = 15 * 1024 * 1024          # 15 MB
+MAX_IMAGE_DIM   = 8000                       # pixels per side
+TARGET_SIZE     = 512                        # resize-to-fit box
+PAD_MULTIPLE    = 32
+NUM_HEATMAPS    = 21
+NUM_ROOMS       = 12
+NUM_ICONS       = 11
+CHECKPOINT_NAME = "model_best_val_loss_var.pkl"
+
+ROOM_CLASSES = [
+    "Background", "Outdoor", "Wall", "Kitchen", "Living Room",
+    "Bedroom", "Bath", "Hallway", "Railing", "Storage", "Garage", "Other rooms",
+]
+ICON_CLASSES = _icon_class_names()   # verified CubiCasa5K: Empty,Window,Door,Closet,...
+
+ALLOWED_ORIGINS = {
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+}
+
+SCHEMA_VERSION = "1.0"
+
+# ---------------------------------------------------------------------------
+# Global state (set by main() before the server starts)
+# ---------------------------------------------------------------------------
+_model: hg_furukawa_original | None = None
+_device: torch.device | None = None
+_checkpoint_path: str = ""
+_inference_lock = threading.Semaphore(1)
+
+
+# ===========================================================================
+# Zhang-Suen thinning (pure NumPy, inlined from extract_walls.py)
+# ===========================================================================
+
+def _zs_step(img: np.ndarray, step: int) -> np.ndarray:
+    """Single pass of Zhang-Suen thinning. Returns boolean removal mask."""
+    P2 = np.roll(img, -1, axis=0)                            # North
+    P3 = np.roll(np.roll(img, -1, axis=0), -1, axis=1)      # NE
+    P4 = np.roll(img, -1, axis=1)                            # East
+    P5 = np.roll(np.roll(img,  1, axis=0), -1, axis=1)      # SE
+    P6 = np.roll(img,  1, axis=0)                            # South
+    P7 = np.roll(np.roll(img,  1, axis=0),  1, axis=1)      # SW
+    P8 = np.roll(img,  1, axis=1)                            # West
+    P9 = np.roll(np.roll(img, -1, axis=0),  1, axis=1)      # NW
+
+    neighbours = [P2, P3, P4, P5, P6, P7, P8, P9]
+    N = sum(neighbours)
+
+    transitions = (
+        ((P2 == 0) & (P3 == 1)).astype(int) +
+        ((P3 == 0) & (P4 == 1)).astype(int) +
+        ((P4 == 0) & (P5 == 1)).astype(int) +
+        ((P5 == 0) & (P6 == 1)).astype(int) +
+        ((P6 == 0) & (P7 == 1)).astype(int) +
+        ((P7 == 0) & (P8 == 1)).astype(int) +
+        ((P8 == 0) & (P9 == 1)).astype(int) +
+        ((P9 == 0) & (P2 == 1)).astype(int)
+    )
+
+    cond_common = (img == 1) & (N >= 2) & (N <= 6) & (transitions == 1)
+
+    if step == 0:
+        cond = cond_common & (P2 * P4 * P6 == 0) & (P4 * P6 * P8 == 0)
+    else:
+        cond = cond_common & (P2 * P4 * P8 == 0) & (P2 * P6 * P8 == 0)
+
+    return cond
+
+
+def zhang_suen_thin(binary_mask: np.ndarray) -> np.ndarray:
+    """Thin a binary mask to a 1-pixel-wide skeleton. Returns uint8 (0 or 1)."""
+    img = (binary_mask > 0).astype(np.uint8)
+    prev = np.zeros_like(img)
+    for _ in range(500):
+        changed = False
+        for step in [0, 1]:
+            remove = _zs_step(img, step)
+            if remove.any():
+                img[remove] = 0
+                changed = True
+        if not changed or np.array_equal(img, prev):
+            break
+        prev = img.copy()
+    return img
+
+
+# ===========================================================================
+# Segment geometry helpers (inlined from extract_walls.py)
+# ===========================================================================
+
+def _seg_angle_deg(seg: list | tuple) -> float:
+    x1, y1, x2, y2 = seg[:4]
+    return math.degrees(math.atan2(y2 - y1, x2 - x1)) % 180
+
+
+def merge_collinear_segments(
+    segments: list,
+    angle_tol_deg: float = 5.0,
+    dist_tol_px: float = 4.0,
+) -> list:
+    """Group near-collinear segments and merge overlapping ones."""
+    if not segments:
+        return []
+
+    segs = np.array(segments, dtype=float)
+    merged: list = []
+    used = np.zeros(len(segs), dtype=bool)
+
+    for i in range(len(segs)):
+        if used[i]:
+            continue
+        a_i = _seg_angle_deg(segs[i])
+        group = [i]
+
+        for j in range(i + 1, len(segs)):
+            if used[j]:
+                continue
+            a_j = _seg_angle_deg(segs[j])
+            da = abs(a_i - a_j)
+            da = min(da, 180 - da)
+            if da > angle_tol_deg:
+                continue
+
+            mx1 = (segs[i][0] + segs[i][2]) / 2
+            my1 = (segs[i][1] + segs[i][3]) / 2
+            mx2 = (segs[j][0] + segs[j][2]) / 2
+            my2 = (segs[j][1] + segs[j][3]) / 2
+
+            if abs(a_i) < 45 or abs(a_i - 90) > 45:   # roughly horizontal
+                if abs(my1 - my2) > dist_tol_px:
+                    continue
+            else:                                        # roughly vertical
+                if abs(mx1 - mx2) > dist_tol_px:
+                    continue
+            group.append(j)
+
+        pts: list = []
+        for idx in group:
+            pts.append((segs[idx][0], segs[idx][1]))
+            pts.append((segs[idx][2], segs[idx][3]))
+            used[idx] = True
+
+        pts_arr = np.array(pts)
+        a_rad = math.radians(a_i)
+        dx, dy = math.cos(a_rad), math.sin(a_rad)
+        projections = pts_arr[:, 0] * dx + pts_arr[:, 1] * dy
+        min_idx = int(np.argmin(projections))
+        max_idx = int(np.argmax(projections))
+        merged.append([
+            round(pts_arr[min_idx, 0]), round(pts_arr[min_idx, 1]),
+            round(pts_arr[max_idx, 0]), round(pts_arr[max_idx, 1]),
+        ])
+
+    return merged
+
+
+def snap_hv(
+    segments: list,
+    h_tol_deg: float = 10.0,
+    v_tol_deg: float = 10.0,
+) -> tuple[list, list]:
+    """Snap segments to H/V grid. Returns (snapped, unsnapped)."""
+    snapped: list = []
+    unsnapped: list = []
+    for seg in segments:
+        x1, y1, x2, y2 = seg[:4]
+        angle = _seg_angle_deg(seg)
+        angle_norm = min(angle, 180 - angle)
+        if angle_norm <= h_tol_deg:
+            y_avg = round((y1 + y2) / 2)
+            snapped.append([int(x1), y_avg, int(x2), y_avg, "H"])
+        elif abs(angle_norm - 90) <= v_tol_deg:
+            x_avg = round((x1 + x2) / 2)
+            snapped.append([x_avg, int(y1), x_avg, int(y2), "V"])
+        else:
+            unsnapped.append([int(x1), int(y1), int(x2), int(y2), "D"])
+    return snapped, unsnapped
+
+
+# ===========================================================================
+# Preprocessing / postprocessing
+# ===========================================================================
+
+def preprocess(pil_image: Image.Image) -> tuple[torch.Tensor, dict]:
+    """
+    Resize to fit in TARGET_SIZE × TARGET_SIZE (preserving aspect ratio),
+    pad to a multiple of PAD_MULTIPLE, normalise RGB to [-1, 1].
+    Returns (tensor [1,3,H,W], scale_info dict).
+    """
+    orig_w, orig_h = pil_image.size
+    scale = TARGET_SIZE / max(orig_w, orig_h)
+    new_w = max(1, round(orig_w * scale))
+    new_h = max(1, round(orig_h * scale))
+
+    resized = pil_image.resize((new_w, new_h), Image.BILINEAR)
+
+    pad_w = math.ceil(new_w / PAD_MULTIPLE) * PAD_MULTIPLE
+    pad_h = math.ceil(new_h / PAD_MULTIPLE) * PAD_MULTIPLE
+
+    padded = Image.new("RGB", (pad_w, pad_h), (255, 255, 255))
+    padded.paste(resized, (0, 0))
+
+    tensor = torch.from_numpy(normalize_rgb(padded)).unsqueeze(0)
+
+    scale_info = {
+        "orig_w": orig_w, "orig_h": orig_h,
+        "new_w": new_w,   "new_h": new_h,
+        "scale": scale,
+    }
+    return tensor, scale_info
+
+
+def run_wall_extraction(room_seg: np.ndarray, scale: float, orig_w: int, orig_h: int, icon_seg=None, gray=None) -> dict:
+    """
+    Full wall-extraction pipeline at model-output resolution.
+    Returns a dict with counts and segment lists (both raw and graph-corrected).
+    """
+    WALL_CLASS = 2
+
+    # Wall mask
+    wall_mask = (room_seg == WALL_CLASS).astype(np.uint8)
+    wall_pixels = int(wall_mask.sum())
+    rh, rw = room_seg.shape
+
+    # Morphological close
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+    wall_closed = cv2.morphologyEx(wall_mask, cv2.MORPH_CLOSE, kernel, iterations=2)
+
+    # Zhang-Suen thinning
+    skeleton = zhang_suen_thin(wall_closed)
+    skel_pixels = int(skeleton.sum())
+
+    # HoughLinesP on skeleton (uint8 0/255)
+    skel_vis = (skeleton * 255).astype(np.uint8)
+    lines = cv2.HoughLinesP(
+        skel_vis,
+        rho=1.0,
+        theta=math.pi / 180,
+        threshold=10,
+        minLineLength=5.0,
+        maxLineGap=4.0,
+    )
+
+    raw_segs: list = []
+    if lines is not None:
+        lines_arr = lines.reshape(-1, 4)   # handle both (N,4) and (N,1,4)
+        for ln in lines_arr:
+            raw_segs.append(ln.tolist())
+
+    # ---- Raw merge (legacy, kept for diagnostics comparison) ----
+    merged_segs_legacy = merge_collinear_segments(raw_segs, angle_tol_deg=5.0, dist_tol_px=4.0)
+
+    # ---- Wall graph builder (canonical, topology-correct) ----
+    # Graph is built in PROCESSING-pixel space for accurate distance calculations.
+    # snap_px=10 handles typical HoughLinesP endpoint drift at 512-box resolution.
+    # T-junction snap uses same radius so T-corners are detected and split.
+    _vertices, graph_segs_proc, graph_stats = build_wall_graph(
+        host_lines(wall_mask, icon_seg, raw_segs, gray) if icon_seg is not None else raw_segs,
+        snap_px=7.0,
+        min_len_px=5.0,
+        t_junction_snap_px=7.0,
+    )
+
+    if icon_seg is not None:
+        bridges = supported_bridges(graph_segs_proc, wall_mask, icon_seg, gray)
+        if gray is not None:
+            bridges.extend(printed_spans(graph_segs_proc, gray))
+        kept = supported_tips(graph_segs_proc, gray, icon_seg) if gray is not None else graph_segs_proc
+        if bridges or len(kept) != len(graph_segs_proc):
+            segments = [s[:4] for s in kept] + bridges
+            _, graph_segs_proc, repaired = build_wall_graph(segments, snap_px=1.5, min_len_px=1.0)
+            graph_stats = graph_stats._replace(
+                vertices=repaired.vertices, edges=repaired.edges, degree_hist=repaired.degree_hist,
+                true_dangling=repaired.true_dangling,
+                splits_at_intersections=graph_stats.splits_at_intersections+repaired.splits_at_intersections,
+                splits_at_tjunctions=graph_stats.splits_at_tjunctions+repaired.splits_at_tjunctions,
+            )
+
+    # Back-project graph segments to original-image coordinates
+    graph_segs_orig: list[dict] = []
+    n_h = n_v = n_d = 0
+    for seg in straighten(graph_segs_proc):
+        x1p, y1p, x2p, y2p, orientation, length_proc = seg
+        # Back-project: orig_px = proc_px / scale
+        ox1 = max(0, min(orig_w - 1, round(x1p / scale)))
+        oy1 = max(0, min(orig_h - 1, round(y1p / scale)))
+        ox2 = max(0, min(orig_w - 1, round(x2p / scale)))
+        oy2 = max(0, min(orig_h - 1, round(y2p / scale)))
+        length_orig = round(math.hypot(ox2 - ox1, oy2 - oy1), 1)
+        graph_segs_orig.append({
+            "x1": ox1, "y1": oy1, "x2": ox2, "y2": oy2,
+            "orientation": orientation,
+            "length_px": length_orig,
+        })
+        if orientation == "H":
+            n_h += 1
+        elif orientation == "V":
+            n_v += 1
+        else:
+            n_d += 1
+
+    # Legacy snap/snap counts (for diagnostic comparison)
+    snapped_legacy, diag_legacy = snap_hv(merged_segs_legacy)
+    n_h_legacy = sum(1 for s in snapped_legacy if s[4] == "H")
+    n_v_legacy = sum(1 for s in snapped_legacy if s[4] == "V")
+
+    return {
+        "wall_pixels":          wall_pixels,
+        "wall_pct":             round(100 * wall_pixels / max(1, rh * rw), 2),
+        "skeleton_pixels":      skel_pixels,
+        "raw_hough_segments":   len(raw_segs),
+
+        # Legacy merge (kept for reference diagnostics)
+        "merged_segments":      len(merged_segs_legacy),
+        "h_segments":           n_h_legacy,
+        "v_segments":           n_v_legacy,
+        "diagonal_segments":    len(diag_legacy),
+
+        # Graph-corrected result (use this for wall creation)
+        "graph_segments":       len(graph_segs_orig),
+        "graph_h":              n_h,
+        "graph_v":              n_v,
+        "graph_d":              n_d,
+        "graph_vertices":       graph_stats.vertices,
+        "graph_edges":          graph_stats.edges,
+        "graph_true_dangling":  graph_stats.true_dangling,
+        "graph_splits_isect":   graph_stats.splits_at_intersections,
+        "graph_splits_tj":      graph_stats.splits_at_tjunctions,
+        "graph_degree_hist":    graph_stats.degree_hist,
+
+        # Segments
+        "segments":             graph_segs_orig,          # graph-corrected (primary)
+        "segments_raw_merged":  _build_legacy_seg_list(merged_segs_legacy, scale, orig_w, orig_h),
+    }
+
+
+# ===========================================================================
+# Core inference
+# ===========================================================================
+
+def _build_legacy_seg_list(merged_segs: list, scale: float, orig_w: int, orig_h: int) -> list[dict]:
+    """Back-project legacy merged segments to original coords (for diagnostics only)."""
+    result = []
+    snapped, diag = snap_hv(merged_segs)
+    for seg in snapped + diag:
+        x1, y1, x2, y2, orientation = seg
+        length = round(math.hypot(x2 - x1, y2 - y1), 1)
+        result.append({"x1": x1, "y1": y1, "x2": x2, "y2": y2,
+                        "orientation": orientation, "length_px": length})
+    return result
+
+def run_inference(image_bytes: bytes, filename: str) -> dict:
+    """Full preprocessing → inference → postprocessing pipeline."""
+    run_id = secrets.token_hex(12)
+    t_total_start = time.perf_counter()
+    warnings_list: list[str] = []
+
+    # --- Preprocess ---
+    t0 = time.perf_counter()
+    with Image.open(io.BytesIO(image_bytes)) as source:
+        pil_image = paper_rgb(source)
+    tensor, scale_info = preprocess(pil_image)
+    tensor = tensor.to(_device)
+    preprocess_ms = round((time.perf_counter() - t0) * 1000)
+
+    orig_w     = scale_info["orig_w"]
+    orig_h     = scale_info["orig_h"]
+    proc_w     = scale_info["new_w"]
+    proc_h     = scale_info["new_h"]
+    scale      = scale_info["scale"]
+
+    # --- Inference ---
+    t0 = time.perf_counter()
+    with _inference_lock:
+        with torch.no_grad():
+            output = _model(tensor)   # [1, 44, H_padded, W_padded]
+    inference_ms = round((time.perf_counter() - t0) * 1000)
+
+    # --- Decode predictions ---
+    t0 = time.perf_counter()
+    pred = output[0]                             # [44, H_padded, W_padded]
+    heatmaps     = pred[:NUM_HEATMAPS, :proc_h, :proc_w]      # already sigmoid
+    rooms_logits = pred[NUM_HEATMAPS:NUM_HEATMAPS + NUM_ROOMS, :proc_h, :proc_w]
+    icons_logits = pred[NUM_HEATMAPS + NUM_ROOMS:, :proc_h, :proc_w]
+
+    room_seg  = rooms_logits.argmax(dim=0).cpu().numpy()      # (proc_h, proc_w)
+    icon_seg  = icons_logits.argmax(dim=0).cpu().numpy()
+    heatmaps_np = heatmaps.cpu().numpy()                       # (21, proc_h, proc_w)
+
+    # Junction count at thr=0.3
+    junction_count = int((heatmaps_np.max(axis=0) > 0.3).sum())
+
+    # Room class activity
+    room_classes_active: list[str] = []
+    for i, name in enumerate(ROOM_CLASSES):
+        if int((room_seg == i).sum()) > 0:
+            room_classes_active.append(name)
+
+    # Style-mismatch warning: classes with low max softmax confidence
+    rooms_soft = torch.softmax(rooms_logits, dim=0).cpu().numpy()  # (12, H, W)
+    inactive_room_names: list[str] = []
+    for i, name in enumerate(ROOM_CLASSES):
+        if name in room_classes_active and name not in ("Background", "Wall"):
+            max_conf = float(rooms_soft[i].max())
+            if max_conf < 0.06:
+                inactive_room_names.append(name)
+    if inactive_room_names:
+        warnings_list.append(
+            f"Style mismatch: room classes {', '.join(inactive_room_names)} "
+            "not activated (max confidence < 0.06)"
+        )
+
+    # Opening counts (icon segmentation pixel-level) + spatial candidates
+    door_pixels   = int((icon_seg == 2).sum())
+    window_pixels = int((icon_seg == 1).sum())
+    opening_candidates_raw = extract_opening_candidates(icon_seg, scale, orig_w, orig_h, min_area_px=4)
+    opening_candidates_raw_count = len(opening_candidates_raw)
+    opening_candidates = group_opening_candidates(opening_candidates_raw, overlap_iou_thr=0.3)
+
+    # Wall extraction + graph building
+    gray = np.asarray(pil_image.convert("L").resize((proc_w, proc_h), Image.BILINEAR))
+    wall_data = run_wall_extraction(room_seg, scale, orig_w, orig_h, icon_seg, gray)
+
+    opening_candidates = align_openings(opening_candidates, wall_data["segments"], np.asarray(pil_image.convert("L")), scale)
+    furniture = merge_suggestions(detect_furniture(pil_image), suggestions(pil_image))
+    stairs = detect_stairs(pil_image)
+    for stair in stairs:
+        width, height = stair["width"], stair["run"]
+        if stair["rotation"] % 180:
+            width,height = height,width
+        footprint = dict(cx=stair["cx"], cy=stair["cy"], width=width, height=height)
+        box = stair.get("sourceBox")
+        if box:
+            footprint = dict(cx=box["x"]+box["width"]/2, cy=box["y"]+box["height"]/2,
+                             width=box["width"],height=box["height"])
+        for item in furniture:
+            if overlaps(footprint,item):
+                item["needs_review"] = True
+    extraction_ms = round((time.perf_counter() - t0) * 1000)
+    total_ms = round((time.perf_counter() - t_total_start) * 1000)
+
+    result = {
+        "schema_version": "1.1",
+        "run_id": run_id,
+        "provider": "Local ML (hg_furukawa_original)",
+        "model_checkpoint": Path(_checkpoint_path).name or CHECKPOINT_NAME,
+        "input": {
+            "filename": filename,
+            "original_width": orig_w,
+            "original_height": orig_h,
+            "processing_width": proc_w,
+            "processing_height": proc_h,
+            "scale": round(scale, 6),
+            "coord_convention": (
+                "segments_original_px are in ORIGINAL image pixels (graph-corrected). "
+                "Back-project formula: orig_pixel = proc_pixel / scale"
+            ),
+        },
+        "timings": {
+            "preprocess_ms": preprocess_ms,
+            "inference_ms":  inference_ms,
+            "extraction_ms": extraction_ms,
+            "total_ms":      total_ms,
+        },
+        "counts": {
+            "wall_pixels":                wall_data["wall_pixels"],
+            "wall_pct":                   wall_data["wall_pct"],
+            "skeleton_pixels":            wall_data["skeleton_pixels"],
+            "raw_hough_segments":         wall_data["raw_hough_segments"],
+            # Legacy merge (for reference comparison)
+            "merged_segments":            wall_data["merged_segments"],
+            "h_segments":                 wall_data["h_segments"],
+            "v_segments":                 wall_data["v_segments"],
+            "diagonal_segments":          wall_data["diagonal_segments"],
+            # Graph-corrected counts (what the adapter should use)
+            "graph_segments":             wall_data["graph_segments"],
+            "graph_h":                    wall_data["graph_h"],
+            "graph_v":                    wall_data["graph_v"],
+            "graph_d":                    wall_data["graph_d"],
+            "graph_vertices":             wall_data["graph_vertices"],
+            "graph_edges":                wall_data["graph_edges"],
+            "graph_true_dangling":        wall_data["graph_true_dangling"],
+            "graph_splits_intersections": wall_data["graph_splits_isect"],
+            "graph_splits_tjunctions":    wall_data["graph_splits_tj"],
+            "graph_degree_hist":          wall_data["graph_degree_hist"],
+            # Other
+            "junction_local_maxima_thr03": junction_count,
+            "room_classes_active":        room_classes_active,
+            "opening_candidates_count":   len(opening_candidates),
+            "opening_candidates_before_grouping": opening_candidates_raw_count,
+            "opening_candidates_ambiguous": sum(1 for c in opening_candidates if c.get("ambiguous", False)),
+        },
+        # Graph-corrected segments (primary — use these for wall creation)
+        "segments_original_px": wall_data["segments"],
+        # Legacy merged segments (secondary — for diagnostic comparison only)
+        "segments_raw_merged_px": wall_data.get("segments_raw_merged", []),
+        # Spatial opening candidates from icon segmentation
+        "opening_candidates": opening_candidates,
+        "furniture_candidates": furniture,
+        "stair_candidates": stairs,
+        "room_segmentation": {
+            "class_names": ROOM_CLASSES,
+            "note": (
+                "argmax of room logits at model output resolution. "
+                "Use scale to map to original pixels."
+            ),
+        },
+        "icon_segmentation": {
+            "class_names": ICON_CLASSES,
+            "note": (
+                "argmax of icon logits at model output resolution. "
+                "Verified CubiCasa5K classes: "
+                "0=Empty, 1=Window, 2=Door, 3=Closet, 4=Electrical Appliance, "
+                "5=Toilet, 6=Sink, 7=Sauna Bench, 8=Fireplace, 9=Bathtub, 10=Chimney."
+            ),
+        },
+        "opening_evidence": {
+            "door_pixels":   door_pixels,
+            "window_pixels": window_pixels,
+            "note":          "Pixel counts from icon argmax. Use opening_candidates for spatial placement.",
+        },
+        "warnings": warnings_list,
+        "limitations": [
+            "Opening host-wall assignment is done client-side (nearest wall heuristic).",
+            "Room polygon reconstruction uses client-side findClosedLoops on the wall graph.",
+            "Wall graph connectivity is validated by graph builder but may still have open ends in complex plans.",
+        ],
+    }
+    return result
+
+
+# ===========================================================================
+# HTTP Handler
+# ===========================================================================
+
+class _Handler(BaseHTTPRequestHandler):
+    """Minimal HTTP/1.1 request handler — no Flask/FastAPI dependency."""
+
+    # Silence default access log to keep terminal readable; remove to restore.
+    def log_message(self, fmt: str, *args: object) -> None:
+        pass
+
+    # ------------------------------------------------------------------
+    # CORS helpers
+    # ------------------------------------------------------------------
+
+    def _origin(self) -> str:
+        return self.headers.get("Origin", "")
+
+    def _add_cors(self) -> None:
+        origin = self._origin()
+        if origin in ALLOWED_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header(
+            "Access-Control-Allow-Headers",
+            "Content-Type, Content-Disposition",
+        )
+        self.send_header("Access-Control-Max-Age", "3600")
+
+    def _reject_origin(self) -> bool:
+        """Return True (and send 403) when Origin is non-empty and not allowed."""
+        origin = self._origin()
+        if origin and origin not in ALLOWED_ORIGINS:
+            self._send_json({"error": "Origin not allowed"}, 403)
+            return True
+        return False
+
+    # ------------------------------------------------------------------
+    # Response helpers
+    # ------------------------------------------------------------------
+
+    def _send_json(self, obj: dict, status: int = 200) -> None:
+        body = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self._add_cors()
+        self.end_headers()
+        self.wfile.write(body)
+
+    # ------------------------------------------------------------------
+    # Routing
+    # ------------------------------------------------------------------
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(204)
+        self._add_cors()
+        self.end_headers()
+
+    def do_GET(self) -> None:
+        if self._reject_origin():
+            return
+        if self.path == "/health":
+            self._handle_health()
+        else:
+            self._send_json({"error": "Not found"}, 404)
+
+    def do_POST(self) -> None:
+        if self._reject_origin():
+            return
+        if self.path == "/convert":
+            self._handle_convert()
+        else:
+            self._send_json({"error": "Not found"}, 404)
+
+    # ------------------------------------------------------------------
+    # GET /health
+    # ------------------------------------------------------------------
+
+    def _handle_health(self) -> None:
+        device_name = str(_device)
+        if _device is not None and _device.type == "cuda":
+            try:
+                gpu_name = torch.cuda.get_device_name(_device)
+                device_name = f"cuda ({gpu_name})"
+            except Exception:
+                device_name = "cuda"
+        self._send_json({
+            "status": "ready",
+            "pipeline_version": "plan-symbols-5",
+            "model": "hg_furukawa_original",
+            "checkpoint": Path(_checkpoint_path).name or CHECKPOINT_NAME,
+            "device": device_name,
+        })
+
+    # ------------------------------------------------------------------
+    # POST /convert
+    # ------------------------------------------------------------------
+
+    def _handle_convert(self) -> None:
+        run_id = secrets.token_hex(12)
+
+        # --- Check Content-Length early ---
+        content_length_hdr = self.headers.get("Content-Length", "")
+        if content_length_hdr:
+            try:
+                cl = int(content_length_hdr)
+                if cl > MAX_IMAGE_BYTES + 65536:  # 15 MB + generous header headroom
+                    self._send_json(
+                        {"error": "Request body too large (max 15 MB image)", "run_id": run_id},
+                        400,
+                    )
+                    return
+            except ValueError:
+                pass
+
+        # --- Parse multipart/form-data ---
+        content_type_hdr = self.headers.get("Content-Type", "")
+        if not content_type_hdr.startswith("multipart/form-data"):
+            self._send_json(
+                {"error": "Expected multipart/form-data", "run_id": run_id}, 400
+            )
+            return
+
+        # cgi.FieldStorage reads from rfile; wrap headers
+        environ = {
+            "REQUEST_METHOD": "POST",
+            "CONTENT_TYPE": content_type_hdr,
+        }
+        try:
+            form = cgi.FieldStorage(
+                fp=self.rfile,
+                headers=self.headers,
+                environ=environ,
+            )
+        except Exception as exc:
+            self._send_json(
+                {"error": f"Failed to parse multipart body: {exc}", "run_id": run_id}, 400
+            )
+            return
+
+        if "image" not in form:
+            self._send_json(
+                {"error": "Missing 'image' field in multipart form", "run_id": run_id}, 400
+            )
+            return
+
+        field = form["image"]
+        filename = getattr(field, "filename", None) or "upload"
+
+        # Validate Content-Type of the part
+        part_ct = field.headers.get("Content-Type", "") if field.headers else ""
+        if part_ct and not part_ct.startswith("image/"):
+            self._send_json(
+                {"error": f"Unsupported image Content-Type: {part_ct}", "run_id": run_id}, 400
+            )
+            return
+
+        image_bytes = field.file.read()
+
+        # Size check
+        if len(image_bytes) > MAX_IMAGE_BYTES:
+            self._send_json(
+                {"error": f"Image too large: {len(image_bytes)} bytes (max {MAX_IMAGE_BYTES})", "run_id": run_id},
+                400,
+            )
+            return
+
+        if len(image_bytes) == 0:
+            self._send_json({"error": "Empty image file", "run_id": run_id}, 400)
+            return
+
+        # Decode and dimension check (use a temp file to satisfy PIL)
+        tmpdir = tempfile.mkdtemp(prefix="ml_server_")
+        try:
+            try:
+                pil_check = Image.open(io.BytesIO(image_bytes))
+                w, h = pil_check.size
+            except Exception as exc:
+                self._send_json(
+                    {"error": f"Cannot decode image: {exc}", "run_id": run_id}, 400
+                )
+                return
+
+            if w > MAX_IMAGE_DIM or h > MAX_IMAGE_DIM:
+                self._send_json(
+                    {
+                        "error": (
+                            f"Image dimensions {w}×{h} exceed maximum "
+                            f"{MAX_IMAGE_DIM}×{MAX_IMAGE_DIM}"
+                        ),
+                        "run_id": run_id,
+                    },
+                    400,
+                )
+                return
+
+            # --- Run inference ---
+            try:
+                result = run_inference(image_bytes, filename)
+            except Exception as exc:
+                import traceback
+                traceback.print_exc()
+                self._send_json(
+                    {"error": f"Inference error: {exc}", "run_id": run_id}, 500
+                )
+                return
+
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+        self._send_json(result, 200)
+
+
+# ===========================================================================
+# Model loading
+# ===========================================================================
+
+def load_model(checkpoint_path: str, device: torch.device) -> hg_furukawa_original:
+    print(f"[ML Server] Loading model from {checkpoint_path} ...")
+    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+
+    # State dict may be nested (smoke_test uses 'model_state'; spec allows 'model_state_dict')
+    if isinstance(checkpoint, dict):
+        state_dict = (
+            checkpoint.get("model_state_dict")
+            or checkpoint.get("model_state")
+            or checkpoint
+        )
+    else:
+        state_dict = checkpoint
+
+    # Infer n_classes from checkpoint
+    n_classes = state_dict["conv4_.bias"].shape[0]
+
+    model = hg_furukawa_original(n_classes=n_classes)
+    model.load_state_dict(state_dict, strict=True)
+    model.to(device)
+    model.eval()
+
+    n_params = sum(p.numel() for p in model.parameters())
+    print(f"[ML Server] Loaded {n_params:,} parameters (strict=True, no missing/unexpected keys)")
+    return model
+
+
+# ===========================================================================
+# Server lifecycle
+# ===========================================================================
+
+class _StoppableHTTPServer(HTTPServer):
+    """HTTPServer with a clean shutdown flag."""
+
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._stop_event = threading.Event()
+
+    def serve_until_stopped(self) -> None:
+        self.socket.settimeout(1.0)
+        while not self._stop_event.is_set():
+            try:
+                self.handle_request()
+            except OSError:
+                pass
+
+    def stop(self) -> None:
+        self._stop_event.set()
+
+
+def _resolve_checkpoint(path: str) -> Path:
+    """Resolve checkpoint path: absolute or relative to CWD or script dir."""
+    p = Path(path)
+    if p.is_absolute() and p.exists():
+        return p
+    if p.exists():
+        return p.resolve()
+    alt = _SCRIPT_DIR / p
+    if alt.exists():
+        return alt.resolve()
+    raise FileNotFoundError(f"Checkpoint not found: {path}")
+
+
+def main() -> None:
+    global _model, _device, _checkpoint_path
+
+    parser = argparse.ArgumentParser(
+        description="CubiCasa5K Local ML Inference Server"
+    )
+    parser.add_argument(
+        "--checkpoint",
+        default=str(_SCRIPT_DIR / "models" / "envisioner_review.pkl"),
+        help="Path to .pkl checkpoint file",
+    )
+    parser.add_argument(
+        "--device",
+        default="auto",
+        choices=["auto", "cuda", "cpu"],
+        help="Compute device (default: auto)",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=7437,
+        help="Port to listen on (default: 7437)",
+    )
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Host/bind address (default: 127.0.0.1)",
+    )
+    args = parser.parse_args()
+
+    # --- Resolve device ---
+    if args.device == "auto":
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    else:
+        device = torch.device(args.device)
+    _device = device
+
+    # --- Resolve checkpoint ---
+    try:
+        ckpt_path = _resolve_checkpoint(args.checkpoint)
+    except FileNotFoundError as exc:
+        print(f"[ML Server] ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)
+    _checkpoint_path = str(ckpt_path)
+
+    # --- Load model ---
+    try:
+        _model = load_model(_checkpoint_path, device)
+        classifier()
+        dense_filters()
+        production_model()
+    except Exception as exc:
+        import traceback
+        print(f"[ML Server] ERROR loading model: {exc}", file=sys.stderr)
+        traceback.print_exc()
+        sys.exit(1)
+
+    # --- Device label for banner ---
+    device_label = str(device)
+    if device.type == "cuda":
+        try:
+            gpu_name = torch.cuda.get_device_name(device)
+            device_label = f"cuda ({gpu_name})"
+        except Exception:
+            device_label = "cuda"
+
+    print(f"[ML Server] Model loaded. Device: {device_label}")
+    print(f"[ML Server] Listening on http://{args.host}:{args.port}")
+    print(
+        f"[ML Server] Allowed origins: "
+        + ", ".join(sorted(ALLOWED_ORIGINS))
+    )
+
+    # --- Start server ---
+    server = _StoppableHTTPServer((args.host, args.port), _Handler)
+
+    def _shutdown(sig, frame):
+        print("\n[ML Server] Shutting down gracefully...")
+        server.stop()
+
+    signal.signal(signal.SIGINT,  _shutdown)
+    signal.signal(signal.SIGTERM, _shutdown)
+
+    try:
+        server.serve_until_stopped()
+    finally:
+        server.server_close()
+        print("[ML Server] Stopped.")
+
+
+if __name__ == "__main__":
+    main()

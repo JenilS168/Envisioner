@@ -1,0 +1,140 @@
+"""Straight host-wall centerlines supported by wall and opening predictions."""
+import cv2
+import numpy as np
+
+
+def host_lines(wall_mask, icons, raw, gray=None):
+    # A supported doorway can be part of a host wall even when ink is absent.
+    structure = (wall_mask | (icons == 1) | (icons == 2)).astype(np.uint8)
+    axes = []
+    for vertical in (False, True):
+        mask = np.ascontiguousarray(structure.T if vertical else structure)
+        closed = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((1,7),np.uint8))
+        # Keep a long strip of printed wall through local holes in the prediction.
+        # Bright furniture and isolated text rarely have wall support along a strip.
+        if gray is not None:
+            ink = ((gray.T if vertical else gray) < 165).astype(np.uint8)
+            printed = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1,19),np.uint8))
+            supported = cv2.dilate(mask, np.ones((5,17),np.uint8))
+            closed |= printed & supported
+        closed = cv2.morphologyEx(closed, cv2.MORPH_CLOSE, np.ones((1,11),np.uint8))
+        runs = cv2.morphologyEx(closed, cv2.MORPH_OPEN, np.ones((1,23),np.uint8))
+        _, labels, stats, _ = cv2.connectedComponentsWithStats(runs, connectivity=4)
+        walls = wall_mask.T if vertical else wall_mask
+        for idx,(x,y,w,h,area) in enumerate(stats[1:],1):
+            if w < max(14, 3*h) or h > 15:
+                continue
+            pixels = labels[y:y+h,x:x+w] == idx
+            if (walls[y:y+h,x:x+w]*pixels).sum() < area*.32:
+                continue
+            center = y + int(np.median(np.where(pixels)[0]).round())
+            axes.append((vertical, center, x, x+w-1))
+    # Consolidate adjacent runs along the same wall before graph snapping.
+    merged = []
+    for vertical, c, lo, hi in sorted(axes):
+        for i,(axis,center,a,b) in enumerate(merged):
+            if vertical == axis and abs(c-center)<=3 and max(a,lo)<=min(b,hi)+6:
+                merged[i] = (axis,round((center*(b-a)+c*(hi-lo))/(b-a+hi-lo)),min(a,lo),max(b,hi))
+                break
+        else:
+            merged.append((vertical,c,lo,hi))
+    axes = merged
+    result = []
+    for x,y,X,Y in raw:
+        redundant = False
+        for vertical,center,lo,hi in axes:
+            a,b,c,d = (y,Y,x,X) if vertical else (x,X,y,Y)
+            if (min(a,b)>=lo-4 and max(a,b)<=hi+4 and
+                    max(abs(c-center),abs(d-center))<=4):
+                redundant=True
+                break
+        if not redundant:
+            result.append([x,y,X,Y])
+    for vertical,c,a,b in axes:
+        result.append([c,a,c,b] if vertical else [a,c,b,c])
+    if gray is not None:
+        result.extend(printed_diagonals(gray, wall_mask))
+    return result
+
+
+def printed_diagonals(gray, wall_mask):
+    """Recover printed bevels whose ends are both anchored in predicted walls."""
+    ink = (gray < 128).astype(np.uint8)
+    anchors = cv2.dilate(wall_mask, np.ones((11, 11), np.uint8))
+    lines = []
+    for direction in (-1, 1):
+        kernel = np.eye(11, dtype=np.uint8)
+        if direction < 0:
+            kernel = np.fliplr(kernel).copy()
+        strips = cv2.morphologyEx(ink, cv2.MORPH_OPEN, kernel)
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(strips)
+        for label in range(1, count):
+            x, y, w, h, area = stats[label]
+            if min(w,h) < 23 or abs(w-h) > 0.25*max(w,h):
+                continue
+            ys, xs = np.where(labels[y:y+h,x:x+w] == label)
+            intercept = np.median(y + ys - direction * (x + xs))
+            if np.percentile(abs(y + ys - direction*(x+xs)-intercept), 90) > 4:
+                continue
+            left, right = int(x+1), int(x+w-2)
+            y0, y1 = int(round(direction*left+intercept)), int(round(direction*right+intercept))
+            if 0 <= min(y0,y1) and max(y0,y1) < gray.shape[0] and anchors[y0,left] and anchors[y1,right]:
+                lines.append([left,y0,right,y1])
+    return lines
+
+
+def supported_bridges(segments, wall_mask, icons, gray):
+    """Connect a free end to the nearest continuation only across supported pixels."""
+    from collections import Counter
+    edges = [(tuple(s[:2]), tuple(s[2:4])) for s in segments]
+    degrees = Counter(point for edge in edges for point in edge)
+    evidence = wall_mask | (icons == 1) | (icons == 2)
+    if gray is not None:
+        evidence |= (gray < 145)
+    support = cv2.dilate(evidence.astype(np.uint8), np.ones((3, 3), np.uint8))
+    bridges = set()
+    for a, b in edges:
+        for end, other in [(a, b), (b, a)]:
+            if degrees[end] != 1:
+                continue
+            origin = np.array(end, dtype=float)
+            direction = origin - other
+            direction /= np.linalg.norm(direction)
+            targets = []
+            for c, d in edges:
+                if end in (c,d):
+                    continue
+                span = np.subtract(d,c)
+                t = np.clip(np.dot(origin-c,span) / np.dot(span,span), 0, 1)
+                target = c + t*span
+                delta = target-origin
+                length = np.linalg.norm(delta)
+                if 1.5 <= length <= 20 and np.dot(delta,direction) >= .89*length:
+                    targets.append((length,tuple(target)))
+            if not targets:
+                continue
+            length,target = min(targets)
+            samples = np.rint(np.linspace(origin,target,int(length)+1)).astype(int)
+            if support[samples[:,1],samples[:,0]].mean() >= .72:
+                bridges.add(tuple(sorted((end,target))))
+    return [[*a,*b] for a,b in sorted(bridges)]
+
+
+def supported_tips(segments, gray, icons):
+    """Remove short terminal spurs when neither wall ink nor an opening supports the tip."""
+    from collections import Counter
+    degree = Counter(tuple(pt) for s in segments for pt in (s[:2],s[2:4]))
+    kept=[]
+    for segment in segments:
+        a,b=np.array(segment[:2]),np.array(segment[2:4])
+        if degree[tuple(a)] != 1:
+            a,b=b,a
+        length=np.linalg.norm(b-a)
+        if degree[tuple(a)]==1 and length<28 and length>2:
+            # Sample the free end; a shared junction can contain perpendicular wall ink.
+            pts=np.rint(np.linspace(a,a+.72*(b-a),max(3,round(length)))).astype(int)
+            xs,ys=pts.T
+            if np.mean((gray[ys,xs]<158)|(icons[ys,xs]==1)|(icons[ys,xs]==2)) < .23:
+                continue
+        kept.append(segment)
+    return kept

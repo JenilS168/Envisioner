@@ -44,7 +44,7 @@
 
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
-import { findClosedLoops, computePolygonOverhang, computeSupportFraction, pointInPolygon } from './geometry.js';
+import { floorRoomLoops, computePolygonOverhang, computeSupportFraction, pointInPolygon } from './geometry.js';
 import { getStairOutline } from './stairs.js';
 import { getFloorBaseY } from './floors.js';
 import { FURNITURE_CATALOG } from './furniture.js';
@@ -616,7 +616,7 @@ function buildStairMeshes(stair, floorHeight) {
       group.add(boxMesh(t2, h, w, cx, h / 2, landingCenterZ, 0, stairMat));
     }
   } else if (type === 'u_shape') {
-    const gap = 0.2;
+    const gap = stair.flightGap ?? 0.2;
     const f1Run = d / 2;
     const f2Run = d / 2;
     const N1 = Math.floor((N - 1) / 2);
@@ -657,7 +657,7 @@ export function buildExportScene(design) {
   const floors = design?.floors || [];
 
   // Precompute loops (same as View3D allFloorLoops)
-  const loopsPerFloor = floors.map((f) => findClosedLoops(f.walls || []));
+  const loopsPerFloor = floors.map((f) => floorRoomLoops(f));
 
   // Precompute stair opening outlines per floor (merged outline = getStairOutline)
   // ceilingHoles[i]: outlines from stairs on floor i, punch into that floor's ceiling

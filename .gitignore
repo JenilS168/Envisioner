@@ -35,3 +35,18 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Machine-local ML environments, training corpora and generated outputs
+/ml_env/
+/ml_env2/
+__pycache__/
+*.pyc
+/ml/training/external_cache/
+/ml/training/synth_*/
+/ml/training/runs/
+/ml/training/checkpoints/
+/ml/baseline_frozen/
+/ml/smoke_test_output/
+/ml/regression/**/app/
+/ml/regression/**/*.glb
+/ml/model_best_val_loss_var.pkl

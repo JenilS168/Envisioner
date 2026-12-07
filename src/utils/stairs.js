@@ -78,7 +78,7 @@ export function getStairPolygons(stair) {
   } else if (type === 'u_shape') {
     const flight1Run = d / 2;
     const flight2Run = d / 2;
-    const gap = 0.2; // small gap between the two flights
+    const gap = stair.flightGap ?? 0.2; // small gap between the two flights
     const totalLandingWidth = w * 2 + gap;
     
     // Flight 1 (bottom half, offset to the right if turning left, or left if turning right)
@@ -216,7 +216,7 @@ export function getStairOutline(stair) {
   } else if (type === 'u_shape') {
     const f1Run = d / 2;
     const f2Run = d / 2;
-    const gap = 0.2;
+    const gap = stair.flightGap ?? 0.2;
     const lcy = f1Run / 2 + l / 2;
     const totalW = 2 * w + gap;
     const f1cx = turnDirection === 'left' ? (w / 2 + gap / 2) : -(w / 2 + gap / 2);

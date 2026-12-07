@@ -86,6 +86,7 @@ export default function Header({
   isDirty,
   guideActive = false,
   onToggleGuide,
+  onAiConvert,
 }) {
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showHomeConfirm, setShowHomeConfirm] = useState(false);
@@ -148,6 +149,7 @@ export default function Header({
 
         {/* Right — Action Cluster */}
         <div className="hdr-right">
+          {onAiConvert && <button className="btn btn-ai btn-sm" onClick={onAiConvert} aria-label="AI Floor Plan Converter">AI Convert</button>}
           <div className="hdr-action-group">
             <button className="btn btn-secondary btn-sm" onClick={onSaveProject} title="Save Project as JSON">
               <Download size={13} /> Save JSON
