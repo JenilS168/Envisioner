@@ -35,6 +35,23 @@ Furniture evaluation compares class and placement at box IoU of at least 0.5. `t
 
 `training/geometry_evaluation.json` scores partial source annotations. It includes center errors for openings on the expected wall direction, structural coverage, angle errors and connected junctions. Unmarked openings can be false positives. The two plan 3 passage annotations use the midpoint between the jambs on each bedroom wall.
 
+## Release results
+
+The final furniture audit excluded previously used drawing groups and compared decoded RGB pixels to remove exact image repeats across training, validation, development checks and the audit itself. Ten of the 15 candidate drawings remained. On these ten drawings the previous pipeline placed zero of the 43 labeled objects correctly and offered seven incorrect suggestions. The updated pipeline placed 20 correctly and offered 11 incorrect suggestions. Eleven of the correct placements qualified for automatic import. All 11 automatic placements matched a label. These figures describe the detector before the app applies the user's calibration. [Independent counts and drawing IDs](training/independent_furniture_audit.json)
+
+| Furniture | Labeled | Correct across all suggestions | Incorrect suggestions | Missed | Correct automatic placements |
+|---|---:|---:|---:|---:|---:|
+| Bed | 5 | 1 | 2 | 4 | 0 |
+| Sofa | 5 | 0 | 5 | 5 | 0 |
+| Table | 12 | 5 | 2 | 7 | 2 |
+| Chair | 21 | 14 | 2 | 7 | 9 |
+
+The original AntPlan full-house image was a separate cross-source test. Both versions missed all ten labeled items on it. The CAD audit measures a specific drawing style. Whole-house furniture recognition still needs review, especially for beds and sofas. Five of the 40 validation images were repeats by decoded image content. On the 35 unique validation drawings, the high-confidence CAD thresholds produced 29 correct tables with zero extras and 99 correct chairs with two extras.
+
+On the colored structural control, all 1,007 marked wall samples fell within four pixels of a detected wall. All 11 marked junctions connected within five pixels. Five marked doors and ten marked windows matched the expected wall direction. The largest center errors were 1.83 pixels for a marked door and 2.50 pixels for a marked window. The exported control included ten doors and eleven windows in total, so coverage of the marked subset cannot establish precision. On plan 3, the two bedroom passage doors landed within 0.5 and 1.0 pixels of the marked openings. [Geometry measurements](training/geometry_evaluation.json)
+
+On the user's narrow plan 6, the converter automatically imported three beds and offered the U-shaped staircase for review. On plan 7, it offered one of three beds. Both source panels contributed development annotations. Turning stairs use geometric tread and landing evidence. Inspect the flight direction before accepting a turn.
+
 ## Repeat the checks
 
 ```bat

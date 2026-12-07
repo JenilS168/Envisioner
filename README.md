@@ -2,6 +2,10 @@
 
 A 2D home design and 3D visualization platform that helps users visualize architectural spaces before construction.
 
+## Local floor-plan conversion
+
+On the configured Windows installation, run `ml\start_review_model.cmd` from the project folder. Open **AI Convert** in the app to upload a plan, set its scale, inspect the detections and generate an editable 3D project. [Model setup, evaluation results and data terms](ml/RELEASE.md)
+
 ## Current Features
 
 - Draw walls on a 2D grid.
