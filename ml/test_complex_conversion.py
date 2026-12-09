@@ -3,11 +3,28 @@ import cv2
 import numpy as np
 from PIL import Image
 from pathlib import Path
-from structural_lines import host_lines, printed_diagonals, supported_bridges
+from structural_lines import host_lines, printed_diagonals, shaded_perimeter, supported_bridges
 from furniture_detection import detect_furniture
 
 
 class ComplexConversionTests(unittest.TestCase):
+    def test_shaded_footprint_preserves_bevels_and_skips_open_patio_edge(self):
+        corners = np.array([(16, 24), (28, 12), (100, 12), (100, 76), (16, 76)])
+        gray = np.full((90, 120), 255, np.uint8)
+        cv2.fillPoly(gray, [corners], 196)
+        mask = np.zeros_like(gray)
+        # Only two sides have ML support. The lower edge has no printed wall.
+        cv2.line(mask, (16, 24), (16, 76), 1, 3)
+        cv2.line(mask, (28, 12), (100, 12), 1, 3)
+        self.assertFalse(shaded_perimeter(gray, mask))
+        for i in (0, 1, 2, 4):
+            cv2.line(gray, corners[i], corners[(i+1) % len(corners)], 42, 2)
+        self.assertFalse(shaded_perimeter(gray, mask * 0))
+        recovered = shaded_perimeter(gray, mask)
+        self.assertEqual(len(recovered), 4)
+        self.assertTrue(any(abs(x-X) > 8 and abs(y-Y) > 8 for x,y,X,Y in recovered))
+        self.assertFalse(any(min(y, Y) > 70 for _,y,_,Y in recovered))
+
     def test_window_in_a_wall(self):
         wall = np.zeros((80,150),np.uint8)
         wall[38:43,10:140] = 1

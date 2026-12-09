@@ -1,95 +1,140 @@
 import React from 'react';
-import { Plus, Trash2, Layers, Eye, EyeOff } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Layers,
+  Plus,
+  Trash2,
+} from 'lucide-react';
 
 /**
- * FloorBar — horizontal bar between the Toolbar and the main editing views.
- *
- * Displays one tab per floor.  Active floor is highlighted.
- * "+" adds a new floor above the highest.
- * "🗑" deletes the active floor (disabled when only 1 floor remains).
- * "Show All Floors" toggle controls the 3D stacking view.
- *
- * Props:
- *   floors            — array of { id, label } floor objects
- *   activeFloorId     — id of the currently active floor
- *   showAllFloors     — boolean, whether 3D shows all stacked floors
- *   onSelectFloor(id) — switch to a floor (not undoable)
- *   onAddFloor()      — add a new floor (undoable)
- *   onDeleteFloor(id) — delete a floor (undoable); App shows confirm dialog
- *   onToggleShowAll() — toggle showAllFloors
+ * FloorBar — Sleek architectural datum bar displaying multi-floor tabs,
+ * level elevation offsets, 3D stack toggle, and live scene health metrics.
  */
 export default function FloorBar({
   floors = [],
+  floorBaseYs = [],
   activeFloorId,
   showAllFloors = false,
   onSelectFloor,
   onAddFloor,
   onDeleteFloor,
   onToggleShowAll,
+  metrics = null,
 }) {
   const canDelete = floors.length > 1;
-
-  function handleDelete() {
-    if (!canDelete) return;
-    const floor = floors.find((f) => f.id === activeFloorId);
-    const label = floor?.label || 'this floor';
-    if (window.confirm(`Delete "${label}" and all its walls, doors, windows, furniture, and roof? This cannot be undone with a single undo if you have many changes, but Ctrl+Z still works.`)) {
-      onDeleteFloor && onDeleteFloor(activeFloorId);
-    }
-  }
+  const issueCount = metrics?.issueCount || 0;
 
   return (
-    <div className="floor-bar glass">
-      {/* Floor tabs */}
-      <div className="floor-tabs">
-        <Layers size={14} className="floor-bar-icon" />
-        {floors.map((floor) => (
-          <button
-            key={floor.id}
-            id={`floor-tab-${floor.id}`}
-            className={`floor-tab ${floor.id === activeFloorId ? 'floor-tab-active' : ''}`}
-            onClick={() => onSelectFloor && onSelectFloor(floor.id)}
-            title={`Switch to ${floor.label}`}
-          >
-            {floor.label}
-          </button>
-        ))}
+    <div className="floor-bar">
+      {/* Left: Level Tabs with Datum Offset */}
+      <div className="floor-tabs" role="tablist" aria-label="Building Levels">
+        <span className="floor-bar-label">
+          <Layers size={13} className="floor-bar-icon" aria-hidden="true" />
+          <span>LEVELS</span>
+        </span>
+
+        {floors.map((floor, idx) => {
+          const isActive = floor.id === activeFloorId;
+          const elev = floorBaseYs[idx] ?? idx * 3;
+          return (
+            <button
+              key={floor.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              id={`floor-tab-${floor.id}`}
+              className={`floor-tab ${isActive ? 'floor-tab-active' : ''}`}
+              onClick={() => onSelectFloor && onSelectFloor(floor.id)}
+              title={`${floor.label} (Elevation +${elev.toFixed(1)} m)`}
+            >
+              <span className="floor-tab-code">L{idx}</span>
+              <span className="floor-tab-name">{floor.label}</span>
+              <span className="floor-tab-elev">+{elev.toFixed(1)}m</span>
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          id="btn-add-floor"
+          className="floor-add-chip"
+          onClick={onAddFloor}
+          title="Add a new floor above highest level"
+          aria-label="Add Floor"
+        >
+          <Plus size={12} aria-hidden="true" />
+          <span>Add Level</span>
+        </button>
+
+        <button
+          type="button"
+          id="btn-delete-floor"
+          className="floor-del-chip"
+          onClick={() => canDelete && onDeleteFloor && onDeleteFloor(activeFloorId)}
+          disabled={!canDelete}
+          title={
+            canDelete
+              ? `Delete ${floors.find((f) => f.id === activeFloorId)?.label || 'active floor'}`
+              : 'At least one floor is required'
+          }
+          aria-label="Delete active floor"
+        >
+          <Trash2 size={12} aria-hidden="true" />
+        </button>
       </div>
 
-      {/* Actions */}
+      {/* Right: Metrics + Validation Badge + Stack 3D Toggle */}
       <div className="floor-bar-actions">
-        {/* Add floor */}
-        <button
-          id="btn-add-floor"
-          className="btn btn-sm floor-bar-btn"
-          onClick={onAddFloor}
-          title="Add a new floor above the highest"
-        >
-          <Plus size={13} />
-          Add Floor
-        </button>
+        {metrics && (
+          <div className="floor-metrics" aria-label="Active level summary">
+            <span className="floor-metric">
+              <strong>{metrics.walls}</strong> walls
+            </span>
+            <span className="floor-metric-dot" aria-hidden="true">·</span>
+            <span className="floor-metric">
+              <strong>{metrics.rooms}</strong> {metrics.rooms === 1 ? 'room' : 'rooms'}
+            </span>
+            {metrics.areaSqm > 0 && (
+              <>
+                <span className="floor-metric-dot" aria-hidden="true">·</span>
+                <span className="floor-metric floor-metric-area">
+                  {metrics.areaSqm.toFixed(1)} m²
+                </span>
+              </>
+            )}
 
-        {/* Delete active floor */}
-        <button
-          id="btn-delete-floor"
-          className="btn btn-sm btn-danger floor-bar-btn"
-          onClick={handleDelete}
-          disabled={!canDelete}
-          title={canDelete ? `Delete ${floors.find(f => f.id === activeFloorId)?.label}` : 'Cannot delete the last floor'}
-        >
-          <Trash2 size={13} />
-          Delete
-        </button>
+            {issueCount > 0 ? (
+              <span
+                className="floor-health floor-health--warn"
+                title={metrics.issueSummary || `${issueCount} spatial validation warning(s)`}
+              >
+                <AlertTriangle size={12} aria-hidden="true" />
+                <span>{issueCount} {issueCount === 1 ? 'alert' : 'alerts'}</span>
+              </span>
+            ) : metrics.rooms > 0 ? (
+              <span className="floor-health floor-health--ok" title="No spatial collisions or unsupported walls">
+                <CheckCircle2 size={12} aria-hidden="true" />
+                <span>Valid</span>
+              </span>
+            ) : null}
+          </div>
+        )}
 
-        {/* Show All Floors toggle */}
+        <div className="floor-bar-sep" aria-hidden="true" />
+
         <button
+          type="button"
           id="btn-show-all-floors"
-          className={`btn btn-sm floor-bar-btn ${showAllFloors ? 'floor-bar-btn-active' : ''}`}
+          className={`btn btn-xs floor-stack-btn ${showAllFloors ? 'floor-stack-btn-active' : ''}`}
           onClick={onToggleShowAll}
-          title={showAllFloors ? 'Hide other floors in 3D' : 'Show all floors stacked in 3D'}
+          aria-pressed={showAllFloors}
+          title={showAllFloors ? 'Showing all stacked floors in 3D' : 'Showing active floor only in 3D'}
         >
-          {showAllFloors ? <Eye size={13} /> : <EyeOff size={13} />}
-          {showAllFloors ? 'All Floors' : 'One Floor'}
+          {showAllFloors ? <Eye size={12} aria-hidden="true" /> : <EyeOff size={12} aria-hidden="true" />}
+          <span>{showAllFloors ? '3D: All Levels' : '3D: Active Level'}</span>
         </button>
       </div>
     </div>

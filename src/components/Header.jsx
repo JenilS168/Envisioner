@@ -1,41 +1,115 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
-  Trash2, Undo2, Redo2, X, Download, Upload, Box,
-  HelpCircle, Home, Edit3, Keyboard, Lightbulb,
+  BookOpen,
+  Box,
+  Camera,
+  ChevronDown,
+  ClipboardList,
+  Cloud,
+  CloudOff,
+  Copy,
+  Download,
+  Edit3,
+  FileSpreadsheet,
+  FileType,
+  FolderOpen,
+  HelpCircle,
+  Home,
+  Image as ImageIcon,
+  Keyboard,
+  Link2,
+  Loader2,
+  LogIn,
+  Redo2,
+  ScanLine,
+  Share2,
+  Trash2,
+  Undo2,
+  Upload,
+  X,
 } from 'lucide-react';
+import BrandMark from './BrandMark';
+import ThemeToggle from './ThemeToggle';
 
 // ---------------------------------------------------------------------------
 // Keyboard Shortcuts Modal
 // ---------------------------------------------------------------------------
 function ShortcutsModal({ onClose }) {
   useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  const groups = [
+    {
+      title: 'Drafting Tools',
+      items: [
+        ['S', 'Select, move & edit elements'],
+        ['W', 'Draw connected walls'],
+        ['D', 'Place door on wall'],
+        ['N', 'Place window on wall'],
+        ['T', 'Place multi-floor stairs'],
+        ['F', 'Place room furniture'],
+        ['M', 'Measure distance tool'],
+      ],
+    },
+    {
+      title: 'Canvas & Editing',
+      items: [
+        ['Shift (hold)', 'Lock wall / measure angle to 45° / 90°'],
+        ['0–9 + Enter', 'Type exact wall length while drawing'],
+        ['R', 'Rotate selected item 15°'],
+        ['Ctrl + C / V', 'Copy & paste selected wall, opening, stair, or furniture'],
+        ['Ctrl + D', 'Duplicate selected element cleanly'],
+        ['Del / Backspace', 'Delete selected element'],
+        ['Escape', 'Cancel active tool / clear selection'],
+        ['Space + Drag', 'Pan 2D canvas (or Middle / Right drag)'],
+        ['Scroll Wheel', 'Zoom 2D / 3D viewport'],
+        ['Ctrl + Z / Y', 'Undo / Redo history'],
+        ['Ctrl + S', 'Save project as JSON'],
+        ['Alt + T', 'Toggle Carbon Jade / Atelier Vellum theme'],
+        ['W A S D + Drag', 'Walk & look inside 3D Walkthrough mode'],
+      ],
+    },
+  ];
+
   return (
-    <div className="hdr-modal-backdrop" onClick={onClose}>
-      <div className="hdr-modal glass" onClick={(e) => e.stopPropagation()}>
+    <div className="hdr-modal-backdrop" onClick={onClose} role="presentation">
+      <div
+        className="hdr-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="shortcuts-modal-title"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="hdr-modal-header">
-          <Keyboard size={18} />
-          <h3>Keyboard Shortcuts</h3>
-          <button className="hdr-modal-close" onClick={onClose}><X size={16} /></button>
+          <Keyboard size={17} style={{ color: 'var(--accent-primary)' }} />
+          <h3 id="shortcuts-modal-title">Keyboard Shortcuts</h3>
+          <button
+            type="button"
+            className="hdr-modal-close"
+            onClick={onClose}
+            aria-label="Close shortcuts"
+          >
+            <X size={15} />
+          </button>
         </div>
-        <div className="hdr-modal-body">
-          {[
-            ['R', 'Rotate selected furniture / stair 15°'],
-            ['Delete / Backspace', 'Delete selected item'],
-            ['Escape', 'Cancel current drawing / deselect'],
-            ['Ctrl + Z', 'Undo last action'],
-            ['Ctrl + Y', 'Redo last undone action'],
-            ['Ctrl + S', 'Save project (coming soon)'],
-            ['Click + Drag (2D)', 'Draw a wall'],
-            ['Click on wall', 'Place door or window (in mode)'],
-          ].map(([key, desc]) => (
-            <div className="hdr-shortcut-row" key={key}>
-              <kbd className="hdr-kbd">{key}</kbd>
-              <span>{desc}</span>
+
+        <div className="hdr-shortcuts-groups">
+          {groups.map((grp) => (
+            <div key={grp.title} className="hdr-shortcut-group">
+              <div className="hdr-shortcut-group-title">{grp.title}</div>
+              <div className="hdr-modal-body">
+                {grp.items.map(([key, desc]) => (
+                  <div className="hdr-shortcut-row" key={key}>
+                    <kbd className="hdr-kbd">{key}</kbd>
+                    <span>{desc}</span>
+                  </div>
+                ))}
+              </div>
             </div>
           ))}
         </div>
@@ -45,21 +119,46 @@ function ShortcutsModal({ onClose }) {
 }
 
 // ---------------------------------------------------------------------------
-// Confirm Dialog (unsaved changes)
+// Confirm Home Navigation Dialog (unsaved changes)
 // ---------------------------------------------------------------------------
 function ConfirmDialog({ message, onConfirm, onCancel }) {
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === 'Escape') onCancel();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onCancel]);
+
   return (
-    <div className="hdr-modal-backdrop" onClick={onCancel}>
-      <div className="hdr-modal hdr-confirm glass" onClick={(e) => e.stopPropagation()}>
+    <div className="hdr-modal-backdrop" onClick={onCancel} role="presentation">
+      <div
+        className="hdr-modal hdr-confirm"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="confirm-home-title"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="hdr-modal-header">
-          <Home size={18} />
-          <h3>Go to Home?</h3>
-          <button className="hdr-modal-close" onClick={onCancel}><X size={16} /></button>
+          <Home size={17} style={{ color: 'var(--accent-primary)' }} />
+          <h3 id="confirm-home-title">Return to Home?</h3>
+          <button
+            type="button"
+            className="hdr-modal-close"
+            onClick={onCancel}
+            aria-label="Close dialog"
+          >
+            <X size={15} />
+          </button>
         </div>
         <p className="hdr-confirm-msg">{message}</p>
         <div className="hdr-confirm-actions">
-          <button className="btn btn-accent" onClick={onConfirm}>Yes, go home</button>
-          <button className="btn" style={{ background: 'rgba(255,255,255,0.06)', color: 'var(--text-muted)', border: '1px solid var(--panel-border)' }} onClick={onCancel}>Stay in Studio</button>
+          <button type="button" className="btn btn-secondary" onClick={onCancel}>
+            Stay in Studio
+          </button>
+          <button type="button" className="btn btn-accent" onClick={onConfirm}>
+            Go Home
+          </button>
         </div>
       </div>
     </div>
@@ -67,7 +166,7 @@ function ConfirmDialog({ message, onConfirm, onCancel }) {
 }
 
 // ---------------------------------------------------------------------------
-// Header
+// Header — Precision Single-Row Studio Command Bar (46px)
 // ---------------------------------------------------------------------------
 export default function Header({
   projectName,
@@ -76,28 +175,65 @@ export default function Header({
   onSaveProject,
   onLoadProject,
   onExportGlb,
+  onExportBlueprintSvg,
+  onExportBlueprintPng,
+  onExport3dSnapshot,
+  onExportScheduleCsv,
+  onOpenSchedule,
   onClear,
   onUndo,
   onRedo,
   canUndo,
   canRedo,
-  selectedId,
-  onDeleteSelected,
   isDirty,
   guideActive = false,
+  hasTemplateGuide = false,
   onToggleGuide,
   onAiConvert,
+  viewportMode = 'split',
+  onSelectViewportPreset,
+  userProfile = null,
+  syncStatus = 'local',
+  savedProjectsCount = 0,
+  onOpenProjects,
+  onOpenAuth,
+  onShareCurrentProject,
+  isSharedView = false,
+  onForkSharedProject,
+  theme = 'dark',
+  onToggleTheme,
 }) {
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showHomeConfirm, setShowHomeConfirm] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [editingName, setEditingName] = useState(false);
-  const [nameValue, setNameValue] = useState(projectName || 'Untitled Project');
+  const displayName = projectName || 'Untitled Project';
+  const [nameValue, setNameValue] = useState(displayName);
   const nameInputRef = useRef(null);
+  const exportMenuRef = useRef(null);
 
-  // Sync nameValue if projectName changes externally (e.g., after load)
   useEffect(() => {
-    setNameValue(projectName || 'Untitled Project');
-  }, [projectName]);
+    if (!exportMenuOpen) return undefined;
+    const onPointerDown = (e) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target)) {
+        setExportMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setExportMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [exportMenuOpen]);
+
+  function startEditingName() {
+    setNameValue(displayName);
+    setEditingName(true);
+  }
 
   function handleHomeClick() {
     if (isDirty) {
@@ -116,90 +252,392 @@ export default function Header({
 
   return (
     <>
-      <header className="header glass">
-        {/* Brand + Home */}
+      <header className="header">
+        {/* Left: Brand + Home + Project Title + History */}
         <div className="hdr-left">
-          <button className="hdr-home-btn" onClick={handleHomeClick} title="Back to Home Showcase">
-            <div className="lp-logo-mark lp-logo-mark-sm">E</div>
+          <button
+            type="button"
+            className="hdr-home-btn"
+            onClick={handleHomeClick}
+            title="Return to Home Showcase"
+            aria-label="Return to Home"
+          >
+            <BrandMark size={26} />
             <span className="hdr-brand-title">Envisioner</span>
           </button>
-          <div className="hdr-divider" />
-          <span className="hdr-tag">STUDIO</span>
-        </div>
 
-        {/* Center — Editable Project Name */}
-        <div className="hdr-centre">
-          {editingName ? (
-            <input
-              ref={nameInputRef}
-              className="hdr-name-input"
-              value={nameValue}
-              onChange={(e) => setNameValue(e.target.value)}
-              onBlur={commitName}
-              onKeyDown={(e) => { if (e.key === 'Enter') commitName(); if (e.key === 'Escape') { setEditingName(false); setNameValue(projectName || 'Untitled Project'); } }}
-              autoFocus
-            />
-          ) : (
-            <button className="hdr-name-btn" onClick={() => setEditingName(true)} title="Click to rename project">
-              <span>{nameValue}</span>
-              <Edit3 size={12} className="hdr-name-edit-icon" />
-            </button>
-          )}
-        </div>
+          <span className="hdr-slash" aria-hidden="true">/</span>
 
-        {/* Right — Action Cluster */}
-        <div className="hdr-right">
-          {onAiConvert && <button className="btn btn-ai btn-sm" onClick={onAiConvert} aria-label="AI Floor Plan Converter">AI Convert</button>}
-          <div className="hdr-action-group">
-            <button className="btn btn-secondary btn-sm" onClick={onSaveProject} title="Save Project as JSON">
-              <Download size={13} /> Save JSON
-            </button>
-            <button className="btn btn-secondary btn-sm" onClick={onLoadProject} title="Load Project from JSON">
-              <Upload size={13} /> Load JSON
-            </button>
-            <button className="btn btn-accent btn-sm" onClick={onExportGlb} title="Export 3D Model as GLB for AR/VR">
-              <Box size={14} /> Export .GLB
-            </button>
+          <div className="hdr-project-wrap">
+            {editingName ? (
+              <input
+                ref={nameInputRef}
+                className="hdr-name-input"
+                value={nameValue}
+                onChange={(e) => setNameValue(e.target.value)}
+                onBlur={commitName}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') commitName();
+                  if (e.key === 'Escape') {
+                    setEditingName(false);
+                    setNameValue(projectName || 'Untitled Project');
+                  }
+                }}
+                aria-label="Project name"
+                autoFocus
+              />
+            ) : (
+              <button
+                type="button"
+                className="hdr-name-btn"
+                onClick={startEditingName}
+                title="Click to rename project"
+              >
+                <span>{displayName}</span>
+                {isDirty && <span className="hdr-dirty-dot" title="Unsaved changes" />}
+                <Edit3 size={11} className="hdr-name-edit-icon" aria-hidden="true" />
+              </button>
+            )}
           </div>
+
+          {onOpenProjects && (
+            <span
+              className={`hdr-sync-pill is-${userProfile ? syncStatus : 'local'}`}
+              title={
+                userProfile
+                  ? syncStatus === 'saving'
+                    ? 'Saving changes to Supabase cloud...'
+                    : syncStatus === 'error'
+                    ? 'Cloud sync failed — local draft preserved'
+                    : 'Automatically backed up to your cloud account'
+                  : 'Auto-saved in this browser — sign in to sync across devices'
+              }
+            >
+              {syncStatus === 'saving' ? (
+                <Loader2 size={11} className="spin" aria-hidden="true" />
+              ) : userProfile && syncStatus === 'error' ? (
+                <CloudOff size={11} aria-hidden="true" />
+              ) : (
+                <Cloud size={11} aria-hidden="true" />
+              )}
+              <span className="hdr-sync-label">
+                {userProfile
+                  ? syncStatus === 'saving'
+                    ? 'Syncing'
+                    : syncStatus === 'error'
+                    ? 'Retry'
+                    : 'Cloud'
+                  : 'Local'}
+              </span>
+            </span>
+          )}
 
           <div className="hdr-sep" />
 
-          {/* History */}
-          <div className="hdr-action-group">
-            <button className="btn btn-icon btn-sm" onClick={onUndo} disabled={!canUndo} title="Undo (Ctrl+Z)">
+          <div className="hdr-action-group" aria-label="History actions">
+            <button
+              type="button"
+              className="btn btn-icon btn-xs"
+              onClick={onUndo}
+              disabled={!canUndo}
+              title="Undo (Ctrl+Z)"
+              aria-label="Undo"
+            >
               <Undo2 size={14} />
             </button>
-            <button className="btn btn-icon btn-sm" onClick={onRedo} disabled={!canRedo} title="Redo (Ctrl+Y)">
+            <button
+              type="button"
+              className="btn btn-icon btn-xs"
+              onClick={onRedo}
+              disabled={!canRedo}
+              title="Redo (Ctrl+Y)"
+              aria-label="Redo"
+            >
               <Redo2 size={14} />
             </button>
           </div>
+        </div>
+
+        {/* Center: Viewport Split Switcher */}
+        {onSelectViewportPreset && (
+          <div className="hdr-centre">
+            <div className="vp-preset-bar" role="tablist" aria-label="Viewport Layout">
+              {[
+                { id: '2d', label: '2D Plan', title: '2D Drafting View Only' },
+                { id: 'split', label: 'Split', title: 'Split View (2D + 3D)' },
+                { id: '3d', label: '3D View', title: '3D Spatial View Only' },
+              ].map((item) => {
+                const active = viewportMode === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    className={`vp-preset-btn ${active ? 'vp-preset-active' : ''}`}
+                    onClick={() => onSelectViewportPreset(item.id)}
+                    title={item.title}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Right: AI Import, File I/O, Utility, Export GLB */}
+        <div className="hdr-right">
+          {onAiConvert && (
+            <>
+              <button
+                type="button"
+                className="btn btn-ai btn-sm"
+                onClick={onAiConvert}
+                title="Import a 2D floor plan image and convert to 3D"
+                aria-label="AI Floor Plan Converter"
+              >
+                <ScanLine size={13} aria-hidden="true" />
+                <span>AI Import</span>
+              </button>
+              <div className="hdr-sep" />
+            </>
+          )}
+
+          <div className="hdr-action-group">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={onLoadProject}
+              title="Load Project (.json)"
+            >
+              <Upload size={13} aria-hidden="true" />
+              <span className="hdr-btn-label">Open</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={onSaveProject}
+              title="Save Project (.json · Ctrl+S)"
+            >
+              <Download size={13} aria-hidden="true" />
+              <span className="hdr-btn-label">Save</span>
+            </button>
+          </div>
 
           <div className="hdr-sep" />
 
-          {/* Destructive & Help */}
           <div className="hdr-action-group">
-            {selectedId && (
-              <button className="btn btn-danger-soft btn-sm" onClick={onDeleteSelected} title="Delete selected element (Del)">
-                <X size={13} /> Delete
-              </button>
+            {onToggleTheme && <ThemeToggle theme={theme} onToggle={onToggleTheme} compact />}
+            {isSharedView ? (
+              <>
+                <span className="hdr-shared-pill" title="Read-only client share preview">VIEW ONLY</span>
+                {onForkSharedProject && (
+                  <button
+                    type="button"
+                    className="btn btn-accent-soft btn-sm"
+                    onClick={onForkSharedProject}
+                    title="Copy this shared design into your editable workspace"
+                  >
+                    <Copy size={13} aria-hidden="true" />
+                    <span>Make Editable Copy</span>
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                {onShareCurrentProject && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={onShareCurrentProject}
+                    title="Share read-only public client link"
+                  >
+                    <Share2 size={13} aria-hidden="true" />
+                    <span className="hdr-btn-label">Share</span>
+                  </button>
+                )}
+                {onOpenProjects && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={onOpenProjects}
+                    title="Open Saved Cloud & Local Projects"
+                  >
+                    <FolderOpen size={13} aria-hidden="true" />
+                    <span className="hdr-btn-label">Projects</span>
+                    {savedProjectsCount > 0 && (
+                      <span className="hdr-count-pill">{savedProjectsCount}</span>
+                    )}
+                  </button>
+                )}
+              </>
             )}
-            <button className="btn btn-ghost btn-sm" onClick={onClear} title="Clear entire floor design">
-              <Trash2 size={13} /> Clear All
-            </button>
-            {onToggleGuide && (
+            {onOpenSchedule && (
               <button
-                className={`btn btn-sm ${guideActive ? 'btn-accent' : 'btn-secondary'}`}
-                onClick={onToggleGuide}
-                title={guideActive ? 'Close Template Guide' : 'Open Template Guide'}
-                style={{ gap: '5px' }}
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={onOpenSchedule}
+                title="Room Area & Material Quantity Schedule"
               >
-                <Lightbulb size={13} />
-                {guideActive ? 'Guide ✓' : '📖 Guide'}
+                <ClipboardList size={13} aria-hidden="true" />
+                <span className="hdr-btn-label">Schedule</span>
               </button>
             )}
-            <button className="btn btn-icon btn-sm" onClick={() => setShowShortcuts(true)} title="Keyboard shortcuts (?)">
+            {onToggleGuide && hasTemplateGuide && (
+              <button
+                type="button"
+                className={`btn btn-sm ${guideActive ? 'btn-accent-soft' : 'btn-secondary'}`}
+                onClick={onToggleGuide}
+                title={guideActive ? 'Close Blueprint Guide' : 'Open Blueprint Guide'}
+                aria-pressed={guideActive}
+              >
+                <BookOpen size={13} aria-hidden="true" />
+                <span className="hdr-btn-label">Guide</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-icon btn-xs hdr-clear-btn"
+              onClick={onClear}
+              title="Clear entire design"
+              aria-label="Clear entire design"
+            >
+              <Trash2 size={14} />
+            </button>
+            <button
+              type="button"
+              className="btn btn-icon btn-xs"
+              onClick={() => setShowShortcuts(true)}
+              title="Keyboard shortcuts"
+              aria-label="Keyboard shortcuts"
+            >
               <HelpCircle size={14} />
             </button>
+            {onOpenAuth && (
+              userProfile ? (
+                <button
+                  type="button"
+                  className="hdr-account-btn"
+                  onClick={onOpenProjects}
+                  title={`Signed in as ${userProfile.email || userProfile.name} — view saved projects`}
+                  aria-label="Account and saved projects"
+                >
+                  {userProfile.avatarUrl ? (
+                    <img src={userProfile.avatarUrl} alt="" className="hdr-account-avatar" />
+                  ) : (
+                    <span className="hdr-account-initials">{userProfile.initials}</span>
+                  )}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={onOpenAuth}
+                  title="Sign in with Google or Email to sync projects"
+                >
+                  <LogIn size={13} aria-hidden="true" />
+                  <span className="hdr-btn-label">Sign In</span>
+                </button>
+              )
+            )}
+          </div>
+
+          <div className="hdr-export-wrap" ref={exportMenuRef}>
+            <button
+              type="button"
+              className="btn btn-accent btn-sm hdr-export-btn"
+              onClick={() => setExportMenuOpen((prev) => !prev)}
+              aria-expanded={exportMenuOpen}
+              aria-haspopup="menu"
+              title="Export 3D model, 2D blueprint sheet, viewport PNG, or CSV schedule"
+            >
+              <Download size={13} aria-hidden="true" />
+              <span>Export</span>
+              <ChevronDown size={12} aria-hidden="true" />
+            </button>
+
+            {exportMenuOpen && (
+              <div className="hdr-export-menu" role="menu" aria-label="Export deliverables">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="hdr-export-item"
+                  onClick={() => { setExportMenuOpen(false); onExportGlb?.(); }}
+                >
+                  <Box size={14} className="hdr-export-item-icon" aria-hidden="true" />
+                  <div className="hdr-export-item-text">
+                    <span>3D Model (.GLB)</span>
+                    <small>Multi-floor GLTF 2.0 binary scene</small>
+                  </div>
+                </button>
+
+                {onExportBlueprintSvg && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="hdr-export-item"
+                    onClick={() => { setExportMenuOpen(false); onExportBlueprintSvg(); }}
+                  >
+                    <FileType size={14} className="hdr-export-item-icon" aria-hidden="true" />
+                    <div className="hdr-export-item-text">
+                      <span>2D Blueprint (.SVG)</span>
+                      <small>Vector sheet with scale &amp; dimensions</small>
+                    </div>
+                  </button>
+                )}
+
+                {onExportBlueprintPng && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="hdr-export-item"
+                    onClick={() => { setExportMenuOpen(false); onExportBlueprintPng(); }}
+                  >
+                    <ImageIcon size={14} className="hdr-export-item-icon" aria-hidden="true" />
+                    <div className="hdr-export-item-text">
+                      <span>2D Blueprint (.PNG)</span>
+                      <small>High-DPI printable plan image</small>
+                    </div>
+                  </button>
+                )}
+
+                {onExport3dSnapshot && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="hdr-export-item"
+                    disabled={viewportMode === '2d'}
+                    onClick={() => { setExportMenuOpen(false); onExport3dSnapshot(); }}
+                    title={viewportMode === '2d' ? 'Switch to Split or 3D view to capture 3D render' : undefined}
+                  >
+                    <Camera size={14} className="hdr-export-item-icon" aria-hidden="true" />
+                    <div className="hdr-export-item-text">
+                      <span>3D Snapshot (.PNG)</span>
+                      <small>{viewportMode === '2d' ? 'Switch to Split or 3D view first' : 'Current 3D viewport camera render'}</small>
+                    </div>
+                  </button>
+                )}
+
+                {onExportScheduleCsv && (
+                  <>
+                    <div className="hdr-export-sep" aria-hidden="true" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="hdr-export-item"
+                      onClick={() => { setExportMenuOpen(false); onExportScheduleCsv(); }}
+                    >
+                      <FileSpreadsheet size={14} className="hdr-export-item-icon" aria-hidden="true" />
+                      <div className="hdr-export-item-text">
+                        <span>Area &amp; Quantity Takeoff (.CSV)</span>
+                        <small>Rooms, net wall areas, openings &amp; furniture</small>
+                      </div>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </header>
@@ -207,8 +645,11 @@ export default function Header({
       {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
       {showHomeConfirm && (
         <ConfirmDialog
-          message="You have unsaved changes. Going home will not lose your design — just use Save first if you want to keep it."
-          onConfirm={() => { setShowHomeConfirm(false); onGoHome?.(); }}
+          message="You have unsaved edits in your active project. Save as JSON before leaving if you want to keep these changes."
+          onConfirm={() => {
+            setShowHomeConfirm(false);
+            onGoHome?.();
+          }}
           onCancel={() => setShowHomeConfirm(false)}
         />
       )}

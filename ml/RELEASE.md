@@ -1,6 +1,14 @@
 # Envisioner local model
 
-The `plan-symbols-5` service combines the existing structural checkpoint, 152 oriented furniture filters, a trained furniture detector, and printed-line checks for openings and stair flights. All inference weights are in `ml/models`. Git includes the structural checkpoint and the SHA-256 manifest. The older dense filter bank is included for comparisons.
+The `plan-symbols-7` service includes a trained window detector for drawings that show glazing as two parallel strokes. It also includes shaded-plan exterior wall recovery, the structural checkpoint, furniture recognition and stair detection. The launcher loads the weights from `ml/models` and the SHA-256 manifest identifies each file.
+
+## Window recognition
+
+The window classifier trained on 484 images of 440 distinct layouts. Training included the 44 original scans paired with their architectural renderings. The training and validation sets were split by layout. A separate audit used 36 images from 24 other layouts. The 30-plan benchmark was reserved for evaluation. The service tests strips along predicted walls and checks the printed rails before adding a window or correcting a door classification. Missing host walls can still prevent recovery.
+
+On the 30-plan benchmark, the converter matched 148 of 203 reference windows, up from 107. Unmatched windows increased from 92 to 99. All 41 additional matches came from the 12 clean ResPlan drawings. On the 18 original scans both releases matched 97 of 120 windows, and the new release produced three additional unmatched windows. In the separate audit, window matches rose from 107 to 139 of 203 and door matches fell from 205 to 204 of 234. [Window evaluation report](regression/window_review/report.html)
+
+Training uses Envisioner's partitions of [ResPlan-FP](https://huggingface.co/datasets/Tristan12138/resplan-fp), [CubiCasa skv4](https://huggingface.co/datasets/Tristan12138/cubicasa5k-skv4) and [original CubiCasa scans](https://zenodo.org/records/2613548). To reproduce the window study, run `training/prepare_window_strips.py`, then `training/train_window_strips.py` with the project's Python environment. Both scripts write to the local study cache. Run `training/evaluate_window_strips.py` with `validation`, `audit`, or `public30` to compare editor exports with the reference geometry. The public comparison uses the saved version 6 conversion responses as its baseline.
 
 ## Run on the existing installation
 
@@ -61,9 +69,17 @@ npm run build
 ml_env2\Scripts\python.exe -m unittest discover -s ml -p test_review_release.py
 ml_env2\Scripts\python.exe -m unittest discover -s ml -p test_complex_conversion.py
 ml_env2\Scripts\python.exe -m unittest discover -s ml -p test_plan_symbols.py
+ml_env2\Scripts\python.exe -m unittest discover -s ml -p test_window_strips.py
 ml_env2\Scripts\python.exe ml\test_wallgraph.py
 node ml\training\check_conversion.mjs 7437
 ml_env2\Scripts\python.exe ml\training\score_geometry.py
+```
+
+Once the three window evaluation partitions have been scored, regenerate the window report from live benchmark conversions in the project root.
+
+```bat
+node ml\regression\public30\verify_window_release.mjs 7437
+ml_env2\Scripts\python.exe ml\training\report_window_strips.py
 ```
 
 The HTTP check requires the running local service. It writes editable projects, GLB files and source-coordinate diagnostics under `ml/training/external_cache/release`. To rebuild the reviewed furniture filters, run `ml_env2\Scripts\python.exe ml\training\train_dense_symbols.py`. To repeat the public-data experiment, run

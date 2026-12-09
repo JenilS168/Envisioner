@@ -97,8 +97,89 @@ function pointOnSegmentT(vertices, pIdx, u, v, tolerance) {
  * @param {number} tolerance - Snapping distance in meters (default 0.15m)
  * @returns {Array} Array of closed loop objects: [{ points: [{x,y},...], area: number, bounds: object }]
  */
+function findSamplePointInside(points) {
+  if (!points || points.length < 3) return null;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  let sx = 0, sy = 0, signedArea = 0;
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    minX = Math.min(minX, a.x);
+    maxX = Math.max(maxX, a.x);
+    minY = Math.min(minY, a.y);
+    maxY = Math.max(maxY, a.y);
+    sx += a.x;
+    sy += a.y;
+    signedArea += a.x * b.y - b.x * a.y;
+  }
+  const bboxMid = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+  if (pointInPolygon(bboxMid, points)) return bboxMid;
+  const avg = { x: sx / points.length, y: sy / points.length };
+  if (pointInPolygon(avg, points)) return avg;
+  const winding = signedArea >= 0 ? 1 : -1;
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-4) continue;
+    const nx = (-dy / len) * winding;
+    const ny = (dx / len) * winding;
+    const probe = {
+      x: (a.x + b.x) / 2 + nx * Math.min(0.05, len * 0.2),
+      y: (a.y + b.y) / 2 + ny * Math.min(0.05, len * 0.2),
+    };
+    if (pointInPolygon(probe, points)) return probe;
+  }
+  return avg;
+}
+
+/**
+ * Removes redundant compound outer wall cycles created when interior partition
+ * walls divide a larger perimeter into two or more smaller enclosed rooms.
+ * Free-standing islands covering < 90% of an enclosing room remain untouched.
+ */
+export function filterMinimalRoomLoops(loops = []) {
+  if (!Array.isArray(loops) || loops.length <= 1) return loops || [];
+  const sorted = [...loops].sort((a, b) => (a.area || 0) - (b.area || 0));
+  const kept = [];
+  const sampleCache = new Map();
+
+  for (const candidate of sorted) {
+    const cArea = candidate.area || 0;
+    let insideCount = 0;
+    let coveredArea = 0;
+
+    for (const small of kept) {
+      const sArea = small.area || 0;
+      if (sArea >= cArea - 0.05) continue;
+      let pt = sampleCache.get(small.id);
+      if (!pt) {
+        pt = findSamplePointInside(small.points);
+        sampleCache.set(small.id, pt);
+      }
+      if (pt && pointInPolygon(pt, candidate.points)) {
+        insideCount += 1;
+        coveredArea += sArea;
+      }
+    }
+
+    const isCompound = insideCount >= 2 && cArea > 0 && coveredArea / cArea >= 0.90;
+    if (!isCompound) {
+      kept.push(candidate);
+    }
+  }
+
+  const keptIds = new Set(kept.map((l) => l.id));
+  return loops.filter((l) => keptIds.has(l.id));
+}
+
 export function floorRoomLoops(floor) {
-  const loops = findClosedLoops(floor?.walls || []);
+  let loops = findClosedLoops(floor?.walls || []);
+  if (!floor?.includeCompoundLoops) {
+    loops = filterMinimalRoomLoops(loops);
+  }
   if (!floor?.excludedRoomIds?.length) return loops;
   const excluded = new Set(floor.excludedRoomIds);
   return loops.filter(loop => !excluded.has(loop.id));

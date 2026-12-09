@@ -1,0 +1,7 @@
+# Lightweight CPU runtime dependencies for hosting ml/server.py online (Docker / Railway / Render / Cloud Run).
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch>=2.5.0
+numpy>=1.26.0
+pillow>=10.0.0
+opencv-python-headless>=4.9.0
+scipy>=1.12.0

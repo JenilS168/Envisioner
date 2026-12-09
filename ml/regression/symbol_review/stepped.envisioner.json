@@ -1,0 +1,1304 @@
+{
+  "schemaVersion": 1,
+  "projectId": "stepped",
+  "projectName": "stepped",
+  "units": "meters",
+  "floors": [
+    {
+      "id": "floor-0",
+      "label": "Ground Floor",
+      "walls": [
+        {
+          "id": "w-ai-1",
+          "start": {
+            "x": -5.027,
+            "y": 1.299
+          },
+          "end": {
+            "x": -3.049,
+            "y": 1.299
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-2",
+          "start": {
+            "x": -5.027,
+            "y": 1.299
+          },
+          "end": {
+            "x": -5.027,
+            "y": 0.8039999999999999
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-3",
+          "start": {
+            "x": -6.346,
+            "y": -3.77
+          },
+          "end": {
+            "x": -6.222,
+            "y": -4.553
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-4",
+          "start": {
+            "x": -6.346,
+            "y": -3.77
+          },
+          "end": {
+            "x": -7.83,
+            "y": -3.605
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-5",
+          "start": {
+            "x": -6.222,
+            "y": -4.553
+          },
+          "end": {
+            "x": -4.368,
+            "y": -4.594
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-6",
+          "start": {
+            "x": -7.83,
+            "y": -3.605
+          },
+          "end": {
+            "x": -7.830000000000001,
+            "y": -0.308
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-7",
+          "start": {
+            "x": -4.368,
+            "y": -4.594
+          },
+          "end": {
+            "x": -2.679,
+            "y": -4.594
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-8",
+          "start": {
+            "x": -4.368,
+            "y": -4.594
+          },
+          "end": {
+            "x": -4.368,
+            "y": -3.481
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-9",
+          "start": {
+            "x": -2.679,
+            "y": -4.594
+          },
+          "end": {
+            "x": -2.679,
+            "y": -3.481
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-10",
+          "start": {
+            "x": -4.368,
+            "y": -3.481
+          },
+          "end": {
+            "x": -2.679,
+            "y": -3.481
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-11",
+          "start": {
+            "x": -4.368,
+            "y": -3.481
+          },
+          "end": {
+            "x": -4.368,
+            "y": -1.668
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-12",
+          "start": {
+            "x": -2.679,
+            "y": -3.481
+          },
+          "end": {
+            "x": -2.7610000000000006,
+            "y": -2.616
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-13",
+          "start": {
+            "x": -7.830000000000001,
+            "y": -0.308
+          },
+          "end": {
+            "x": -6.14,
+            "y": -0.308
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-14",
+          "start": {
+            "x": -7.830000000000001,
+            "y": -0.308
+          },
+          "end": {
+            "x": -7.83,
+            "y": 2.741
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-15",
+          "start": {
+            "x": -4.368,
+            "y": -1.668
+          },
+          "end": {
+            "x": -2.679,
+            "y": -1.668
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-16",
+          "start": {
+            "x": -4.368,
+            "y": -1.668
+          },
+          "end": {
+            "x": -4.368,
+            "y": -0.185
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-17",
+          "start": {
+            "x": -2.7610000000000006,
+            "y": -2.616
+          },
+          "end": {
+            "x": 0.783,
+            "y": -2.616
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-18",
+          "start": {
+            "x": -2.7610000000000006,
+            "y": -2.616
+          },
+          "end": {
+            "x": -2.679,
+            "y": -1.668
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-19",
+          "start": {
+            "x": 0.783,
+            "y": -2.616
+          },
+          "end": {
+            "x": 0.742,
+            "y": -2.245
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-20",
+          "start": {
+            "x": -2.679,
+            "y": -1.668
+          },
+          "end": {
+            "x": -2.72,
+            "y": 0.969
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-21",
+          "start": {
+            "x": 0.742,
+            "y": -2.245
+          },
+          "end": {
+            "x": 4.244,
+            "y": -2.245
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-22",
+          "start": {
+            "x": 0.742,
+            "y": -2.245
+          },
+          "end": {
+            "x": 0.742,
+            "y": 1.01
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-23",
+          "start": {
+            "x": 4.244,
+            "y": -2.245
+          },
+          "end": {
+            "x": 4.162,
+            "y": -0.968
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-24",
+          "start": {
+            "x": 0.742,
+            "y": 1.01
+          },
+          "end": {
+            "x": 1.937,
+            "y": 0.969
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-25",
+          "start": {
+            "x": 4.162,
+            "y": -0.968
+          },
+          "end": {
+            "x": 7.582,
+            "y": -1.009
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-26",
+          "start": {
+            "x": 4.162,
+            "y": -0.968
+          },
+          "end": {
+            "x": 4.203,
+            "y": 0.969
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-27",
+          "start": {
+            "x": -4.368,
+            "y": -0.185
+          },
+          "end": {
+            "x": -5.027,
+            "y": -0.226
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-28",
+          "start": {
+            "x": 7.582,
+            "y": -1.009
+          },
+          "end": {
+            "x": 7.582,
+            "y": 3.359
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-29",
+          "start": {
+            "x": 4.203,
+            "y": 0.969
+          },
+          "end": {
+            "x": 2.7610000000000006,
+            "y": 0.969
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-30",
+          "start": {
+            "x": 4.203,
+            "y": 0.969
+          },
+          "end": {
+            "x": 4.203,
+            "y": 2.205
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-31",
+          "start": {
+            "x": 7.582,
+            "y": 3.359
+          },
+          "end": {
+            "x": 5.398,
+            "y": 3.318
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-32",
+          "start": {
+            "x": 7.582,
+            "y": 3.359
+          },
+          "end": {
+            "x": 7.582,
+            "y": 4.966
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-33",
+          "start": {
+            "x": -6.14,
+            "y": -0.308
+          },
+          "end": {
+            "x": -6.181,
+            "y": 0.8039999999999999
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-34",
+          "start": {
+            "x": -7.83,
+            "y": 2.741
+          },
+          "end": {
+            "x": -6.882,
+            "y": 2.576
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-35",
+          "start": {
+            "x": -6.181,
+            "y": 0.8039999999999999
+          },
+          "end": {
+            "x": -5.027,
+            "y": 0.8039999999999999
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-36",
+          "start": {
+            "x": -6.181,
+            "y": 0.8039999999999999
+          },
+          "end": {
+            "x": -6.14,
+            "y": 2.453
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-37",
+          "start": {
+            "x": -5.027,
+            "y": -0.226
+          },
+          "end": {
+            "x": -5.027,
+            "y": 0.8039999999999999
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-38",
+          "start": {
+            "x": -6.14,
+            "y": 2.453
+          },
+          "end": {
+            "x": -6.882,
+            "y": 2.576
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-39",
+          "start": {
+            "x": -6.14,
+            "y": 2.453
+          },
+          "end": {
+            "x": -5.646,
+            "y": 2.453
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-40",
+          "start": {
+            "x": 1.937,
+            "y": 0.969
+          },
+          "end": {
+            "x": 2.7610000000000006,
+            "y": 0.969
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-41",
+          "start": {
+            "x": 1.937,
+            "y": 0.969
+          },
+          "end": {
+            "x": 1.937,
+            "y": 2.205
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-42",
+          "start": {
+            "x": 2.7610000000000006,
+            "y": 0.969
+          },
+          "end": {
+            "x": 2.7610000000000006,
+            "y": 2.205
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-43",
+          "start": {
+            "x": 1.937,
+            "y": 2.205
+          },
+          "end": {
+            "x": 2.7610000000000006,
+            "y": 2.205
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-44",
+          "start": {
+            "x": 2.7610000000000006,
+            "y": 2.205
+          },
+          "end": {
+            "x": 4.203,
+            "y": 2.205
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-45",
+          "start": {
+            "x": -6.882,
+            "y": 2.576
+          },
+          "end": {
+            "x": -6.882,
+            "y": 5.007
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-46",
+          "start": {
+            "x": -6.882,
+            "y": 2.576
+          },
+          "end": {
+            "x": -6.882,
+            "y": 2.04
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-47",
+          "start": {
+            "x": -6.882,
+            "y": 5.007
+          },
+          "end": {
+            "x": 1.978,
+            "y": 4.966
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-48",
+          "start": {
+            "x": 1.937,
+            "y": 3.318
+          },
+          "end": {
+            "x": 5.398,
+            "y": 3.318
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-49",
+          "start": {
+            "x": 1.937,
+            "y": 3.318
+          },
+          "end": {
+            "x": 1.978,
+            "y": 4.966
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-50",
+          "start": {
+            "x": 5.398,
+            "y": 3.318
+          },
+          "end": {
+            "x": 5.398,
+            "y": 4.966
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-51",
+          "start": {
+            "x": 1.978,
+            "y": 4.966
+          },
+          "end": {
+            "x": 5.398,
+            "y": 4.966
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        },
+        {
+          "id": "w-ai-52",
+          "start": {
+            "x": 5.398,
+            "y": 4.966
+          },
+          "end": {
+            "x": 7.582,
+            "y": 4.966
+          },
+          "thickness": 0.2,
+          "height": 2.8,
+          "material": {
+            "color": "#D9D4CB",
+            "preset": "plaster"
+          },
+          "source": "floor-plan-ml"
+        }
+      ],
+      "doors": [
+        {
+          "id": "door-ai-1",
+          "wallId": "w-ai-45",
+          "position": 0.381,
+          "width": 0.87,
+          "height": 2.1,
+          "sillHeight": 0,
+          "isOpen": false,
+          "_evidence": "icon_and_printed_jambs"
+        },
+        {
+          "id": "door-ai-2",
+          "wallId": "w-ai-11",
+          "position": 0.5,
+          "width": 0.66,
+          "height": 2.1,
+          "sillHeight": 0,
+          "isOpen": false,
+          "_evidence": "icon_and_printed_jambs"
+        },
+        {
+          "id": "door-ai-3",
+          "wallId": "w-ai-24",
+          "position": 0.559,
+          "width": 0.71,
+          "height": 2.1,
+          "sillHeight": 0,
+          "isOpen": false,
+          "_evidence": "icon_segmentation_argmax"
+        },
+        {
+          "id": "door-ai-4",
+          "wallId": "w-ai-48",
+          "position": 0.166,
+          "width": 0.82,
+          "height": 2.1,
+          "sillHeight": 0,
+          "isOpen": false,
+          "_evidence": "icon_segmentation_argmax"
+        },
+        {
+          "id": "door-ai-5",
+          "wallId": "w-ai-41",
+          "position": 0.594,
+          "width": 0.45,
+          "height": 2.1,
+          "sillHeight": 0,
+          "isOpen": false,
+          "_evidence": "icon_segmentation_argmax"
+        }
+      ],
+      "windows": [
+        {
+          "id": "window-ai-1",
+          "wallId": "w-ai-28",
+          "position": 0.849,
+          "width": 0.66,
+          "height": 1.2,
+          "sillHeight": 0.9,
+          "isOpen": false,
+          "_evidence": "icon_and_printed_jambs"
+        },
+        {
+          "id": "window-ai-2",
+          "wallId": "w-ai-21",
+          "position": 0.457,
+          "width": 0.82,
+          "height": 1.2,
+          "sillHeight": 0.9,
+          "isOpen": false,
+          "_evidence": "icon_segmentation_argmax"
+        },
+        {
+          "id": "window-ai-3",
+          "wallId": "w-ai-25",
+          "position": 0.456,
+          "width": 0.83,
+          "height": 1.2,
+          "sillHeight": 0.9,
+          "isOpen": false,
+          "_evidence": "icon_segmentation_argmax"
+        },
+        {
+          "id": "window-ai-4",
+          "wallId": "w-ai-25",
+          "position": 0.603,
+          "width": 0.66,
+          "height": 1.2,
+          "sillHeight": 0.9,
+          "isOpen": false,
+          "_evidence": "icon_and_printed_jambs"
+        },
+        {
+          "id": "window-ai-5",
+          "wallId": "w-ai-21",
+          "position": 0.673,
+          "width": 1.2,
+          "height": 1.2,
+          "sillHeight": 0.9,
+          "isOpen": false,
+          "_evidence": "icon_segmentation_argmax"
+        }
+      ],
+      "rooms": [
+        {
+          "id": "w-ai-15,w-ai-16,w-ai-17,w-ai-18,w-ai-19,w-ai-22,w-ai-24,w-ai-25,w-ai-26,w-ai-27,w-ai-28,w-ai-30,w-ai-31,w-ai-35,w-ai-36,w-ai-37,w-ai-38,w-ai-41,w-ai-43,w-ai-44,w-ai-45,w-ai-47,w-ai-48,w-ai-49",
+          "name": "Open Area",
+          "floorColor": "#C9BFAF",
+          "roof": {
+            "enabled": true,
+            "type": "flat",
+            "height": 0.18,
+            "color": "#2A2E37",
+            "preset": "plain"
+          }
+        },
+        {
+          "id": "w-ai-11,w-ai-13,w-ai-16,w-ai-27,w-ai-3,w-ai-33,w-ai-35,w-ai-37,w-ai-4,w-ai-5,w-ai-6,w-ai-8",
+          "name": "Room 2",
+          "floorColor": "#C9BFAF",
+          "roof": {
+            "enabled": true,
+            "type": "flat",
+            "height": 0.18,
+            "color": "#2A2E37",
+            "preset": "plain"
+          }
+        },
+        {
+          "id": "w-ai-10,w-ai-7,w-ai-8,w-ai-9",
+          "name": "Room 3",
+          "floorColor": "#C9BFAF",
+          "roof": {
+            "enabled": true,
+            "type": "flat",
+            "height": 0.18,
+            "color": "#2A2E37",
+            "preset": "plain"
+          }
+        },
+        {
+          "id": "w-ai-13,w-ai-14,w-ai-33,w-ai-34,w-ai-36,w-ai-38",
+          "name": "Room 4",
+          "floorColor": "#C9BFAF",
+          "roof": {
+            "enabled": true,
+            "type": "flat",
+            "height": 0.18,
+            "color": "#2A2E37",
+            "preset": "plain"
+          }
+        },
+        {
+          "id": "w-ai-10,w-ai-11,w-ai-12,w-ai-15,w-ai-18",
+          "name": "Room 5",
+          "floorColor": "#C9BFAF",
+          "roof": {
+            "enabled": true,
+            "type": "flat",
+            "height": 0.18,
+            "color": "#2A2E37",
+            "preset": "plain"
+          }
+        },
+        {
+          "id": "w-ai-21,w-ai-22,w-ai-23,w-ai-24,w-ai-26,w-ai-29,w-ai-40",
+          "name": "Room 6",
+          "floorColor": "#C9BFAF",
+          "roof": {
+            "enabled": true,
+            "type": "flat",
+            "height": 0.18,
+            "color": "#2A2E37",
+            "preset": "plain"
+          }
+        },
+        {
+          "id": "w-ai-40,w-ai-41,w-ai-42,w-ai-43",
+          "name": "Room 7",
+          "floorColor": "#C9BFAF",
+          "roof": {
+            "enabled": true,
+            "type": "flat",
+            "height": 0.18,
+            "color": "#2A2E37",
+            "preset": "plain"
+          }
+        },
+        {
+          "id": "w-ai-29,w-ai-30,w-ai-42,w-ai-44",
+          "name": "Room 8",
+          "floorColor": "#C9BFAF",
+          "roof": {
+            "enabled": true,
+            "type": "flat",
+            "height": 0.18,
+            "color": "#2A2E37",
+            "preset": "plain"
+          }
+        },
+        {
+          "id": "w-ai-31,w-ai-32,w-ai-50,w-ai-52",
+          "name": "Room 9",
+          "floorColor": "#C9BFAF",
+          "roof": {
+            "enabled": true,
+            "type": "flat",
+            "height": 0.18,
+            "color": "#2A2E37",
+            "preset": "plain"
+          }
+        },
+        {
+          "id": "w-ai-48,w-ai-49,w-ai-50,w-ai-51",
+          "name": "Room 10",
+          "floorColor": "#C9BFAF",
+          "roof": {
+            "enabled": true,
+            "type": "flat",
+            "height": 0.18,
+            "color": "#2A2E37",
+            "preset": "plain"
+          }
+        }
+      ],
+      "materials": {
+        "wallColor": "#d6c2a1",
+        "wallPreset": "plain",
+        "doorFrameColor": "#4b2e1e",
+        "doorPanelColor": "#8b5a2b",
+        "windowFrameColor": "#eeeeee",
+        "windowGlassColor": "#78c7e8",
+        "roofColor": "#555555",
+        "roofPreset": "plain"
+      },
+      "furniture": [
+        {
+          "id": "furniture-ai-1",
+          "type": "table",
+          "x": -3.729,
+          "y": 3.339,
+          "rotation": 0,
+          "color": "#d97706",
+          "scale": 1.3037949010610723,
+          "roomId": "w-ai-15,w-ai-16,w-ai-17,w-ai-18,w-ai-19,w-ai-22,w-ai-24,w-ai-25,w-ai-26,w-ai-27,w-ai-28,w-ai-30,w-ai-31,w-ai-35,w-ai-36,w-ai-37,w-ai-38,w-ai-41,w-ai-43,w-ai-44,w-ai-45,w-ai-47,w-ai-48,w-ai-49"
+        },
+        {
+          "id": "furniture-ai-2",
+          "type": "chair",
+          "x": -3.255,
+          "y": 4.142,
+          "rotation": 149,
+          "color": "#b45309",
+          "scale": 0.8990870813397128,
+          "roomId": "w-ai-15,w-ai-16,w-ai-17,w-ai-18,w-ai-19,w-ai-22,w-ai-24,w-ai-25,w-ai-26,w-ai-27,w-ai-28,w-ai-30,w-ai-31,w-ai-35,w-ai-36,w-ai-37,w-ai-38,w-ai-41,w-ai-43,w-ai-44,w-ai-45,w-ai-47,w-ai-48,w-ai-49"
+        },
+        {
+          "id": "furniture-ai-3",
+          "type": "chair",
+          "x": -4.224,
+          "y": 4.121,
+          "rotation": 212,
+          "color": "#b45309",
+          "scale": 0.8959598124511918,
+          "roomId": "w-ai-15,w-ai-16,w-ai-17,w-ai-18,w-ai-19,w-ai-22,w-ai-24,w-ai-25,w-ai-26,w-ai-27,w-ai-28,w-ai-30,w-ai-31,w-ai-35,w-ai-36,w-ai-37,w-ai-38,w-ai-41,w-ai-43,w-ai-44,w-ai-45,w-ai-47,w-ai-48,w-ai-49"
+        },
+        {
+          "id": "furniture-ai-4",
+          "type": "chair",
+          "x": -2.823,
+          "y": 3.339,
+          "rotation": 90,
+          "color": "#b45309",
+          "scale": 0.8,
+          "roomId": "w-ai-15,w-ai-16,w-ai-17,w-ai-18,w-ai-19,w-ai-22,w-ai-24,w-ai-25,w-ai-26,w-ai-27,w-ai-28,w-ai-30,w-ai-31,w-ai-35,w-ai-36,w-ai-37,w-ai-38,w-ai-41,w-ai-43,w-ai-44,w-ai-45,w-ai-47,w-ai-48,w-ai-49"
+        },
+        {
+          "id": "furniture-ai-5",
+          "type": "chair",
+          "x": -4.636,
+          "y": 3.318,
+          "rotation": 271,
+          "color": "#b45309",
+          "scale": 0.8,
+          "roomId": "w-ai-15,w-ai-16,w-ai-17,w-ai-18,w-ai-19,w-ai-22,w-ai-24,w-ai-25,w-ai-26,w-ai-27,w-ai-28,w-ai-30,w-ai-31,w-ai-35,w-ai-36,w-ai-37,w-ai-38,w-ai-41,w-ai-43,w-ai-44,w-ai-45,w-ai-47,w-ai-48,w-ai-49"
+        },
+        {
+          "id": "furniture-ai-6",
+          "type": "chair",
+          "x": -4.224,
+          "y": 2.576,
+          "rotation": 327,
+          "color": "#b45309",
+          "scale": 0.8608103439081687,
+          "roomId": "w-ai-15,w-ai-16,w-ai-17,w-ai-18,w-ai-19,w-ai-22,w-ai-24,w-ai-25,w-ai-26,w-ai-27,w-ai-28,w-ai-30,w-ai-31,w-ai-35,w-ai-36,w-ai-37,w-ai-38,w-ai-41,w-ai-43,w-ai-44,w-ai-45,w-ai-47,w-ai-48,w-ai-49"
+        },
+        {
+          "id": "furniture-ai-7",
+          "type": "chair",
+          "x": -3.297,
+          "y": 2.535,
+          "rotation": 28,
+          "color": "#b45309",
+          "scale": 0.8990870813397128,
+          "roomId": "w-ai-15,w-ai-16,w-ai-17,w-ai-18,w-ai-19,w-ai-22,w-ai-24,w-ai-25,w-ai-26,w-ai-27,w-ai-28,w-ai-30,w-ai-31,w-ai-35,w-ai-36,w-ai-37,w-ai-38,w-ai-41,w-ai-43,w-ai-44,w-ai-45,w-ai-47,w-ai-48,w-ai-49"
+        },
+        {
+          "id": "furniture-ai-8",
+          "type": "sofa",
+          "x": 0.29,
+          "y": -0.969,
+          "rotation": 90,
+          "color": "#6b7280",
+          "scale": 1.1164600098419113,
+          "roomId": "w-ai-15,w-ai-16,w-ai-17,w-ai-18,w-ai-19,w-ai-22,w-ai-24,w-ai-25,w-ai-26,w-ai-27,w-ai-28,w-ai-30,w-ai-31,w-ai-35,w-ai-36,w-ai-37,w-ai-38,w-ai-41,w-ai-43,w-ai-44,w-ai-45,w-ai-47,w-ai-48,w-ai-49"
+        },
+        {
+          "id": "furniture-ai-9",
+          "type": "bed",
+          "x": 6.472,
+          "y": 0.809,
+          "rotation": 90,
+          "color": "#a0522d",
+          "scale": 1.155745009511108,
+          "roomId": "w-ai-15,w-ai-16,w-ai-17,w-ai-18,w-ai-19,w-ai-22,w-ai-24,w-ai-25,w-ai-26,w-ai-27,w-ai-28,w-ai-30,w-ai-31,w-ai-35,w-ai-36,w-ai-37,w-ai-38,w-ai-41,w-ai-43,w-ai-44,w-ai-45,w-ai-47,w-ai-48,w-ai-49"
+        },
+        {
+          "id": "furniture-ai-10",
+          "type": "bed",
+          "x": -6.638,
+          "y": -1.879,
+          "rotation": 270,
+          "color": "#a0522d",
+          "scale": 1.155745009511108,
+          "roomId": "w-ai-11,w-ai-13,w-ai-16,w-ai-27,w-ai-3,w-ai-33,w-ai-35,w-ai-37,w-ai-4,w-ai-5,w-ai-6,w-ai-8"
+        },
+        {
+          "id": "furniture-ai-11",
+          "type": "bed",
+          "x": 3.122,
+          "y": -0.514,
+          "rotation": 90,
+          "color": "#a0522d",
+          "scale": 1.155745009511108,
+          "roomId": "w-ai-21,w-ai-22,w-ai-23,w-ai-24,w-ai-26,w-ai-29,w-ai-40"
+        }
+      ],
+      "stairs": []
+    }
+  ],
+  "settings": {},
+  "metadata": {
+    "createdAt": "2026-11-29T05:08:01.978Z",
+    "updatedAt": "2026-11-29T05:08:01.978Z"
+  }
+}

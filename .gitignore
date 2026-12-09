@@ -49,4 +49,5 @@ __pycache__/
 /ml/smoke_test_output/
 /ml/regression/**/app/
 /ml/regression/**/*.glb
+/ml/regression/**/*.zip
 /ml/model_best_val_loss_var.pkl

@@ -2,10 +2,25 @@ import { checkPolygonOverlap, wallCorners, furnitureCorners } from './furniture'
 import { pointInPolygon } from './geometry';
 
 export const STAIR_CATALOG = {
-  straight: { label: 'Straight' },
-  l_shape: { label: 'L-Shaped' },
-  u_shape: { label: 'U-Shaped' },
+  straight: { label: 'Straight', description: 'Linear single-flight staircase' },
+  l_shape: { label: 'L-Shaped', description: 'Quarter-turn flat landing staircase' },
+  u_shape: { label: 'U-Shaped', description: 'Switchback double-flight staircase' },
+  winder: { label: 'Curved / Winder', description: 'Compact 90° radiating winder treads' },
+  spiral: { label: 'Spiral', description: 'Helical radial treads around central pole' },
 };
+
+export function getSpiralRadius(stair) {
+  return Math.max(0.55, (stair?.width ?? 1.0) * 0.9);
+}
+
+function buildRegularPolygon(radius, sides = 12) {
+  const poly = [];
+  for (let i = 0; i < sides; i++) {
+    const a = (i / sides) * Math.PI * 2;
+    poly.push({ x: Math.cos(a) * radius, y: Math.sin(a) * radius });
+  }
+  return poly;
+}
 
 /**
  * Gets the array of convex polygons making up a stair.
@@ -18,7 +33,7 @@ export function getStairPolygons(stair) {
   const { type, x, y, rotation, width, run, landingLength, turnDirection } = stair;
   const w = width ?? 1.0;
   const d = run ?? 3.0;
-  const l = landingLength ?? 1.0;
+  const l = type === 'winder' ? w : (landingLength ?? 1.0);
   
   // Create unrotated, untranslated polygons
   let polys = [];
@@ -32,7 +47,9 @@ export function getStairPolygons(stair) {
       { x: w/2,  y: d/2 },
       { x: -w/2, y: d/2 }
     ]);
-  } else if (type === 'l_shape') {
+  } else if (type === 'spiral') {
+    polys.push(buildRegularPolygon(getSpiralRadius(stair), 12));
+  } else if (type === 'l_shape' || type === 'winder') {
     const flight1Run = d / 2;
     const flight2Run = d / 2;
     
@@ -133,7 +150,7 @@ export function getStairOutline(stair) {
   const { type, x, y, rotation, width, run, landingLength, turnDirection } = stair;
   const w = width ?? 1.0;
   const d = run ?? 3.0;
-  const l = landingLength ?? 1.0;
+  const l = type === 'winder' ? w : (landingLength ?? 1.0);
 
   let pts = [];
 
@@ -145,7 +162,9 @@ export function getStairOutline(stair) {
       { x:  w / 2, y:  d / 2 },
       { x: -w / 2, y:  d / 2 },
     ];
-  } else if (type === 'l_shape') {
+  } else if (type === 'spiral') {
+    pts = buildRegularPolygon(getSpiralRadius(stair), 12);
+  } else if (type === 'l_shape' || type === 'winder') {
     const f1Run = d / 2;
     const f2Run = d / 2;
     const lcy = f1Run / 2 + l / 2;       // landing centre Y

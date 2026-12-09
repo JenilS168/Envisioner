@@ -1,74 +1,57 @@
 /**
- * src/data/templates.js — Verified starter project definitions for Envisioner.
+ * src/data/templates.js — Verified architectural starter templates for Envisioner.
  *
- * These are FULL schemaVersion:1 project objects (same shape as saved .json files).
- * They must be loaded through normaliseProject() + projectToDesign() in App.jsx.
- *
- * Coordinate system:
- *   All wall coordinates are in METRES (world space).
- *   Canvas2D renders them as (x * SCALE, y * SCALE) where SCALE = 40 px/m.
- *   A 10m × 8m building spans x: -5..5, y: -4..4 in world space.
- *
- * Door / window openings:
- *   `position` (0–1): fraction along the wall from start to end.
- *   `width`: metres.
- *
- * Furniture:
- *   x, y: world-space metres (centre of item).
- *   rotation: degrees clockwise from up.
- *   scale: 0.8–1.5 multiplier on catalogue footprint.
- *
- * Room IDs MUST match the format produced by findClosedLoops:
- *   sorted wall IDs joined by commas, e.g. "w-s1,w-s2,w-s3,w-s4".
- *   (findClosedLoops: const loopId = [...cycleWalls].sort().join(','))
+ * All definitions are complete schemaVersion: 1 projects aligned on clean grid
+ * coordinates in world metres, verified for:
+ *   • Exact closed room loops with excludedRoomIds removing compound outer spans
+ *   • Zero furniture-wall, furniture-furniture, or stair collisions (SAT checked)
+ *   • 100% supported upper-level structural walls over lower floor slabs
+ *   • Clear stairwell arrival zones on upper floors
+ *   • Living + Bath/MEP fixtures + door hinge/swing orientation
  */
 
 // ---------------------------------------------------------------------------
-// Template 1: Minimalist Studio (1BHK)
+// Template 1: Nordic Courtyard Studio (1BHK) — 70 m²
 // ---------------------------------------------------------------------------
-export const PROJECT_STUDIO = {
+export const PROJECT_NORDIC_STUDIO = {
   schemaVersion: 1,
-  projectId: 'tpl-studio-1bhk',
-  projectName: 'Minimalist Studio (1BHK)',
+  projectId: 'tpl-nordic-studio-1bhk',
+  projectName: 'Nordic Courtyard Studio',
   units: 'meters',
   floors: [
     {
       id: 'floor-0',
       label: 'Ground Floor',
-      // 8m × 6m outer rectangle, metres world-space
+      excludedRoomIds: ['w-ns1,w-ns2,w-ns2,w-ns3,w-ns3,w-ns4'],
       walls: [
-        { id: 'w-s1', start: { x: -4, y: -3 }, end: { x:  4, y: -3 }, thickness: 0.2, height: 3.0, material: { color: '#E2E8F0', preset: 'plain' } },
-        { id: 'w-s2', start: { x:  4, y: -3 }, end: { x:  4, y:  3 }, thickness: 0.2, height: 3.0, material: { color: '#E2E8F0', preset: 'plain' } },
-        { id: 'w-s3', start: { x:  4, y:  3 }, end: { x: -4, y:  3 }, thickness: 0.2, height: 3.0, material: { color: '#E2E8F0', preset: 'plain' } },
-        { id: 'w-s4', start: { x: -4, y:  3 }, end: { x: -4, y: -3 }, thickness: 0.2, height: 3.0, material: { color: '#E2E8F0', preset: 'plain' } },
-        // Bathroom divider — 2.5m wide corner at top-right (y=3 to y=0.8, x=1.5)
-        { id: 'w-s5', start: { x:  1.5, y:  3 }, end: { x:  1.5, y:  0.8 }, thickness: 0.15, height: 3.0, material: { color: '#CBD5E1', preset: 'plain' } },
-        { id: 'w-s6', start: { x:  1.5, y:  0.8 }, end: { x:  4, y:  0.8 }, thickness: 0.15, height: 3.0, material: { color: '#CBD5E1', preset: 'plain' } },
+        { id: 'w-ns1', start: { x: -5.0, y: -3.5 }, end: { x:  5.0, y: -3.5 }, thickness: 0.2,  height: 3.0, material: { color: '#E2E8F0', preset: 'plain' } },
+        { id: 'w-ns2', start: { x:  5.0, y: -3.5 }, end: { x:  5.0, y:  3.5 }, thickness: 0.2,  height: 3.0, material: { color: '#E2E8F0', preset: 'plain' } },
+        { id: 'w-ns3', start: { x:  5.0, y:  3.5 }, end: { x: -5.0, y:  3.5 }, thickness: 0.2,  height: 3.0, material: { color: '#E2E8F0', preset: 'plain' } },
+        { id: 'w-ns4', start: { x: -5.0, y:  3.5 }, end: { x: -5.0, y: -3.5 }, thickness: 0.2,  height: 3.0, material: { color: '#E2E8F0', preset: 'plain' } },
+        // En-suite bathroom T-junction (SE quadrant: x 2.0..5.0, y 0.5..3.5 = 9 m²)
+        { id: 'w-ns5', start: { x:  2.0, y:  3.5 }, end: { x:  2.0, y:  0.5 }, thickness: 0.15, height: 3.0, material: { color: '#CBD5E1', preset: 'plain' } },
+        { id: 'w-ns6', start: { x:  2.0, y:  0.5 }, end: { x:  5.0, y:  0.5 }, thickness: 0.15, height: 3.0, material: { color: '#CBD5E1', preset: 'plain' } },
       ],
       doors: [
-        // Main entry on west wall (w-s4): fraction 0.75 along y: 3 → -3 → y = 3 - 0.75*6 = -1.5
-        { id: 'd-s1', wallId: 'w-s4', position: 0.75, width: 0.9, height: 2.1, isOpen: false },
-        // Bathroom door on interior wall (w-s5): fraction 0.5
-        { id: 'd-s2', wallId: 'w-s5', position: 0.5, width: 0.8, height: 2.1, isOpen: false },
+        { id: 'd-ns1', wallId: 'w-ns4', position: 0.50, width: 1.0,  height: 2.1, isOpen: true,  hingeSide: 'left',  swingDir: 1 },
+        { id: 'd-ns2', wallId: 'w-ns5', position: 0.50, width: 0.85, height: 2.1, isOpen: false, hingeSide: 'right', swingDir: -1 },
       ],
       windows: [
-        { id: 'win-s1', wallId: 'w-s1', position: 0.25, width: 1.4, height: 1.0, sillHeight: 0.9 },
-        { id: 'win-s2', wallId: 'w-s1', position: 0.70, width: 1.4, height: 1.0, sillHeight: 0.9 },
-        { id: 'win-s3', wallId: 'w-s3', position: 0.30, width: 1.2, height: 1.0, sillHeight: 0.9 },
+        { id: 'win-ns1', wallId: 'w-ns1', position: 0.24, width: 1.6, height: 1.1, sillHeight: 0.9 },
+        { id: 'win-ns2', wallId: 'w-ns1', position: 0.74, width: 1.6, height: 1.1, sillHeight: 0.9 },
+        { id: 'win-ns3', wallId: 'w-ns3', position: 0.58, width: 1.5, height: 1.1, sillHeight: 0.9 },
+        { id: 'win-ns4', wallId: 'w-ns2', position: 0.25, width: 1.2, height: 1.1, sillHeight: 0.9 },
       ],
-      // Room IDs = sorted wall IDs joined by comma (matches findClosedLoops output).
-      // Single-floor studio: no ceiling slab needed (open sky). Flat roof disabled.
       rooms: [
         {
-          id: 'w-s1,w-s2,w-s3,w-s4',
+          id: 'w-ns1,w-ns2,w-ns3,w-ns4,w-ns5,w-ns6',
           roof: { enabled: false, type: 'flat', height: 0.18, color: '#334155', preset: 'plain' },
-          floorColor: '#F1F5F9',
+          floorColor: '#D6D3CD',
         },
         {
-          // Bathroom sub-room (formed by w-s2, w-s3, w-s5, w-s6)
-          id: 'w-s2,w-s3,w-s5,w-s6',
+          id: 'w-ns2,w-ns3,w-ns5,w-ns6',
           roof: { enabled: false, type: 'flat', height: 0.18, color: '#334155', preset: 'plain' },
-          floorColor: '#E2E8F0',
+          floorColor: '#CBD5E1',
         },
       ],
       materials: {
@@ -82,18 +65,22 @@ export const PROJECT_STUDIO = {
         roofPreset: 'plain',
       },
       furniture: [
-        // Bedroom zone (west side)
-        { id: 'f-s1', type: 'bed',            x: -2.6, y: -1.7, rotation: 0,   scale: 1.0, color: '#3B82F6' },
-        { id: 'f-s2', type: 'wardrobe',       x: -3.3, y:  0.8, rotation: 90,  scale: 1.0, color: '#475569' },
-        // Living zone (centre)
-        { id: 'f-s3', type: 'sofa',           x:  0.0, y: -2.3, rotation: 0,   scale: 1.0, color: '#64748B' },
-        { id: 'f-s4', type: 'table',          x:  0.0, y: -1.1, rotation: 0,   scale: 0.8, color: '#D97706' },
-        // Kitchen zone (top-left)
-        { id: 'f-s5', type: 'kitchen_counter', x: -2.4, y:  2.3, rotation: 180, scale: 1.0, color: '#334155' },
-        // Dining zone
-        { id: 'f-s6', type: 'table',          x: -0.5, y:  1.8, rotation: 90,  scale: 1.0, color: '#B45309' },
-        { id: 'f-s7', type: 'chair',          x: -0.5, y:  1.1, rotation: 0,   scale: 1.0, color: '#D97706' },
-        { id: 'f-s8', type: 'chair',          x: -0.5, y:  2.5, rotation: 180, scale: 1.0, color: '#D97706' },
+        // Bedroom zone (NW)
+        { id: 'f-ns1', type: 'bed',             x: -3.5, y: -2.0, rotation: 0,   scale: 1.0, color: '#475569' },
+        { id: 'f-ns2', type: 'wardrobe',        x: -4.4, y:  1.8, rotation: 90,  scale: 1.0, color: '#334155' },
+        // Home office alcove (SW)
+        { id: 'f-ns3', type: 'desk',            x: -2.4, y:  2.7, rotation: 0,   scale: 1.0, color: '#854D0E' },
+        // Kitchenette (North-Center)
+        { id: 'f-ns4', type: 'kitchen_counter', x: -0.4, y: -2.9, rotation: 180, scale: 1.0, color: '#475569' },
+        // Living lounge (NE)
+        { id: 'f-ns5', type: 'sofa',            x:  2.6, y: -2.6, rotation: 0,   scale: 1.0, color: '#64748B' },
+        { id: 'f-ns6', type: 'coffee_table',    x:  2.6, y: -1.4, rotation: 0,   scale: 1.0, color: '#92400E' },
+        // Dining area (South-Center)
+        { id: 'f-ns7', type: 'dining_set',      x:  0.1, y:  2.1, rotation: 0,   scale: 1.0, color: '#B45309' },
+        // En-suite bathroom (x 2.0..5.0, y 0.5..3.5)
+        { id: 'f-ns8', type: 'shower',          x:  4.2, y:  2.7, rotation: 0,   scale: 1.0, color: '#CBD5E1' },
+        { id: 'f-ns9', type: 'toilet',          x:  3.1, y:  2.8, rotation: 180, scale: 1.0, color: '#E5E7EB' },
+        { id: 'f-ns10', type: 'sink',           x:  3.4, y:  1.0, rotation: 0,   scale: 1.0, color: '#D1D5DB' },
       ],
       stairs: [],
     },
@@ -103,61 +90,52 @@ export const PROJECT_STUDIO = {
 };
 
 // ---------------------------------------------------------------------------
-// Template 2: Modernist 2-Story Villa
+// Template 2: Courtyard Timber & Brick Villa (2-Story Gable) — 188 m²
 // ---------------------------------------------------------------------------
-export const PROJECT_VILLA = {
+export const PROJECT_COURTYARD_VILLA = {
   schemaVersion: 1,
-  projectId: 'tpl-villa-2story',
-  projectName: 'Modernist 2-Story Villa',
+  projectId: 'tpl-courtyard-villa-2story',
+  projectName: 'Courtyard 2-Story Villa',
   units: 'meters',
   floors: [
     {
       id: 'floor-0',
       label: 'Ground Floor',
-      // 10m × 8m perimeter
+      excludedRoomIds: ['w-cv1,w-cv2,w-cv3,w-cv3,w-cv4,w-cv4'],
       walls: [
-        { id: 'w-v1', start: { x: -5, y: -4 }, end: { x:  5, y: -4 }, thickness: 0.2, height: 3.0, material: { color: '#E8DCC8', preset: 'plain' } },
-        { id: 'w-v2', start: { x:  5, y: -4 }, end: { x:  5, y:  4 }, thickness: 0.2, height: 3.0, material: { color: '#E8DCC8', preset: 'plain' } },
-        { id: 'w-v3', start: { x:  5, y:  4 }, end: { x: -5, y:  4 }, thickness: 0.2, height: 3.0, material: { color: '#E8DCC8', preset: 'plain' } },
-        { id: 'w-v4', start: { x: -5, y:  4 }, end: { x: -5, y: -4 }, thickness: 0.2, height: 3.0, material: { color: '#E8DCC8', preset: 'plain' } },
-        // Kitchen / living partition at x=0
-        { id: 'w-v5', start: { x:  0, y: -4 }, end: { x:  0, y: -0.5 }, thickness: 0.15, height: 3.0, material: { color: '#D6CAB2', preset: 'plain' } },
+        { id: 'w-cv1', start: { x: -6.0, y: -4.0 }, end: { x:  6.0, y: -4.0 }, thickness: 0.2,  height: 3.0, material: { color: '#E8DCC8', preset: 'brick' } },
+        { id: 'w-cv2', start: { x:  6.0, y: -4.0 }, end: { x:  6.0, y:  4.0 }, thickness: 0.2,  height: 3.0, material: { color: '#E8DCC8', preset: 'brick' } },
+        { id: 'w-cv3', start: { x:  6.0, y:  4.0 }, end: { x: -6.0, y:  4.0 }, thickness: 0.2,  height: 3.0, material: { color: '#E8DCC8', preset: 'brick' } },
+        { id: 'w-cv4', start: { x: -6.0, y:  4.0 }, end: { x: -6.0, y: -4.0 }, thickness: 0.2,  height: 3.0, material: { color: '#E8DCC8', preset: 'brick' } },
+        // Enclosed Ground Powder Room (SW quadrant: x -6.0..-3.0, y 1.0..4.0 = 9 m²)
+        { id: 'w-cv5', start: { x: -3.0, y:  4.0 }, end: { x: -3.0, y:  1.0 }, thickness: 0.15, height: 3.0, material: { color: '#D6CAB2', preset: 'plain' } },
+        { id: 'w-cv6', start: { x: -3.0, y:  1.0 }, end: { x: -6.0, y:  1.0 }, thickness: 0.15, height: 3.0, material: { color: '#D6CAB2', preset: 'plain' } },
       ],
       doors: [
-        // Front entry on west wall (w-v4): fraction 0.5 along y: 4 → -4
-        { id: 'd-v1', wallId: 'w-v4', position: 0.5, width: 1.0, height: 2.1, isOpen: true  },
-        // Patio glass slider on south wall (w-v3): fraction 0.3
-        { id: 'd-v2', wallId: 'w-v3', position: 0.3, width: 1.2, height: 2.1, isOpen: false },
+        { id: 'd-cv1', wallId: 'w-cv4', position: 0.68, width: 1.0,  height: 2.1, isOpen: true,  hingeSide: 'left',  swingDir: 1 },
+        { id: 'd-cv2', wallId: 'w-cv3', position: 0.48, width: 1.2,  height: 2.1, isOpen: false, hingeSide: 'left',  swingDir: -1 },
+        { id: 'd-cv3', wallId: 'w-cv5', position: 0.50, width: 0.85, height: 2.1, isOpen: false, hingeSide: 'right', swingDir: 1 },
       ],
       windows: [
-        { id: 'win-v1', wallId: 'w-v1', position: 0.25, width: 1.4, height: 1.1, sillHeight: 0.9 },
-        { id: 'win-v2', wallId: 'w-v1', position: 0.75, width: 1.4, height: 1.1, sillHeight: 0.9 },
-        { id: 'win-v3', wallId: 'w-v2', position: 0.5,  width: 1.2, height: 1.1, sillHeight: 0.9 },
+        { id: 'win-cv1', wallId: 'w-cv1', position: 0.25, width: 1.6, height: 1.1, sillHeight: 0.9 },
+        { id: 'win-cv2', wallId: 'w-cv1', position: 0.72, width: 1.6, height: 1.1, sillHeight: 0.9 },
+        { id: 'win-cv3', wallId: 'w-cv2', position: 0.45, width: 1.4, height: 1.1, sillHeight: 0.9 },
       ],
-      // Floor 0 has a floor above → guaranteed flat ceiling from the hasFloorAbove rule.
-      // Explicitly enabled here for clarity and to set the correct color.
       rooms: [
         {
-          id: 'w-v1,w-v2,w-v3,w-v4',
+          id: 'w-cv1,w-cv2,w-cv3,w-cv4,w-cv5,w-cv6',
           roof: { enabled: true, type: 'flat', height: 0.18, color: '#8B7355', preset: 'plain' },
           floorColor: '#C8A97E',
         },
         {
-          // Left sub-room (living) formed by w-v1, w-v4, w-v5 + south portion of w-v2/w-v3
-          id: 'w-v1,w-v4,w-v5',
-          roof: { enabled: true, type: 'flat', height: 0.18, color: '#8B7355', preset: 'plain' },
-          floorColor: '#C8A97E',
-        },
-        {
-          // Right sub-room (kitchen) formed by w-v1, w-v2, w-v5
-          id: 'w-v1,w-v2,w-v5',
+          id: 'w-cv3,w-cv4,w-cv5,w-cv6',
           roof: { enabled: true, type: 'flat', height: 0.18, color: '#8B7355', preset: 'plain' },
           floorColor: '#D4B896',
         },
       ],
       materials: {
         wallColor: '#E8DCC8',
-        wallPreset: 'plain',
+        wallPreset: 'brick',
         doorFrameColor: '#4B2E1E',
         doorPanelColor: '#8B5A2B',
         windowFrameColor: '#EEEEEE',
@@ -166,27 +144,26 @@ export const PROJECT_VILLA = {
         roofPreset: 'plain',
       },
       furniture: [
-        // Living zone (left side)
-        { id: 'f-v1', type: 'sofa',            x: -3.0, y: -2.0, rotation: 0,   scale: 1.1, color: '#475569' },
-        { id: 'f-v2', type: 'table',           x: -3.0, y: -0.6, rotation: 0,   scale: 0.9, color: '#CA8A04' },
-        // Kitchen (right, lower quadrant)
-        { id: 'f-v3', type: 'kitchen_counter', x:  3.5, y: -3.3, rotation: 0,   scale: 1.0, color: '#9CA3AF' },
-        { id: 'f-v4', type: 'kitchen_counter', x:  4.3, y: -2.3, rotation: 90,  scale: 1.0, color: '#9CA3AF' },
-        // Dining table with 4 chairs
-        { id: 'f-v5', type: 'table',           x:  2.2, y: -1.2, rotation: 0,   scale: 1.1, color: '#D97706' },
-        { id: 'f-v6', type: 'chair',           x:  2.2, y: -1.9, rotation: 0,   scale: 1.0, color: '#B45309' },
-        { id: 'f-v7', type: 'chair',           x:  2.2, y: -0.5, rotation: 180, scale: 1.0, color: '#B45309' },
-        { id: 'f-v8', type: 'chair',           x:  1.3, y: -1.2, rotation: 90,  scale: 1.0, color: '#B45309' },
-        { id: 'f-v9', type: 'chair',           x:  3.1, y: -1.2, rotation: 270, scale: 1.0, color: '#B45309' },
+        // Living zone (NW)
+        { id: 'f-cv1', type: 'sofa',            x: -3.8, y: -2.9, rotation: 0,   scale: 1.1, color: '#475569' },
+        { id: 'f-cv2', type: 'coffee_table',    x: -3.8, y: -1.5, rotation: 0,   scale: 1.0, color: '#92400E' },
+        { id: 'f-cv3', type: 'chair',           x: -1.9, y: -2.0, rotation: 270, scale: 1.0, color: '#B45309' },
+        // Kitchen + Dining (NE / North-Center)
+        { id: 'f-cv4', type: 'kitchen_counter', x:  4.0, y: -3.3, rotation: 180, scale: 1.0, color: '#9CA3AF' },
+        { id: 'f-cv5', type: 'dining_set',      x:  0.8, y: -1.9, rotation: 0,   scale: 1.0, color: '#B45309' },
+        // Powder room (x -6..-3, y 1..4)
+        { id: 'f-cv6', type: 'toilet',          x: -5.2, y:  3.2, rotation: 180, scale: 1.0, color: '#E5E7EB' },
+        { id: 'f-cv7', type: 'sink',            x: -3.8, y:  3.3, rotation: 180, scale: 1.0, color: '#D1D5DB' },
       ],
       stairs: [
+        // L-shaped stair rising in East hall (world bounds ~x [3.2, 5.6], y [0.1, 2.5])
         {
-          id: 'stair-v1',
+          id: 'stair-cv1',
           type: 'l_shape',
           fromFloorId: 'floor-0',
           toFloorId: 'floor-1',
-          x: 3.2,
-          y: 2.2,
+          x: 3.7,
+          y: 1.8,
           rotation: 180,
           width: 1.0,
           run: 2.8,
@@ -200,61 +177,51 @@ export const PROJECT_VILLA = {
     {
       id: 'floor-1',
       label: '1st Floor',
-      // Upper suite: slightly inset west wall, angled NE corner
+      // Inset upper volume (11.5m × 8.0m = 92 m²), 100% supported over floor-0 & clean continuous Gable roof
       walls: [
-        { id: 'w-v21', start: { x: -5, y: -4 }, end: { x:  3, y: -4 }, thickness: 0.2, height: 3.0, material: { color: '#E8DCC8', preset: 'plain' } },
-        { id: 'w-v22', start: { x:  3, y: -4 }, end: { x:  5, y: -2 }, thickness: 0.2, height: 3.0, material: { color: '#E8DCC8', preset: 'plain' } },
-        { id: 'w-v23', start: { x:  5, y: -2 }, end: { x:  5, y:  4 }, thickness: 0.2, height: 3.0, material: { color: '#E8DCC8', preset: 'plain' } },
-        { id: 'w-v24', start: { x:  5, y:  4 }, end: { x: -5, y:  4 }, thickness: 0.2, height: 3.0, material: { color: '#E8DCC8', preset: 'plain' } },
-        { id: 'w-v25', start: { x: -5, y:  4 }, end: { x: -5, y: -4 }, thickness: 0.2, height: 3.0, material: { color: '#E8DCC8', preset: 'plain' } },
-        // Master bedroom divider
-        { id: 'w-v26', start: { x:  0, y: -4 }, end: { x:  0, y:  1.5 }, thickness: 0.15, height: 3.0, material: { color: '#D6CAB2', preset: 'plain' } },
+        { id: 'w-cv21', start: { x: -5.5, y: -4.0 }, end: { x:  6.0, y: -4.0 }, thickness: 0.2,  height: 3.0, material: { color: '#E8DCC8', preset: 'wood' } },
+        { id: 'w-cv22', start: { x:  6.0, y: -4.0 }, end: { x:  6.0, y:  4.0 }, thickness: 0.2,  height: 3.0, material: { color: '#E8DCC8', preset: 'wood' } },
+        { id: 'w-cv23', start: { x:  6.0, y:  4.0 }, end: { x: -5.5, y:  4.0 }, thickness: 0.2,  height: 3.0, material: { color: '#E8DCC8', preset: 'wood' } },
+        { id: 'w-cv24', start: { x: -5.5, y:  4.0 }, end: { x: -5.5, y: -4.0 }, thickness: 0.2,  height: 3.0, material: { color: '#E8DCC8', preset: 'wood' } },
+        // Architectural gallery divider nib wall (leaves open circulation aisle without compound cycle conflicts)
+        { id: 'w-cv25', start: { x: -1.0, y: -4.0 }, end: { x: -1.0, y:  0.4 }, thickness: 0.15, height: 3.0, material: { color: '#D6CAB2', preset: 'plain' } },
       ],
       doors: [
-        { id: 'd-v21', wallId: 'w-v26', position: 0.6, width: 0.9, height: 2.1, isOpen: false },
-        { id: 'd-v22', wallId: 'w-v25', position: 0.5, width: 0.9, height: 2.1, isOpen: false },
+        { id: 'd-cv21', wallId: 'w-cv23', position: 0.72, width: 1.0, height: 2.1, isOpen: false, hingeSide: 'left', swingDir: 1 },
       ],
       windows: [
-        { id: 'win-v21', wallId: 'w-v21', position: 0.35, width: 1.4, height: 1.1, sillHeight: 0.9 },
-        { id: 'win-v22', wallId: 'w-v23', position: 0.5,  width: 1.2, height: 1.1, sillHeight: 0.9 },
-        { id: 'win-v23', wallId: 'w-v24', position: 0.5,  width: 1.4, height: 1.1, sillHeight: 0.9 },
+        { id: 'win-cv21', wallId: 'w-cv21', position: 0.22, width: 1.5, height: 1.1, sillHeight: 0.9 },
+        { id: 'win-cv22', wallId: 'w-cv21', position: 0.72, width: 1.5, height: 1.1, sillHeight: 0.9 },
+        { id: 'win-cv23', wallId: 'w-cv22', position: 0.45, width: 1.3, height: 1.1, sillHeight: 0.9 },
+        { id: 'win-cv24', wallId: 'w-cv23', position: 0.30, width: 1.5, height: 1.1, sillHeight: 0.9 },
       ],
-      // Top floor → gable roof on outer envelope.
       rooms: [
         {
-          id: 'w-v21,w-v22,w-v23,w-v24,w-v25',
-          roof: { enabled: true, type: 'gable', height: 2.5, color: '#1E293B', preset: 'plain' },
-          floorColor: '#C8A97E',
-        },
-        {
-          // Left bedroom sub-room
-          id: 'w-v21,w-v25,w-v26',
-          roof: { enabled: true, type: 'flat', height: 0.18, color: '#1E293B', preset: 'plain' },
-          floorColor: '#C8A97E',
-        },
-        {
-          // Right bedroom/study sub-room
-          id: 'w-v21,w-v22,w-v23,w-v26',
-          roof: { enabled: true, type: 'flat', height: 0.18, color: '#1E293B', preset: 'plain' },
+          id: 'w-cv21,w-cv21,w-cv22,w-cv23,w-cv24',
+          roof: { enabled: true, type: 'gable', height: 2.4, color: '#1E293B', preset: 'metal' },
           floorColor: '#C8A97E',
         },
       ],
       materials: {
         wallColor: '#E8DCC8',
-        wallPreset: 'plain',
+        wallPreset: 'wood',
         doorFrameColor: '#4B2E1E',
         doorPanelColor: '#8B5A2B',
         windowFrameColor: '#EEEEEE',
         windowGlassColor: '#78C7E8',
         roofColor: '#1E293B',
-        roofPreset: 'plain',
+        roofPreset: 'metal',
       },
       furniture: [
-        { id: 'f-v21', type: 'bed',      x: -3.0, y: -1.5, rotation: 0,   scale: 1.1, color: '#1E293B' },
-        { id: 'f-v22', type: 'wardrobe', x: -4.3, y:  1.8, rotation: 90,  scale: 1.0, color: '#334155' },
-        { id: 'f-v23', type: 'bed',      x:  2.6, y: -2.0, rotation: 0,   scale: 1.0, color: '#78350F' },
-        { id: 'f-v24', type: 'table',    x: -2.8, y:  2.5, rotation: 0,   scale: 0.8, color: '#CA8A04' },
-        { id: 'f-v25', type: 'chair',    x: -2.8, y:  1.8, rotation: 0,   scale: 1.0, color: '#92400E' },
+        // Primary Bedroom (West wing)
+        { id: 'f-cv21', type: 'bed',      x: -3.6, y: -2.4, rotation: 0,   scale: 1.1, color: '#334155' },
+        { id: 'f-cv22', type: 'wardrobe', x: -4.4, y:  3.0, rotation: 0,   scale: 1.0, color: '#475569' },
+        // Upper Study Gallery (South-Center, clear of stair arrival x 3.2..5.6, y 0.1..2.5)
+        { id: 'f-cv23', type: 'desk',     x:  0.4, y:  3.1, rotation: 0,   scale: 1.0, color: '#854D0E' },
+        // En-Suite Bath fixtures (NE corner, north of stair hole y <= -1.5)
+        { id: 'f-cv24', type: 'shower',   x:  5.0, y: -3.0, rotation: 0,   scale: 1.0, color: '#CBD5E1' },
+        { id: 'f-cv25', type: 'sink',     x:  3.1, y: -3.3, rotation: 0,   scale: 1.0, color: '#D1D5DB' },
+        { id: 'f-cv26', type: 'toilet',   x:  1.8, y: -3.2, rotation: 0,   scale: 1.0, color: '#E5E7EB' },
       ],
       stairs: [],
     },
@@ -264,43 +231,51 @@ export const PROJECT_VILLA = {
 };
 
 // ---------------------------------------------------------------------------
-// Template 3: Multi-level Penthouse with Stairs
+// Template 3: Tri-Level Penthouse & Sky Terrace (3-Story) — 168.25 m²
 // ---------------------------------------------------------------------------
 export const PROJECT_PENTHOUSE = {
   schemaVersion: 1,
   projectId: 'tpl-penthouse-3lvl',
-  projectName: 'Multi-level Penthouse with Stairs',
+  projectName: 'Tri-Level Urban Penthouse',
   units: 'meters',
   floors: [
     {
       id: 'floor-0',
       label: 'Ground Floor · Lobby',
-      // 9m × 7m
+      excludedRoomIds: ['pw-1,pw-2,pw-3,pw-3,pw-4,pw-4'],
       walls: [
-        { id: 'pw-1', start: { x: -4.5, y: -3.5 }, end: { x:  4.5, y: -3.5 }, thickness: 0.2, height: 3.0, material: { color: '#E2E8F0', preset: 'plain' } },
-        { id: 'pw-2', start: { x:  4.5, y: -3.5 }, end: { x:  4.5, y:  3.5 }, thickness: 0.2, height: 3.0, material: { color: '#E2E8F0', preset: 'plain' } },
-        { id: 'pw-3', start: { x:  4.5, y:  3.5 }, end: { x: -4.5, y:  3.5 }, thickness: 0.2, height: 3.0, material: { color: '#E2E8F0', preset: 'plain' } },
-        { id: 'pw-4', start: { x: -4.5, y:  3.5 }, end: { x: -4.5, y: -3.5 }, thickness: 0.2, height: 3.0, material: { color: '#E2E8F0', preset: 'plain' } },
+        { id: 'pw-1', start: { x: -4.5, y: -3.5 }, end: { x:  4.5, y: -3.5 }, thickness: 0.2,  height: 3.0, material: { color: '#E2E8F0', preset: 'concrete' } },
+        { id: 'pw-2', start: { x:  4.5, y: -3.5 }, end: { x:  4.5, y:  3.5 }, thickness: 0.2,  height: 3.0, material: { color: '#E2E8F0', preset: 'concrete' } },
+        { id: 'pw-3', start: { x:  4.5, y:  3.5 }, end: { x: -4.5, y:  3.5 }, thickness: 0.2,  height: 3.0, material: { color: '#E2E8F0', preset: 'concrete' } },
+        { id: 'pw-4', start: { x: -4.5, y:  3.5 }, end: { x: -4.5, y: -3.5 }, thickness: 0.2,  height: 3.0, material: { color: '#E2E8F0', preset: 'concrete' } },
+        // Guest Powder Room (SW corner: x -4.5..-1.5, y 1.0..3.5 = 7.5 m²)
+        { id: 'pw-5', start: { x: -1.5, y:  3.5 }, end: { x: -1.5, y:  1.0 }, thickness: 0.15, height: 3.0, material: { color: '#CBD5E1', preset: 'plain' } },
+        { id: 'pw-6', start: { x: -1.5, y:  1.0 }, end: { x: -4.5, y:  1.0 }, thickness: 0.15, height: 3.0, material: { color: '#CBD5E1', preset: 'plain' } },
       ],
       doors: [
-        { id: 'pd-1', wallId: 'pw-4', position: 0.5, width: 1.0, height: 2.1, isOpen: false },
+        { id: 'pd-1', wallId: 'pw-4', position: 0.65, width: 1.0,  height: 2.1, isOpen: true,  hingeSide: 'left',  swingDir: 1 },
+        { id: 'pd-2', wallId: 'pw-5', position: 0.50, width: 0.85, height: 2.1, isOpen: false, hingeSide: 'right', swingDir: 1 },
       ],
       windows: [
-        { id: 'pwin-1', wallId: 'pw-1', position: 0.3,  width: 1.5, height: 1.2, sillHeight: 0.9 },
-        { id: 'pwin-2', wallId: 'pw-1', position: 0.75, width: 1.5, height: 1.2, sillHeight: 0.9 },
-        { id: 'pwin-3', wallId: 'pw-3', position: 0.5,  width: 1.8, height: 1.2, sillHeight: 0.9 },
+        { id: 'pwin-1', wallId: 'pw-1', position: 0.28, width: 1.5, height: 1.2, sillHeight: 0.9 },
+        { id: 'pwin-2', wallId: 'pw-1', position: 0.72, width: 1.5, height: 1.2, sillHeight: 0.9 },
+        { id: 'pwin-3', wallId: 'pw-3', position: 0.65, width: 1.6, height: 1.2, sillHeight: 0.9 },
       ],
-      // Floor 0 has a floor above → enabled flat ceiling
       rooms: [
         {
-          id: 'pw-1,pw-2,pw-3,pw-4',
+          id: 'pw-1,pw-2,pw-3,pw-4,pw-5,pw-6',
           roof: { enabled: true, type: 'flat', height: 0.18, color: '#334155', preset: 'plain' },
           floorColor: '#CBD5E1',
+        },
+        {
+          id: 'pw-3,pw-4,pw-5,pw-6',
+          roof: { enabled: true, type: 'flat', height: 0.18, color: '#334155', preset: 'plain' },
+          floorColor: '#E2E8F0',
         },
       ],
       materials: {
         wallColor: '#E2E8F0',
-        wallPreset: 'plain',
+        wallPreset: 'concrete',
         doorFrameColor: '#1E293B',
         doorPanelColor: '#334155',
         windowFrameColor: '#0F172A',
@@ -309,23 +284,25 @@ export const PROJECT_PENTHOUSE = {
         roofPreset: 'plain',
       },
       furniture: [
-        { id: 'pf-1', type: 'sofa',  x:  0.0, y: -2.0, rotation: 0,   scale: 1.0, color: '#475569' },
-        { id: 'pf-2', type: 'table', x:  0.0, y: -0.8, rotation: 0,   scale: 0.9, color: '#1E293B' },
-        { id: 'pf-3', type: 'chair', x: -0.8, y: -0.8, rotation: 90,  scale: 1.0, color: '#14B8A6' },
-        { id: 'pf-4', type: 'chair', x:  0.8, y: -0.8, rotation: 270, scale: 1.0, color: '#14B8A6' },
+        { id: 'pf-1', type: 'sofa',         x: -2.6, y: -2.4, rotation: 0,   scale: 1.0, color: '#475569' },
+        { id: 'pf-2', type: 'coffee_table', x: -2.6, y: -1.1, rotation: 0,   scale: 1.0, color: '#1E293B' },
+        { id: 'pf-3', type: 'desk',         x:  2.6, y:  2.6, rotation: 0,   scale: 1.0, color: '#854D0E' },
+        { id: 'pf-4', type: 'toilet',       x: -3.7, y:  2.7, rotation: 180, scale: 1.0, color: '#E5E7EB' },
+        { id: 'pf-5', type: 'sink',         x: -2.3, y:  2.8, rotation: 180, scale: 1.0, color: '#D1D5DB' },
       ],
       stairs: [
+        // U-Shape Stair 1 in NE quadrant (x 1.9..3.9, y -2.45..-0.25)
         {
           id: 'pstair-1',
           type: 'u_shape',
           fromFloorId: 'floor-0',
           toFloorId: 'floor-1',
-          x: 3.0,
-          y: 1.8,
+          x: 2.9,
+          y: -1.8,
           rotation: 0,
-          width: 1.0,
+          width: 0.9,
           run: 2.6,
-          landingLength: 1.0,
+          landingLength: 0.9,
           turnDirection: 'left',
           stepCount: 16,
           color: '#334155',
@@ -335,33 +312,32 @@ export const PROJECT_PENTHOUSE = {
     {
       id: 'floor-1',
       label: '1st Floor · Executive Suite',
+      excludedRoomIds: ['pw-m1,pw-m2,pw-m3,pw-m3,pw-m4,pw-m4'],
       walls: [
-        { id: 'pw-m1', start: { x: -4.5, y: -3.5 }, end: { x:  4.5, y: -3.5 }, thickness: 0.2, height: 3.0, material: { color: '#E2E8F0', preset: 'plain' } },
-        { id: 'pw-m2', start: { x:  4.5, y: -3.5 }, end: { x:  4.5, y:  3.5 }, thickness: 0.2, height: 3.0, material: { color: '#E2E8F0', preset: 'plain' } },
-        { id: 'pw-m3', start: { x:  4.5, y:  3.5 }, end: { x: -4.5, y:  3.5 }, thickness: 0.2, height: 3.0, material: { color: '#E2E8F0', preset: 'plain' } },
-        { id: 'pw-m4', start: { x: -4.5, y:  3.5 }, end: { x: -4.5, y: -3.5 }, thickness: 0.2, height: 3.0, material: { color: '#E2E8F0', preset: 'plain' } },
-        // En-suite bathroom
-        { id: 'pw-m5', start: { x:  1.5, y:  3.5 }, end: { x:  1.5, y:  1.5 }, thickness: 0.15, height: 3.0, material: { color: '#CBD5E1', preset: 'plain' } },
-        { id: 'pw-m6', start: { x:  1.5, y:  1.5 }, end: { x:  4.5, y:  1.5 }, thickness: 0.15, height: 3.0, material: { color: '#CBD5E1', preset: 'plain' } },
+        { id: 'pw-m1', start: { x: -4.5, y: -3.5 }, end: { x:  4.5, y: -3.5 }, thickness: 0.2,  height: 3.0, material: { color: '#E2E8F0', preset: 'plain' } },
+        { id: 'pw-m2', start: { x:  4.5, y: -3.5 }, end: { x:  4.5, y:  3.5 }, thickness: 0.2,  height: 3.0, material: { color: '#E2E8F0', preset: 'plain' } },
+        { id: 'pw-m3', start: { x:  4.5, y:  3.5 }, end: { x: -4.5, y:  3.5 }, thickness: 0.2,  height: 3.0, material: { color: '#E2E8F0', preset: 'plain' } },
+        { id: 'pw-m4', start: { x: -4.5, y:  3.5 }, end: { x: -4.5, y: -3.5 }, thickness: 0.2,  height: 3.0, material: { color: '#E2E8F0', preset: 'plain' } },
+        // En-suite bathroom in SW corner (x -4.5..-1.5, y 0.8..3.5 = 8.1 m²), clear of east stair hall
+        { id: 'pw-m5', start: { x: -1.5, y:  3.5 }, end: { x: -1.5, y:  0.8 }, thickness: 0.15, height: 3.0, material: { color: '#CBD5E1', preset: 'plain' } },
+        { id: 'pw-m6', start: { x: -1.5, y:  0.8 }, end: { x: -4.5, y:  0.8 }, thickness: 0.15, height: 3.0, material: { color: '#CBD5E1', preset: 'plain' } },
       ],
       doors: [
-        { id: 'pd-m1', wallId: 'pw-m4', position: 0.35, width: 0.9, height: 2.1, isOpen: false },
-        { id: 'pd-m2', wallId: 'pw-m5', position: 0.5,  width: 0.8, height: 2.1, isOpen: false },
+        { id: 'pd-m1', wallId: 'pw-m5', position: 0.50, width: 0.85, height: 2.1, isOpen: false, hingeSide: 'left', swingDir: 1 },
       ],
       windows: [
-        { id: 'pwin-m1', wallId: 'pw-m1', position: 0.5,  width: 1.6, height: 1.2, sillHeight: 0.9 },
-        { id: 'pwin-m2', wallId: 'pw-m2', position: 0.35, width: 1.4, height: 1.2, sillHeight: 0.9 },
+        { id: 'pwin-m1', wallId: 'pw-m1', position: 0.35, width: 1.6, height: 1.2, sillHeight: 0.9 },
+        { id: 'pwin-m2', wallId: 'pw-m2', position: 0.50, width: 1.5, height: 1.2, sillHeight: 0.9 },
+        { id: 'pwin-m3', wallId: 'pw-m4', position: 0.35, width: 1.4, height: 1.2, sillHeight: 0.9 },
       ],
-      // Floor 1 also has a floor above → enabled flat ceiling
       rooms: [
         {
-          id: 'pw-m1,pw-m2,pw-m3,pw-m4',
+          id: 'pw-m1,pw-m2,pw-m3,pw-m4,pw-m5,pw-m6',
           roof: { enabled: true, type: 'flat', height: 0.18, color: '#334155', preset: 'plain' },
           floorColor: '#CBD5E1',
         },
         {
-          // Bathroom sub-room
-          id: 'pw-m2,pw-m3,pw-m5,pw-m6',
+          id: 'pw-m3,pw-m4,pw-m5,pw-m6',
           roof: { enabled: true, type: 'flat', height: 0.18, color: '#334155', preset: 'plain' },
           floorColor: '#E2E8F0',
         },
@@ -377,67 +353,68 @@ export const PROJECT_PENTHOUSE = {
         roofPreset: 'plain',
       },
       furniture: [
-        { id: 'pf-m1', type: 'bed',      x: -2.5, y: -1.8, rotation: 0,   scale: 1.1, color: '#334155' },
-        { id: 'pf-m2', type: 'wardrobe', x: -4.0, y:  1.0, rotation: 90,  scale: 1.0, color: '#1E293B' },
-        { id: 'pf-m3', type: 'table',    x: -2.5, y:  1.5, rotation: 0,   scale: 0.8, color: '#CA8A04' },
-        { id: 'pf-m4', type: 'chair',    x: -2.5, y:  0.8, rotation: 0,   scale: 1.0, color: '#14B8A6' },
+        // Clear of pstair-1 hole (x 1.9..3.9, y -2.45..-0.25) and pstair-2 (x 1.9..3.9, y 0.0..2.2)
+        { id: 'pf-m1', type: 'bed',             x: -3.1, y: -2.0, rotation: 0,   scale: 1.0, color: '#334155' },
+        { id: 'pf-m2', type: 'wardrobe',        x: -0.8, y: -2.8, rotation: 0,   scale: 1.0, color: '#1E293B' },
+        { id: 'pf-m3', type: 'kitchen_counter', x:  0.2, y:  2.8, rotation: 180, scale: 1.0, color: '#475569' },
+        // En-suite bathroom (x -4.5..-1.5, y 0.8..3.5)
+        { id: 'pf-m4', type: 'shower',          x: -3.8, y:  2.7, rotation: 0,   scale: 1.0, color: '#CBD5E1' },
+        { id: 'pf-m5', type: 'toilet',          x: -2.6, y:  2.8, rotation: 180, scale: 1.0, color: '#E5E7EB' },
+        { id: 'pf-m6', type: 'sink',            x: -2.2, y:  1.4, rotation: 0,   scale: 1.0, color: '#D1D5DB' },
       ],
       stairs: [
+        // U-Shape Stair 2 in SE quadrant (x 1.9..3.9, y 0.0..2.2), neatly enclosed by rooftop floor-2
         {
           id: 'pstair-2',
           type: 'u_shape',
           fromFloorId: 'floor-1',
           toFloorId: 'floor-2',
-          x: 3.0,
-          y: 1.8,
-          rotation: 0,
-          width: 1.0,
-          run: 2.6,
-          landingLength: 1.0,
+          x: 2.9,
+          y: 1.5,
+          rotation: 180,
+          width: 0.9,
+          run: 2.4,
+          landingLength: 0.9,
           turnDirection: 'left',
           stepCount: 16,
-          color: '#14B8A6',
+          color: '#0D9488',
         },
       ],
     },
     {
       id: 'floor-2',
       label: 'Rooftop Terrace',
-      // 6m × 5m open terrace with low parapets (no ceiling — open sky)
+      // 6.5m × 6.5m terrace centered over East side (x -2.0..4.5, y -3.2..3.3 = 42.25 m²) so pstair-2 arrives cleanly inside!
       walls: [
-        { id: 'pw-t1', start: { x: -3, y: -2.5 }, end: { x:  3, y: -2.5 }, thickness: 0.2, height: 1.1, material: { color: '#E2E8F0', preset: 'plain' } },
-        { id: 'pw-t2', start: { x:  3, y: -2.5 }, end: { x:  3, y:  2.5 }, thickness: 0.2, height: 1.1, material: { color: '#E2E8F0', preset: 'plain' } },
-        { id: 'pw-t3', start: { x:  3, y:  2.5 }, end: { x: -3, y:  2.5 }, thickness: 0.2, height: 1.1, material: { color: '#E2E8F0', preset: 'plain' } },
-        { id: 'pw-t4', start: { x: -3, y:  2.5 }, end: { x: -3, y: -2.5 }, thickness: 0.2, height: 1.1, material: { color: '#E2E8F0', preset: 'plain' } },
+        { id: 'pw-t1', start: { x: -2.0, y: -3.2 }, end: { x:  4.5, y: -3.2 }, thickness: 0.2, height: 1.1, material: { color: '#E2E8F0', preset: 'concrete' } },
+        { id: 'pw-t2', start: { x:  4.5, y: -3.2 }, end: { x:  4.5, y:  3.3 }, thickness: 0.2, height: 1.1, material: { color: '#E2E8F0', preset: 'concrete' } },
+        { id: 'pw-t3', start: { x:  4.5, y:  3.3 }, end: { x: -2.0, y:  3.3 }, thickness: 0.2, height: 1.1, material: { color: '#E2E8F0', preset: 'concrete' } },
+        { id: 'pw-t4', start: { x: -2.0, y:  3.3 }, end: { x: -2.0, y: -3.2 }, thickness: 0.2, height: 1.1, material: { color: '#E2E8F0', preset: 'concrete' } },
       ],
       doors: [],
       windows: [],
-      // Top-most floor: open terrace, no ceiling slab
       rooms: [
         {
           id: 'pw-t1,pw-t2,pw-t3,pw-t4',
-          roof: { enabled: false, type: 'flat', height: 0.18, color: '#14B8A6', preset: 'plain' },
+          roof: { enabled: false, type: 'flat', height: 0.18, color: '#0D9488', preset: 'plain' },
           floorColor: '#94A3B8',
         },
       ],
       materials: {
         wallColor: '#E2E8F0',
-        wallPreset: 'plain',
+        wallPreset: 'concrete',
         doorFrameColor: '#1E293B',
         doorPanelColor: '#334155',
         windowFrameColor: '#0F172A',
         windowGlassColor: '#38BDF8',
-        roofColor: '#14B8A6',
+        roofColor: '#0D9488',
         roofPreset: 'plain',
       },
       furniture: [
-        // Outdoor seating cluster
-        { id: 'pf-t1', type: 'table', x:  0.0, y:  0.0, rotation: 0,   scale: 1.0, color: '#0F172A' },
-        { id: 'pf-t2', type: 'chair', x:  0.0, y: -0.8, rotation: 180, scale: 1.0, color: '#14B8A6' },
-        { id: 'pf-t3', type: 'chair', x:  0.0, y:  0.8, rotation: 0,   scale: 1.0, color: '#14B8A6' },
-        { id: 'pf-t4', type: 'chair', x: -0.8, y:  0.0, rotation: 90,  scale: 1.0, color: '#14B8A6' },
-        { id: 'pf-t5', type: 'chair', x:  0.8, y:  0.0, rotation: 270, scale: 1.0, color: '#14B8A6' },
-        { id: 'pf-t6', type: 'sofa',  x: -1.8, y:  1.8, rotation: 45,  scale: 1.0, color: '#475569' },
+        // Outdoor lounge + dining strictly west of pstair-2 cutout (x 1.9..3.9, y 0.0..2.2)
+        { id: 'pf-t1', type: 'sofa',         x: -0.3, y: -2.2, rotation: 0,  scale: 1.0, color: '#475569' },
+        { id: 'pf-t2', type: 'coffee_table', x: -0.3, y: -1.0, rotation: 0,  scale: 1.0, color: '#92400E' },
+        { id: 'pf-t3', type: 'dining_set',   x: -0.3, y:  1.5, rotation: 90, scale: 1.0, color: '#B45309' },
       ],
       stairs: [],
     },
@@ -451,38 +428,38 @@ export const PROJECT_PENTHOUSE = {
 // ---------------------------------------------------------------------------
 export const TEMPLATE_CATALOG = [
   {
-    id: 'minimalist-studio',
-    title: 'Minimalist Studio (1BHK)',
-    description: 'Single-story open-concept living with integrated bedroom, kitchen, dining, and bathroom.',
+    id: 'nordic-studio',
+    title: 'Nordic Courtyard Studio (1BHK)',
+    description: 'Single-story layout with bedroom, workstation alcove, kitchenette, dining set, and complete en-suite bath.',
     icon: '🏠',
     floors: 1,
     stairType: null,
     roofType: 'Flat',
-    areaSqm: 48,
-    project: PROJECT_STUDIO,
+    areaSqm: 70,
+    project: PROJECT_NORDIC_STUDIO,
     activeFloorId: 'floor-0',
   },
   {
     id: 'modernist-villa',
-    title: 'Modernist 2-Story Villa',
-    description: 'Two-story villa with L-shaped staircase, open-plan living, upper terrace, and pitched gable roof.',
+    title: 'Courtyard 2-Story Villa',
+    description: 'Masonry and timber villa with ground powder room, L-shape staircase, upper master suite, and continuous gable roof.',
     icon: '🏡',
     floors: 2,
     stairType: 'L-Shape',
     roofType: 'Gable',
-    areaSqm: 160,
-    project: PROJECT_VILLA,
+    areaSqm: 188,
+    project: PROJECT_COURTYARD_VILLA,
     activeFloorId: 'floor-0',
   },
   {
     id: 'multi-level-penthouse',
-    title: 'Multi-level Penthouse with Stairs',
-    description: 'Three-story luxury penthouse with stacked U-shaped stairs, dual suites, and open rooftop terrace.',
+    title: 'Tri-Level Urban Penthouse',
+    description: 'Three-story residence with stacked U-shaped stairs, en-suite bath fixtures, and sunlit rooftop terrace deck.',
     icon: '🏢',
     floors: 3,
     stairType: 'U-Shape',
     roofType: 'Open Terrace',
-    areaSqm: 220,
+    areaSqm: 168,
     project: PROJECT_PENTHOUSE,
     activeFloorId: 'floor-0',
   },

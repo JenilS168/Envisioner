@@ -1,0 +1,3170 @@
+{
+  "pipeline": "plan-symbols-7",
+  "weights_sha256": "515a1ab814cec860e051b8febb8244032309e1e15b77fead42b282ae939e13aa",
+  "comparisons": {
+    "validation": [
+      {
+        "key": "resplan_1807",
+        "source": "res",
+        "baseline": {
+          "window": [
+            1,
+            6,
+            2
+          ],
+          "door": [
+            4,
+            7,
+            11
+          ]
+        },
+        "candidate": {
+          "window": [
+            4,
+            6,
+            6
+          ],
+          "door": [
+            4,
+            7,
+            10
+          ]
+        }
+      },
+      {
+        "key": "resplan_5502",
+        "source": "res",
+        "baseline": {
+          "window": [
+            0,
+            7,
+            1
+          ],
+          "door": [
+            8,
+            9,
+            11
+          ]
+        },
+        "candidate": {
+          "window": [
+            7,
+            7,
+            8
+          ],
+          "door": [
+            8,
+            9,
+            10
+          ]
+        }
+      },
+      {
+        "key": "resplan_13270",
+        "source": "res",
+        "baseline": {
+          "window": [
+            0,
+            3,
+            1
+          ],
+          "door": [
+            2,
+            3,
+            4
+          ]
+        },
+        "candidate": {
+          "window": [
+            2,
+            3,
+            3
+          ],
+          "door": [
+            2,
+            3,
+            4
+          ]
+        }
+      },
+      {
+        "key": "resplan_5530",
+        "source": "res",
+        "baseline": {
+          "window": [
+            0,
+            3,
+            1
+          ],
+          "door": [
+            3,
+            6,
+            8
+          ]
+        },
+        "candidate": {
+          "window": [
+            2,
+            3,
+            4
+          ],
+          "door": [
+            3,
+            6,
+            8
+          ]
+        }
+      },
+      {
+        "key": "resplan_6702",
+        "source": "res",
+        "baseline": {
+          "window": [
+            0,
+            1,
+            0
+          ],
+          "door": [
+            5,
+            8,
+            8
+          ]
+        },
+        "candidate": {
+          "window": [
+            0,
+            1,
+            0
+          ],
+          "door": [
+            5,
+            8,
+            8
+          ]
+        }
+      },
+      {
+        "key": "resplan_16666",
+        "source": "res",
+        "baseline": {
+          "window": [
+            0,
+            6,
+            1
+          ],
+          "door": [
+            2,
+            5,
+            4
+          ]
+        },
+        "candidate": {
+          "window": [
+            2,
+            6,
+            6
+          ],
+          "door": [
+            2,
+            5,
+            4
+          ]
+        }
+      },
+      {
+        "key": "resplan_11770",
+        "source": "res",
+        "baseline": {
+          "window": [
+            0,
+            1,
+            0
+          ],
+          "door": [
+            5,
+            5,
+            6
+          ]
+        },
+        "candidate": {
+          "window": [
+            1,
+            1,
+            1
+          ],
+          "door": [
+            5,
+            5,
+            6
+          ]
+        }
+      },
+      {
+        "key": "resplan_10301",
+        "source": "res",
+        "baseline": {
+          "window": [
+            1,
+            8,
+            6
+          ],
+          "door": [
+            7,
+            11,
+            10
+          ]
+        },
+        "candidate": {
+          "window": [
+            5,
+            8,
+            10
+          ],
+          "door": [
+            7,
+            11,
+            8
+          ]
+        }
+      },
+      {
+        "key": "resplan_3245",
+        "source": "res",
+        "baseline": {
+          "window": [
+            1,
+            5,
+            1
+          ],
+          "door": [
+            6,
+            8,
+            8
+          ]
+        },
+        "candidate": {
+          "window": [
+            5,
+            5,
+            5
+          ],
+          "door": [
+            6,
+            8,
+            8
+          ]
+        }
+      },
+      {
+        "key": "resplan_14112",
+        "source": "res",
+        "baseline": {
+          "window": [
+            0,
+            12,
+            2
+          ],
+          "door": [
+            6,
+            9,
+            12
+          ]
+        },
+        "candidate": {
+          "window": [
+            6,
+            12,
+            8
+          ],
+          "door": [
+            6,
+            9,
+            11
+          ]
+        }
+      },
+      {
+        "key": "resplan_14396",
+        "source": "res",
+        "baseline": {
+          "window": [
+            2,
+            6,
+            4
+          ],
+          "door": [
+            7,
+            8,
+            12
+          ]
+        },
+        "candidate": {
+          "window": [
+            5,
+            6,
+            7
+          ],
+          "door": [
+            7,
+            8,
+            12
+          ]
+        }
+      },
+      {
+        "key": "resplan_9882",
+        "source": "res",
+        "baseline": {
+          "window": [
+            1,
+            6,
+            1
+          ],
+          "door": [
+            9,
+            11,
+            12
+          ]
+        },
+        "candidate": {
+          "window": [
+            3,
+            6,
+            3
+          ],
+          "door": [
+            9,
+            11,
+            12
+          ]
+        }
+      },
+      {
+        "key": "cc5k_11975",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            2,
+            4,
+            2
+          ],
+          "door": [
+            5,
+            5,
+            7
+          ]
+        },
+        "candidate": {
+          "window": [
+            2,
+            4,
+            2
+          ],
+          "door": [
+            5,
+            5,
+            7
+          ]
+        }
+      },
+      {
+        "key": "cc5k_11088",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            5,
+            5,
+            5
+          ],
+          "door": [
+            7,
+            7,
+            7
+          ]
+        },
+        "candidate": {
+          "window": [
+            5,
+            5,
+            5
+          ],
+          "door": [
+            7,
+            7,
+            7
+          ]
+        }
+      },
+      {
+        "key": "cc5k_12504",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            4,
+            4,
+            7
+          ],
+          "door": [
+            7,
+            7,
+            7
+          ]
+        },
+        "candidate": {
+          "window": [
+            4,
+            4,
+            7
+          ],
+          "door": [
+            7,
+            7,
+            7
+          ]
+        }
+      },
+      {
+        "key": "cc5k_7065",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            2,
+            5,
+            4
+          ],
+          "door": [
+            5,
+            5,
+            7
+          ]
+        },
+        "candidate": {
+          "window": [
+            2,
+            5,
+            4
+          ],
+          "door": [
+            5,
+            5,
+            7
+          ]
+        }
+      },
+      {
+        "key": "cc5k_6463",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            3,
+            3,
+            3
+          ],
+          "door": [
+            5,
+            5,
+            5
+          ]
+        },
+        "candidate": {
+          "window": [
+            3,
+            3,
+            3
+          ],
+          "door": [
+            5,
+            5,
+            5
+          ]
+        }
+      },
+      {
+        "key": "cc5k_13301",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            3,
+            3,
+            4
+          ],
+          "door": [
+            5,
+            6,
+            6
+          ]
+        },
+        "candidate": {
+          "window": [
+            3,
+            3,
+            4
+          ],
+          "door": [
+            5,
+            6,
+            6
+          ]
+        }
+      },
+      {
+        "key": "cc5k_7014",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            2,
+            6,
+            4
+          ],
+          "door": [
+            8,
+            8,
+            8
+          ]
+        },
+        "candidate": {
+          "window": [
+            2,
+            6,
+            4
+          ],
+          "door": [
+            8,
+            8,
+            8
+          ]
+        }
+      },
+      {
+        "key": "cc5k_12961",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            2,
+            3,
+            4
+          ],
+          "door": [
+            2,
+            2,
+            3
+          ]
+        },
+        "candidate": {
+          "window": [
+            2,
+            3,
+            4
+          ],
+          "door": [
+            2,
+            2,
+            3
+          ]
+        }
+      },
+      {
+        "key": "cc5k_7005",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            11,
+            13,
+            13
+          ],
+          "door": [
+            13,
+            16,
+            15
+          ]
+        },
+        "candidate": {
+          "window": [
+            11,
+            13,
+            13
+          ],
+          "door": [
+            13,
+            16,
+            15
+          ]
+        }
+      },
+      {
+        "key": "cc5k_13274",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            6,
+            8,
+            7
+          ],
+          "door": [
+            11,
+            11,
+            13
+          ]
+        },
+        "candidate": {
+          "window": [
+            6,
+            8,
+            7
+          ],
+          "door": [
+            11,
+            11,
+            13
+          ]
+        }
+      },
+      {
+        "key": "cc5k_14955",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            3,
+            6,
+            3
+          ],
+          "door": [
+            4,
+            5,
+            5
+          ]
+        },
+        "candidate": {
+          "window": [
+            3,
+            6,
+            3
+          ],
+          "door": [
+            4,
+            5,
+            5
+          ]
+        }
+      },
+      {
+        "key": "cc5k_7658",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            8,
+            15,
+            15
+          ],
+          "door": [
+            12,
+            12,
+            12
+          ]
+        },
+        "candidate": {
+          "window": [
+            8,
+            15,
+            15
+          ],
+          "door": [
+            12,
+            12,
+            12
+          ]
+        }
+      },
+      {
+        "key": "cc5k_11975.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            1,
+            4,
+            2
+          ],
+          "door": [
+            5,
+            5,
+            6
+          ]
+        },
+        "candidate": {
+          "window": [
+            1,
+            4,
+            2
+          ],
+          "door": [
+            5,
+            5,
+            6
+          ]
+        }
+      },
+      {
+        "key": "cc5k_11088.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            5,
+            5,
+            5
+          ],
+          "door": [
+            7,
+            7,
+            7
+          ]
+        },
+        "candidate": {
+          "window": [
+            5,
+            5,
+            5
+          ],
+          "door": [
+            7,
+            7,
+            7
+          ]
+        }
+      },
+      {
+        "key": "cc5k_12504.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            4,
+            4,
+            4
+          ],
+          "door": [
+            7,
+            7,
+            8
+          ]
+        },
+        "candidate": {
+          "window": [
+            4,
+            4,
+            4
+          ],
+          "door": [
+            7,
+            7,
+            8
+          ]
+        }
+      },
+      {
+        "key": "cc5k_7065.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            3,
+            5,
+            12
+          ],
+          "door": [
+            5,
+            5,
+            15
+          ]
+        },
+        "candidate": {
+          "window": [
+            3,
+            5,
+            12
+          ],
+          "door": [
+            5,
+            5,
+            15
+          ]
+        }
+      },
+      {
+        "key": "cc5k_6463.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            3,
+            3,
+            6
+          ],
+          "door": [
+            5,
+            5,
+            5
+          ]
+        },
+        "candidate": {
+          "window": [
+            3,
+            3,
+            7
+          ],
+          "door": [
+            5,
+            5,
+            5
+          ]
+        }
+      },
+      {
+        "key": "cc5k_13301.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            0,
+            3,
+            2
+          ],
+          "door": [
+            5,
+            6,
+            6
+          ]
+        },
+        "candidate": {
+          "window": [
+            0,
+            3,
+            2
+          ],
+          "door": [
+            5,
+            6,
+            6
+          ]
+        }
+      },
+      {
+        "key": "cc5k_7014.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            5,
+            6,
+            23
+          ],
+          "door": [
+            5,
+            8,
+            8
+          ]
+        },
+        "candidate": {
+          "window": [
+            5,
+            6,
+            23
+          ],
+          "door": [
+            5,
+            8,
+            8
+          ]
+        }
+      },
+      {
+        "key": "cc5k_12961.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            3,
+            3,
+            3
+          ],
+          "door": [
+            2,
+            2,
+            4
+          ]
+        },
+        "candidate": {
+          "window": [
+            3,
+            3,
+            3
+          ],
+          "door": [
+            2,
+            2,
+            4
+          ]
+        }
+      },
+      {
+        "key": "cc5k_7005.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            10,
+            13,
+            10
+          ],
+          "door": [
+            11,
+            16,
+            13
+          ]
+        },
+        "candidate": {
+          "window": [
+            10,
+            13,
+            10
+          ],
+          "door": [
+            11,
+            16,
+            13
+          ]
+        }
+      },
+      {
+        "key": "cc5k_13274.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            6,
+            8,
+            9
+          ],
+          "door": [
+            9,
+            11,
+            10
+          ]
+        },
+        "candidate": {
+          "window": [
+            6,
+            8,
+            9
+          ],
+          "door": [
+            9,
+            11,
+            10
+          ]
+        }
+      },
+      {
+        "key": "cc5k_14955.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            3,
+            6,
+            3
+          ],
+          "door": [
+            4,
+            5,
+            4
+          ]
+        },
+        "candidate": {
+          "window": [
+            3,
+            6,
+            3
+          ],
+          "door": [
+            4,
+            5,
+            4
+          ]
+        }
+      },
+      {
+        "key": "cc5k_7658.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            7,
+            15,
+            17
+          ],
+          "door": [
+            11,
+            12,
+            15
+          ]
+        },
+        "candidate": {
+          "window": [
+            7,
+            15,
+            17
+          ],
+          "door": [
+            11,
+            12,
+            15
+          ]
+        }
+      }
+    ],
+    "audit": [
+      {
+        "key": "resplan_15896",
+        "source": "res",
+        "baseline": {
+          "window": [
+            2,
+            6,
+            4
+          ],
+          "door": [
+            7,
+            7,
+            8
+          ]
+        },
+        "candidate": {
+          "window": [
+            5,
+            6,
+            7
+          ],
+          "door": [
+            7,
+            7,
+            8
+          ]
+        }
+      },
+      {
+        "key": "resplan_10373",
+        "source": "res",
+        "baseline": {
+          "window": [
+            2,
+            12,
+            3
+          ],
+          "door": [
+            11,
+            11,
+            21
+          ]
+        },
+        "candidate": {
+          "window": [
+            8,
+            12,
+            9
+          ],
+          "door": [
+            11,
+            11,
+            19
+          ]
+        }
+      },
+      {
+        "key": "resplan_2875",
+        "source": "res",
+        "baseline": {
+          "window": [
+            4,
+            10,
+            7
+          ],
+          "door": [
+            4,
+            7,
+            9
+          ]
+        },
+        "candidate": {
+          "window": [
+            7,
+            10,
+            10
+          ],
+          "door": [
+            4,
+            7,
+            9
+          ]
+        }
+      },
+      {
+        "key": "resplan_9299",
+        "source": "res",
+        "baseline": {
+          "window": [
+            2,
+            11,
+            4
+          ],
+          "door": [
+            4,
+            5,
+            10
+          ]
+        },
+        "candidate": {
+          "window": [
+            6,
+            11,
+            8
+          ],
+          "door": [
+            4,
+            5,
+            9
+          ]
+        }
+      },
+      {
+        "key": "resplan_14668",
+        "source": "res",
+        "baseline": {
+          "window": [
+            3,
+            7,
+            5
+          ],
+          "door": [
+            7,
+            9,
+            13
+          ]
+        },
+        "candidate": {
+          "window": [
+            4,
+            7,
+            6
+          ],
+          "door": [
+            7,
+            9,
+            13
+          ]
+        }
+      },
+      {
+        "key": "resplan_5091",
+        "source": "res",
+        "baseline": {
+          "window": [
+            0,
+            3,
+            0
+          ],
+          "door": [
+            6,
+            6,
+            10
+          ]
+        },
+        "candidate": {
+          "window": [
+            2,
+            3,
+            2
+          ],
+          "door": [
+            6,
+            6,
+            10
+          ]
+        }
+      },
+      {
+        "key": "resplan_9073",
+        "source": "res",
+        "baseline": {
+          "window": [
+            0,
+            3,
+            0
+          ],
+          "door": [
+            8,
+            8,
+            9
+          ]
+        },
+        "candidate": {
+          "window": [
+            3,
+            3,
+            3
+          ],
+          "door": [
+            8,
+            8,
+            9
+          ]
+        }
+      },
+      {
+        "key": "resplan_14482",
+        "source": "res",
+        "baseline": {
+          "window": [
+            4,
+            10,
+            6
+          ],
+          "door": [
+            7,
+            7,
+            9
+          ]
+        },
+        "candidate": {
+          "window": [
+            7,
+            10,
+            9
+          ],
+          "door": [
+            7,
+            7,
+            9
+          ]
+        }
+      },
+      {
+        "key": "resplan_16920",
+        "source": "res",
+        "baseline": {
+          "window": [
+            1,
+            8,
+            3
+          ],
+          "door": [
+            4,
+            5,
+            11
+          ]
+        },
+        "candidate": {
+          "window": [
+            3,
+            8,
+            5
+          ],
+          "door": [
+            4,
+            5,
+            11
+          ]
+        }
+      },
+      {
+        "key": "resplan_11187",
+        "source": "res",
+        "baseline": {
+          "window": [
+            1,
+            6,
+            4
+          ],
+          "door": [
+            4,
+            7,
+            14
+          ]
+        },
+        "candidate": {
+          "window": [
+            3,
+            6,
+            6
+          ],
+          "door": [
+            4,
+            7,
+            13
+          ]
+        }
+      },
+      {
+        "key": "resplan_11709",
+        "source": "res",
+        "baseline": {
+          "window": [
+            3,
+            6,
+            4
+          ],
+          "door": [
+            5,
+            6,
+            9
+          ]
+        },
+        "candidate": {
+          "window": [
+            5,
+            6,
+            6
+          ],
+          "door": [
+            5,
+            6,
+            9
+          ]
+        }
+      },
+      {
+        "key": "resplan_226",
+        "source": "res",
+        "baseline": {
+          "window": [
+            5,
+            7,
+            5
+          ],
+          "door": [
+            6,
+            6,
+            10
+          ]
+        },
+        "candidate": {
+          "window": [
+            6,
+            7,
+            8
+          ],
+          "door": [
+            6,
+            6,
+            10
+          ]
+        }
+      },
+      {
+        "key": "cc5k_6672",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            2,
+            2,
+            2
+          ],
+          "door": [
+            5,
+            5,
+            5
+          ]
+        },
+        "candidate": {
+          "window": [
+            2,
+            2,
+            2
+          ],
+          "door": [
+            5,
+            5,
+            5
+          ]
+        }
+      },
+      {
+        "key": "cc5k_169",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            5,
+            8,
+            7
+          ],
+          "door": [
+            5,
+            5,
+            9
+          ]
+        },
+        "candidate": {
+          "window": [
+            5,
+            8,
+            7
+          ],
+          "door": [
+            5,
+            5,
+            9
+          ]
+        }
+      },
+      {
+        "key": "cc5k_11896",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            2,
+            2,
+            2
+          ],
+          "door": [
+            5,
+            5,
+            5
+          ]
+        },
+        "candidate": {
+          "window": [
+            2,
+            2,
+            2
+          ],
+          "door": [
+            5,
+            5,
+            5
+          ]
+        }
+      },
+      {
+        "key": "cc5k_12171",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            6,
+            6,
+            7
+          ],
+          "door": [
+            10,
+            11,
+            11
+          ]
+        },
+        "candidate": {
+          "window": [
+            6,
+            6,
+            7
+          ],
+          "door": [
+            10,
+            11,
+            11
+          ]
+        }
+      },
+      {
+        "key": "cc5k_11511",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            4,
+            4,
+            6
+          ],
+          "door": [
+            3,
+            3,
+            4
+          ]
+        },
+        "candidate": {
+          "window": [
+            4,
+            4,
+            6
+          ],
+          "door": [
+            3,
+            3,
+            4
+          ]
+        }
+      },
+      {
+        "key": "cc5k_14343",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            3,
+            5,
+            5
+          ],
+          "door": [
+            9,
+            11,
+            12
+          ]
+        },
+        "candidate": {
+          "window": [
+            3,
+            5,
+            5
+          ],
+          "door": [
+            9,
+            11,
+            12
+          ]
+        }
+      },
+      {
+        "key": "cc5k_12444",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            4,
+            4,
+            4
+          ],
+          "door": [
+            5,
+            5,
+            6
+          ]
+        },
+        "candidate": {
+          "window": [
+            4,
+            4,
+            4
+          ],
+          "door": [
+            5,
+            5,
+            6
+          ]
+        }
+      },
+      {
+        "key": "cc5k_5110",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            7,
+            15,
+            14
+          ],
+          "door": [
+            12,
+            14,
+            12
+          ]
+        },
+        "candidate": {
+          "window": [
+            7,
+            15,
+            14
+          ],
+          "door": [
+            12,
+            14,
+            12
+          ]
+        }
+      },
+      {
+        "key": "cc5k_11772",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            2,
+            2,
+            2
+          ],
+          "door": [
+            4,
+            5,
+            4
+          ]
+        },
+        "candidate": {
+          "window": [
+            2,
+            2,
+            2
+          ],
+          "door": [
+            4,
+            5,
+            4
+          ]
+        }
+      },
+      {
+        "key": "cc5k_991",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            2,
+            3,
+            2
+          ],
+          "door": [
+            2,
+            2,
+            3
+          ]
+        },
+        "candidate": {
+          "window": [
+            2,
+            3,
+            2
+          ],
+          "door": [
+            2,
+            2,
+            3
+          ]
+        }
+      },
+      {
+        "key": "cc5k_10756",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            3,
+            3,
+            3
+          ],
+          "door": [
+            4,
+            5,
+            4
+          ]
+        },
+        "candidate": {
+          "window": [
+            3,
+            3,
+            3
+          ],
+          "door": [
+            4,
+            5,
+            4
+          ]
+        }
+      },
+      {
+        "key": "cc5k_2075",
+        "source": "cubi",
+        "baseline": {
+          "window": [
+            3,
+            3,
+            3
+          ],
+          "door": [
+            4,
+            4,
+            4
+          ]
+        },
+        "candidate": {
+          "window": [
+            3,
+            3,
+            3
+          ],
+          "door": [
+            4,
+            4,
+            4
+          ]
+        }
+      },
+      {
+        "key": "cc5k_6672.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            2,
+            2,
+            5
+          ],
+          "door": [
+            5,
+            5,
+            5
+          ]
+        },
+        "candidate": {
+          "window": [
+            2,
+            2,
+            5
+          ],
+          "door": [
+            5,
+            5,
+            5
+          ]
+        }
+      },
+      {
+        "key": "cc5k_169.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            6,
+            8,
+            10
+          ],
+          "door": [
+            4,
+            5,
+            9
+          ]
+        },
+        "candidate": {
+          "window": [
+            6,
+            8,
+            10
+          ],
+          "door": [
+            4,
+            5,
+            9
+          ]
+        }
+      },
+      {
+        "key": "cc5k_11896.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            2,
+            2,
+            4
+          ],
+          "door": [
+            5,
+            5,
+            5
+          ]
+        },
+        "candidate": {
+          "window": [
+            2,
+            2,
+            4
+          ],
+          "door": [
+            5,
+            5,
+            5
+          ]
+        }
+      },
+      {
+        "key": "cc5k_12171.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            6,
+            6,
+            14
+          ],
+          "door": [
+            10,
+            11,
+            11
+          ]
+        },
+        "candidate": {
+          "window": [
+            6,
+            6,
+            14
+          ],
+          "door": [
+            10,
+            11,
+            11
+          ]
+        }
+      },
+      {
+        "key": "cc5k_11511.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            2,
+            4,
+            17
+          ],
+          "door": [
+            3,
+            3,
+            8
+          ]
+        },
+        "candidate": {
+          "window": [
+            2,
+            4,
+            17
+          ],
+          "door": [
+            3,
+            3,
+            8
+          ]
+        }
+      },
+      {
+        "key": "cc5k_14343.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            5,
+            5,
+            5
+          ],
+          "door": [
+            9,
+            11,
+            10
+          ]
+        },
+        "candidate": {
+          "window": [
+            5,
+            5,
+            5
+          ],
+          "door": [
+            9,
+            11,
+            10
+          ]
+        }
+      },
+      {
+        "key": "cc5k_12444.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            3,
+            4,
+            13
+          ],
+          "door": [
+            5,
+            5,
+            6
+          ]
+        },
+        "candidate": {
+          "window": [
+            3,
+            4,
+            13
+          ],
+          "door": [
+            5,
+            5,
+            6
+          ]
+        }
+      },
+      {
+        "key": "cc5k_5110.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            1,
+            15,
+            7
+          ],
+          "door": [
+            11,
+            14,
+            11
+          ]
+        },
+        "candidate": {
+          "window": [
+            1,
+            15,
+            7
+          ],
+          "door": [
+            11,
+            14,
+            11
+          ]
+        }
+      },
+      {
+        "key": "cc5k_11772.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            2,
+            2,
+            2
+          ],
+          "door": [
+            5,
+            5,
+            5
+          ]
+        },
+        "candidate": {
+          "window": [
+            2,
+            2,
+            3
+          ],
+          "door": [
+            4,
+            5,
+            4
+          ]
+        }
+      },
+      {
+        "key": "cc5k_991.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            3,
+            3,
+            3
+          ],
+          "door": [
+            2,
+            2,
+            3
+          ]
+        },
+        "candidate": {
+          "window": [
+            3,
+            3,
+            3
+          ],
+          "door": [
+            2,
+            2,
+            3
+          ]
+        }
+      },
+      {
+        "key": "cc5k_10756.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            2,
+            3,
+            10
+          ],
+          "door": [
+            3,
+            5,
+            3
+          ]
+        },
+        "candidate": {
+          "window": [
+            2,
+            3,
+            10
+          ],
+          "door": [
+            3,
+            5,
+            3
+          ]
+        }
+      },
+      {
+        "key": "cc5k_2075.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            3,
+            3,
+            3
+          ],
+          "door": [
+            2,
+            4,
+            2
+          ]
+        },
+        "candidate": {
+          "window": [
+            3,
+            3,
+            3
+          ],
+          "door": [
+            2,
+            4,
+            2
+          ]
+        }
+      }
+    ],
+    "public30": [
+      {
+        "key": "cc5k_1622.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            2,
+            3,
+            11
+          ],
+          "door": [
+            5,
+            5,
+            5
+          ]
+        },
+        "candidate": {
+          "window": [
+            2,
+            3,
+            11
+          ],
+          "door": [
+            5,
+            5,
+            5
+          ]
+        }
+      },
+      {
+        "key": "cc5k_13181.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            0,
+            0,
+            1
+          ],
+          "door": [
+            2,
+            4,
+            4
+          ]
+        },
+        "candidate": {
+          "window": [
+            0,
+            0,
+            1
+          ],
+          "door": [
+            2,
+            4,
+            4
+          ]
+        }
+      },
+      {
+        "key": "cc5k_1601.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            3,
+            5,
+            9
+          ],
+          "door": [
+            6,
+            6,
+            11
+          ]
+        },
+        "candidate": {
+          "window": [
+            3,
+            5,
+            9
+          ],
+          "door": [
+            6,
+            6,
+            11
+          ]
+        }
+      },
+      {
+        "key": "cc5k_2035.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            3,
+            4,
+            5
+          ],
+          "door": [
+            4,
+            5,
+            4
+          ]
+        },
+        "candidate": {
+          "window": [
+            3,
+            4,
+            5
+          ],
+          "door": [
+            4,
+            5,
+            4
+          ]
+        }
+      },
+      {
+        "key": "cc5k_3868.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            4,
+            6,
+            6
+          ],
+          "door": [
+            6,
+            6,
+            6
+          ]
+        },
+        "candidate": {
+          "window": [
+            4,
+            6,
+            6
+          ],
+          "door": [
+            6,
+            6,
+            6
+          ]
+        }
+      },
+      {
+        "key": "cc5k_1767.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            2,
+            2,
+            6
+          ],
+          "door": [
+            2,
+            2,
+            3
+          ]
+        },
+        "candidate": {
+          "window": [
+            2,
+            2,
+            8
+          ],
+          "door": [
+            2,
+            2,
+            3
+          ]
+        }
+      },
+      {
+        "key": "cc5k_3638.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            3,
+            4,
+            4
+          ],
+          "door": [
+            8,
+            8,
+            8
+          ]
+        },
+        "candidate": {
+          "window": [
+            3,
+            4,
+            4
+          ],
+          "door": [
+            8,
+            8,
+            8
+          ]
+        }
+      },
+      {
+        "key": "cc5k_6483.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            3,
+            3,
+            6
+          ],
+          "door": [
+            6,
+            6,
+            6
+          ]
+        },
+        "candidate": {
+          "window": [
+            3,
+            3,
+            6
+          ],
+          "door": [
+            6,
+            6,
+            6
+          ]
+        }
+      },
+      {
+        "key": "cc5k_3801.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            4,
+            4,
+            5
+          ],
+          "door": [
+            5,
+            6,
+            6
+          ]
+        },
+        "candidate": {
+          "window": [
+            4,
+            4,
+            5
+          ],
+          "door": [
+            5,
+            6,
+            6
+          ]
+        }
+      },
+      {
+        "key": "cc5k_6259.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            3,
+            3,
+            10
+          ],
+          "door": [
+            5,
+            6,
+            5
+          ]
+        },
+        "candidate": {
+          "window": [
+            3,
+            3,
+            10
+          ],
+          "door": [
+            5,
+            6,
+            5
+          ]
+        }
+      },
+      {
+        "key": "cc5k_9334.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            4,
+            4,
+            4
+          ],
+          "door": [
+            10,
+            10,
+            10
+          ]
+        },
+        "candidate": {
+          "window": [
+            4,
+            4,
+            4
+          ],
+          "door": [
+            10,
+            10,
+            10
+          ]
+        }
+      },
+      {
+        "key": "cc5k_7980.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            2,
+            3,
+            6
+          ],
+          "door": [
+            6,
+            10,
+            8
+          ]
+        },
+        "candidate": {
+          "window": [
+            2,
+            3,
+            6
+          ],
+          "door": [
+            6,
+            10,
+            8
+          ]
+        }
+      },
+      {
+        "key": "cc5k_7037.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            10,
+            10,
+            11
+          ],
+          "door": [
+            11,
+            12,
+            13
+          ]
+        },
+        "candidate": {
+          "window": [
+            10,
+            10,
+            11
+          ],
+          "door": [
+            11,
+            12,
+            13
+          ]
+        }
+      },
+      {
+        "key": "cc5k_1319.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            6,
+            9,
+            12
+          ],
+          "door": [
+            9,
+            11,
+            14
+          ]
+        },
+        "candidate": {
+          "window": [
+            6,
+            9,
+            12
+          ],
+          "door": [
+            9,
+            11,
+            14
+          ]
+        }
+      },
+      {
+        "key": "cc5k_9671.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            4,
+            6,
+            6
+          ],
+          "door": [
+            12,
+            13,
+            12
+          ]
+        },
+        "candidate": {
+          "window": [
+            4,
+            6,
+            6
+          ],
+          "door": [
+            12,
+            13,
+            12
+          ]
+        }
+      },
+      {
+        "key": "cc5k_287.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            18,
+            23,
+            25
+          ],
+          "door": [
+            14,
+            18,
+            15
+          ]
+        },
+        "candidate": {
+          "window": [
+            18,
+            23,
+            25
+          ],
+          "door": [
+            14,
+            18,
+            15
+          ]
+        }
+      },
+      {
+        "key": "cc5k_5100.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            17,
+            21,
+            29
+          ],
+          "door": [
+            8,
+            17,
+            10
+          ]
+        },
+        "candidate": {
+          "window": [
+            17,
+            21,
+            29
+          ],
+          "door": [
+            8,
+            17,
+            10
+          ]
+        }
+      },
+      {
+        "key": "cc5k_7606.scan",
+        "source": "scan",
+        "baseline": {
+          "window": [
+            9,
+            10,
+            17
+          ],
+          "door": [
+            7,
+            7,
+            7
+          ]
+        },
+        "candidate": {
+          "window": [
+            9,
+            10,
+            18
+          ],
+          "door": [
+            7,
+            7,
+            7
+          ]
+        }
+      },
+      {
+        "key": "resplan_13934",
+        "source": "res",
+        "baseline": {
+          "window": [
+            2,
+            5,
+            3
+          ],
+          "door": [
+            4,
+            8,
+            7
+          ]
+        },
+        "candidate": {
+          "window": [
+            5,
+            5,
+            6
+          ],
+          "door": [
+            4,
+            8,
+            7
+          ]
+        }
+      },
+      {
+        "key": "resplan_12531",
+        "source": "res",
+        "baseline": {
+          "window": [
+            1,
+            5,
+            3
+          ],
+          "door": [
+            2,
+            5,
+            4
+          ]
+        },
+        "candidate": {
+          "window": [
+            4,
+            5,
+            7
+          ],
+          "door": [
+            2,
+            5,
+            4
+          ]
+        }
+      },
+      {
+        "key": "resplan_9926",
+        "source": "res",
+        "baseline": {
+          "window": [
+            1,
+            2,
+            2
+          ],
+          "door": [
+            7,
+            9,
+            8
+          ]
+        },
+        "candidate": {
+          "window": [
+            2,
+            2,
+            3
+          ],
+          "door": [
+            7,
+            9,
+            8
+          ]
+        }
+      },
+      {
+        "key": "resplan_3382",
+        "source": "res",
+        "baseline": {
+          "window": [
+            0,
+            6,
+            1
+          ],
+          "door": [
+            0,
+            6,
+            1
+          ]
+        },
+        "candidate": {
+          "window": [
+            4,
+            6,
+            5
+          ],
+          "door": [
+            0,
+            6,
+            1
+          ]
+        }
+      },
+      {
+        "key": "resplan_15971",
+        "source": "res",
+        "baseline": {
+          "window": [
+            0,
+            8,
+            0
+          ],
+          "door": [
+            4,
+            7,
+            6
+          ]
+        },
+        "candidate": {
+          "window": [
+            6,
+            8,
+            6
+          ],
+          "door": [
+            4,
+            7,
+            6
+          ]
+        }
+      },
+      {
+        "key": "resplan_14203",
+        "source": "res",
+        "baseline": {
+          "window": [
+            0,
+            4,
+            2
+          ],
+          "door": [
+            7,
+            8,
+            9
+          ]
+        },
+        "candidate": {
+          "window": [
+            2,
+            4,
+            4
+          ],
+          "door": [
+            7,
+            8,
+            9
+          ]
+        }
+      },
+      {
+        "key": "resplan_9033",
+        "source": "res",
+        "baseline": {
+          "window": [
+            3,
+            9,
+            7
+          ],
+          "door": [
+            4,
+            5,
+            5
+          ]
+        },
+        "candidate": {
+          "window": [
+            5,
+            9,
+            9
+          ],
+          "door": [
+            4,
+            5,
+            5
+          ]
+        }
+      },
+      {
+        "key": "resplan_14592",
+        "source": "res",
+        "baseline": {
+          "window": [
+            1,
+            5,
+            2
+          ],
+          "door": [
+            5,
+            7,
+            8
+          ]
+        },
+        "candidate": {
+          "window": [
+            4,
+            5,
+            5
+          ],
+          "door": [
+            5,
+            7,
+            8
+          ]
+        }
+      },
+      {
+        "key": "resplan_16737",
+        "source": "res",
+        "baseline": {
+          "window": [
+            0,
+            15,
+            1
+          ],
+          "door": [
+            4,
+            12,
+            11
+          ]
+        },
+        "candidate": {
+          "window": [
+            6,
+            15,
+            7
+          ],
+          "door": [
+            4,
+            12,
+            11
+          ]
+        }
+      },
+      {
+        "key": "resplan_7660",
+        "source": "res",
+        "baseline": {
+          "window": [
+            1,
+            10,
+            1
+          ],
+          "door": [
+            7,
+            9,
+            14
+          ]
+        },
+        "candidate": {
+          "window": [
+            7,
+            10,
+            7
+          ],
+          "door": [
+            7,
+            9,
+            14
+          ]
+        }
+      },
+      {
+        "key": "resplan_780",
+        "source": "res",
+        "baseline": {
+          "window": [
+            0,
+            10,
+            3
+          ],
+          "door": [
+            9,
+            9,
+            12
+          ]
+        },
+        "candidate": {
+          "window": [
+            5,
+            10,
+            10
+          ],
+          "door": [
+            9,
+            9,
+            11
+          ]
+        }
+      },
+      {
+        "key": "resplan_11914",
+        "source": "res",
+        "baseline": {
+          "window": [
+            1,
+            4,
+            1
+          ],
+          "door": [
+            3,
+            7,
+            11
+          ]
+        },
+        "candidate": {
+          "window": [
+            1,
+            4,
+            2
+          ],
+          "door": [
+            3,
+            7,
+            11
+          ]
+        }
+      }
+    ]
+  },
+  "public30_structure": {
+    "resplan_15971": {
+      "wall_recall": 0.960948910852574,
+      "wall_precision": 0.9802895782044677,
+      "rooms": [
+        5,
+        6,
+        5
+      ],
+      "passed": false
+    },
+    "resplan_16737": {
+      "wall_recall": 0.8418689219743382,
+      "wall_precision": 0.9320230222008622,
+      "rooms": [
+        2,
+        10,
+        5
+      ],
+      "passed": false
+    },
+    "resplan_7660": {
+      "wall_recall": 0.9411762609055244,
+      "wall_precision": 0.9674785598206515,
+      "rooms": [
+        4,
+        7,
+        5
+      ],
+      "passed": false
+    },
+    "resplan_780": {
+      "wall_recall": 0.9990646403325842,
+      "wall_precision": 0.9887119072534105,
+      "rooms": [
+        6,
+        7,
+        8
+      ],
+      "passed": false
+    },
+    "resplan_3382": {
+      "wall_recall": 0.8934340773599384,
+      "wall_precision": 0.9909404113899051,
+      "rooms": [
+        1,
+        5,
+        1
+      ],
+      "passed": false
+    },
+    "resplan_13934": {
+      "wall_recall": 0.9629143962634452,
+      "wall_precision": 0.9638617032082719,
+      "rooms": [
+        5,
+        6,
+        5
+      ],
+      "passed": false
+    },
+    "resplan_12531": {
+      "wall_recall": 0.8964826169358452,
+      "wall_precision": 0.9747059866394784,
+      "rooms": [
+        1,
+        4,
+        1
+      ],
+      "passed": false
+    },
+    "resplan_14592": {
+      "wall_recall": 1.0,
+      "wall_precision": 0.9923174700730538,
+      "rooms": [
+        3,
+        4,
+        4
+      ],
+      "passed": false
+    },
+    "resplan_14203": {
+      "wall_recall": 0.9949208575356641,
+      "wall_precision": 0.9877892841293617,
+      "rooms": [
+        4,
+        5,
+        4
+      ],
+      "passed": false
+    },
+    "resplan_9033": {
+      "wall_recall": 0.9787756489666484,
+      "wall_precision": 0.9917699189044439,
+      "rooms": [
+        4,
+        5,
+        4
+      ],
+      "passed": false
+    },
+    "resplan_9926": {
+      "wall_recall": 0.9376984407857896,
+      "wall_precision": 0.960777602878581,
+      "rooms": [
+        2,
+        4,
+        2
+      ],
+      "passed": false
+    },
+    "cc5k_1622.scan": {
+      "wall_recall": 0.9913370152330506,
+      "wall_precision": 0.6920054789508034,
+      "rooms": [
+        0,
+        0,
+        4
+      ],
+      "passed": false
+    },
+    "cc5k_13181.scan": {
+      "wall_recall": 0.9727836393776402,
+      "wall_precision": 0.6519941865820689,
+      "rooms": [
+        0,
+        1,
+        1
+      ],
+      "passed": false
+    },
+    "cc5k_1601.scan": {
+      "wall_recall": 1.0,
+      "wall_precision": 0.8823304094697026,
+      "rooms": [
+        2,
+        3,
+        4
+      ],
+      "passed": false
+    },
+    "cc5k_2035.scan": {
+      "wall_recall": 0.9260383271100288,
+      "wall_precision": 0.9393091153333568,
+      "rooms": [
+        4,
+        4,
+        4
+      ],
+      "passed": false
+    },
+    "cc5k_3868.scan": {
+      "wall_recall": 0.954171026817634,
+      "wall_precision": 0.48934202966134854,
+      "rooms": [
+        3,
+        5,
+        7
+      ],
+      "passed": false
+    },
+    "cc5k_1767.scan": {
+      "wall_recall": 1.0,
+      "wall_precision": 0.4680206957860072,
+      "rooms": [
+        0,
+        1,
+        5
+      ],
+      "passed": false
+    },
+    "cc5k_3638.scan": {
+      "wall_recall": 1.0,
+      "wall_precision": 0.9690939863539636,
+      "rooms": [
+        7,
+        7,
+        7
+      ],
+      "passed": false
+    },
+    "cc5k_6483.scan": {
+      "wall_recall": 0.9759778016032942,
+      "wall_precision": 0.57832310615054,
+      "rooms": [
+        1,
+        5,
+        13
+      ],
+      "passed": false
+    },
+    "cc5k_3801.scan": {
+      "wall_recall": 0.9913517463745168,
+      "wall_precision": 0.7328414415623495,
+      "rooms": [
+        3,
+        4,
+        6
+      ],
+      "passed": false
+    },
+    "cc5k_6259.scan": {
+      "wall_recall": 0.9332518399292475,
+      "wall_precision": 0.6134645314563383,
+      "rooms": [
+        2,
+        3,
+        5
+      ],
+      "passed": false
+    },
+    "cc5k_9334.scan": {
+      "wall_recall": 0.9788795939181449,
+      "wall_precision": 0.9003992851590593,
+      "rooms": [
+        6,
+        7,
+        7
+      ],
+      "passed": false
+    },
+    "cc5k_7980.scan": {
+      "wall_recall": 0.897217509459944,
+      "wall_precision": 0.8901557782983167,
+      "rooms": [
+        2,
+        7,
+        3
+      ],
+      "passed": false
+    },
+    "cc5k_7037.scan": {
+      "wall_recall": 0.992665592388836,
+      "wall_precision": 0.9881834824544985,
+      "rooms": [
+        9,
+        9,
+        9
+      ],
+      "passed": false
+    },
+    "cc5k_1319.scan": {
+      "wall_recall": 0.9508521367981402,
+      "wall_precision": 0.6707913030938359,
+      "rooms": [
+        9,
+        9,
+        13
+      ],
+      "passed": false
+    },
+    "cc5k_9671.scan": {
+      "wall_recall": 0.9836071811685625,
+      "wall_precision": 0.9365395069601744,
+      "rooms": [
+        9,
+        11,
+        10
+      ],
+      "passed": false
+    },
+    "cc5k_287.scan": {
+      "wall_recall": 0.9265996311063436,
+      "wall_precision": 0.9604292532995009,
+      "rooms": [
+        8,
+        13,
+        11
+      ],
+      "passed": false
+    },
+    "cc5k_5100.scan": {
+      "wall_recall": 0.9963409998814429,
+      "wall_precision": 0.9509987694716726,
+      "rooms": [
+        11,
+        15,
+        17
+      ],
+      "passed": false
+    },
+    "cc5k_7606.scan": {
+      "wall_recall": 0.8789474917413173,
+      "wall_precision": 0.8413130763294718,
+      "rooms": [
+        3,
+        7,
+        4
+      ],
+      "passed": false
+    },
+    "resplan_11914": {
+      "wall_recall": 0.8934390135118897,
+      "wall_precision": 0.9256160494346367,
+      "rooms": [
+        2,
+        5,
+        3
+      ],
+      "passed": false
+    }
+  }
+}

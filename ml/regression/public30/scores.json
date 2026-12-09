@@ -1,0 +1,1538 @@
+[
+  {
+    "key": "cc5k_1622.scan",
+    "source": "cubi",
+    "band": "low",
+    "primary": true,
+    "wall_recall": [
+      3409.9281040014034,
+      3439.726401419373
+    ],
+    "wall_precision": [
+      3435.311947031348,
+      4964.284317863868
+    ],
+    "door": [
+      5,
+      5,
+      5
+    ],
+    "window": [
+      2,
+      3,
+      11
+    ],
+    "room": [
+      0,
+      0,
+      4
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 1,
+    "pass": false
+  },
+  {
+    "key": "cc5k_1622",
+    "source": "cubi",
+    "band": "low",
+    "primary": false,
+    "wall_recall": [
+      3950.3018710588726,
+      3966.3004061936294
+    ],
+    "wall_precision": [
+      4057.6735681287346,
+      5279.0231568480895
+    ],
+    "door": [
+      4,
+      5,
+      4
+    ],
+    "window": [
+      3,
+      3,
+      6
+    ],
+    "room": [
+      0,
+      0,
+      2
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_13181.scan",
+    "source": "cubi",
+    "band": "low",
+    "primary": true,
+    "wall_recall": [
+      2928.115440606185,
+      3010.03771247583
+    ],
+    "wall_precision": [
+      2900.8514317925087,
+      4449.198308039466
+    ],
+    "door": [
+      2,
+      4,
+      4
+    ],
+    "window": [
+      0,
+      0,
+      1
+    ],
+    "room": [
+      0,
+      1,
+      1
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_13181",
+    "source": "cubi",
+    "band": "low",
+    "primary": false,
+    "wall_recall": [
+      2800.6596479532022,
+      2822.606484382682
+    ],
+    "wall_precision": [
+      2718.6805231117924,
+      3342.3188319114533
+    ],
+    "door": [
+      1,
+      4,
+      4
+    ],
+    "window": [
+      0,
+      0,
+      0
+    ],
+    "room": [
+      0,
+      1,
+      1
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_1601.scan",
+    "source": "cubi",
+    "band": "low",
+    "primary": true,
+    "wall_recall": [
+      3625.876271541321,
+      3625.876271541321
+    ],
+    "wall_precision": [
+      3778.1612482535597,
+      4282.025426874165
+    ],
+    "door": [
+      6,
+      6,
+      11
+    ],
+    "window": [
+      3,
+      5,
+      9
+    ],
+    "room": [
+      2,
+      3,
+      4
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_1601",
+    "source": "cubi",
+    "band": "low",
+    "primary": false,
+    "wall_recall": [
+      3776.212132758531,
+      3776.212132758531
+    ],
+    "wall_precision": [
+      3866.059076923077,
+      4020.032
+    ],
+    "door": [
+      6,
+      6,
+      6
+    ],
+    "window": [
+      3,
+      5,
+      3
+    ],
+    "room": [
+      3,
+      3,
+      5
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_2035.scan",
+    "source": "cubi",
+    "band": "low",
+    "primary": true,
+    "wall_recall": [
+      3550.193316360173,
+      3833.7433909885576
+    ],
+    "wall_precision": [
+      3555.55126320476,
+      3785.283465436093
+    ],
+    "door": [
+      4,
+      5,
+      4
+    ],
+    "window": [
+      3,
+      4,
+      5
+    ],
+    "room": [
+      4,
+      4,
+      4
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_2035",
+    "source": "cubi",
+    "band": "low",
+    "primary": false,
+    "wall_recall": [
+      3795.069528020983,
+      4083.992810367914
+    ],
+    "wall_precision": [
+      4014.8741202730716,
+      4382.673570585953
+    ],
+    "door": [
+      4,
+      5,
+      5
+    ],
+    "window": [
+      3,
+      4,
+      4
+    ],
+    "room": [
+      4,
+      4,
+      4
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_3868.scan",
+    "source": "cubi",
+    "band": "low",
+    "primary": true,
+    "wall_recall": [
+      3848.675004530396,
+      4033.5274247076613
+    ],
+    "wall_precision": [
+      3884.2333127004326,
+      7937.665430840949
+    ],
+    "door": [
+      6,
+      6,
+      6
+    ],
+    "window": [
+      4,
+      6,
+      6
+    ],
+    "room": [
+      3,
+      5,
+      7
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_3868",
+    "source": "cubi",
+    "band": "low",
+    "primary": false,
+    "wall_recall": [
+      4293.453756715214,
+      4430.666659550227
+    ],
+    "wall_precision": [
+      4280.5363140584,
+      4637.105134292269
+    ],
+    "door": [
+      6,
+      6,
+      6
+    ],
+    "window": [
+      4,
+      6,
+      5
+    ],
+    "room": [
+      2,
+      5,
+      3
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_1767.scan",
+    "source": "cubi",
+    "band": "low",
+    "primary": true,
+    "wall_recall": [
+      2066.161240658897,
+      2066.161240658897
+    ],
+    "wall_precision": [
+      2184.837589735477,
+      4668.249950071544
+    ],
+    "door": [
+      2,
+      2,
+      3
+    ],
+    "window": [
+      2,
+      2,
+      6
+    ],
+    "room": [
+      0,
+      1,
+      5
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_1767",
+    "source": "cubi",
+    "band": "low",
+    "primary": false,
+    "wall_recall": [
+      2075.5001959914885,
+      2075.5001959914885
+    ],
+    "wall_precision": [
+      2170.1021179538784,
+      2984.155948857575
+    ],
+    "door": [
+      2,
+      2,
+      3
+    ],
+    "window": [
+      2,
+      2,
+      2
+    ],
+    "room": [
+      0,
+      1,
+      0
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_3638.scan",
+    "source": "cubi",
+    "band": "middle",
+    "primary": true,
+    "wall_recall": [
+      4418.932678851937,
+      4418.932678851937
+    ],
+    "wall_precision": [
+      4494.060445337238,
+      4637.383482530221
+    ],
+    "door": [
+      8,
+      8,
+      8
+    ],
+    "window": [
+      3,
+      4,
+      4
+    ],
+    "room": [
+      7,
+      7,
+      7
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_3638",
+    "source": "cubi",
+    "band": "middle",
+    "primary": false,
+    "wall_recall": [
+      4884.477856416993,
+      4884.477856416993
+    ],
+    "wall_precision": [
+      4940.213077515801,
+      5204.213077515801
+    ],
+    "door": [
+      8,
+      8,
+      8
+    ],
+    "window": [
+      3,
+      4,
+      3
+    ],
+    "room": [
+      7,
+      7,
+      7
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_6483.scan",
+    "source": "cubi",
+    "band": "middle",
+    "primary": true,
+    "wall_recall": [
+      4888.935767810839,
+      5009.269431927147
+    ],
+    "wall_precision": [
+      5112.439946031116,
+      8840.11012470307
+    ],
+    "door": [
+      6,
+      6,
+      6
+    ],
+    "window": [
+      3,
+      3,
+      6
+    ],
+    "room": [
+      1,
+      5,
+      13
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_6483",
+    "source": "cubi",
+    "band": "middle",
+    "primary": false,
+    "wall_recall": [
+      5360.428680775522,
+      5516.827641971027
+    ],
+    "wall_precision": [
+      5384.6659460616975,
+      5434.304293029699
+    ],
+    "door": [
+      6,
+      6,
+      6
+    ],
+    "window": [
+      3,
+      3,
+      3
+    ],
+    "room": [
+      2,
+      5,
+      2
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_3801.scan",
+    "source": "cubi",
+    "band": "middle",
+    "primary": true,
+    "wall_recall": [
+      4796.3050642360195,
+      4838.146582962746
+    ],
+    "wall_precision": [
+      4849.473549434887,
+      6617.357144945655
+    ],
+    "door": [
+      5,
+      6,
+      6
+    ],
+    "window": [
+      4,
+      4,
+      5
+    ],
+    "room": [
+      3,
+      4,
+      6
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_3801",
+    "source": "cubi",
+    "band": "middle",
+    "primary": false,
+    "wall_recall": [
+      4788.253637474668,
+      4788.253637474668
+    ],
+    "wall_precision": [
+      4878.836283824326,
+      5044.074919057782
+    ],
+    "door": [
+      5,
+      6,
+      6
+    ],
+    "window": [
+      4,
+      4,
+      4
+    ],
+    "room": [
+      4,
+      4,
+      4
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_6259.scan",
+    "source": "cubi",
+    "band": "middle",
+    "primary": true,
+    "wall_recall": [
+      3395.21925018157,
+      3638.0525651457283
+    ],
+    "wall_precision": [
+      4130.457485889904,
+      6733.001296887331
+    ],
+    "door": [
+      5,
+      6,
+      5
+    ],
+    "window": [
+      3,
+      3,
+      10
+    ],
+    "room": [
+      2,
+      3,
+      5
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_6259",
+    "source": "cubi",
+    "band": "middle",
+    "primary": false,
+    "wall_recall": [
+      3286.5945306236035,
+      3515.254005219052
+    ],
+    "wall_precision": [
+      3374.8105488378087,
+      4187.802491752164
+    ],
+    "door": [
+      4,
+      6,
+      5
+    ],
+    "window": [
+      3,
+      3,
+      4
+    ],
+    "room": [
+      3,
+      3,
+      4
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_9334.scan",
+    "source": "cubi",
+    "band": "middle",
+    "primary": true,
+    "wall_recall": [
+      3839.192433757076,
+      3922.027241767299
+    ],
+    "wall_precision": [
+      3900.4313474965074,
+      4331.8907642263175
+    ],
+    "door": [
+      10,
+      10,
+      10
+    ],
+    "window": [
+      4,
+      4,
+      4
+    ],
+    "room": [
+      6,
+      7,
+      7
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 1,
+    "pass": false
+  },
+  {
+    "key": "cc5k_9334",
+    "source": "cubi",
+    "band": "middle",
+    "primary": false,
+    "wall_recall": [
+      4182.684729527733,
+      4182.684729527733
+    ],
+    "wall_precision": [
+      4247.090176201538,
+      4436.524778611177
+    ],
+    "door": [
+      10,
+      10,
+      10
+    ],
+    "window": [
+      4,
+      4,
+      4
+    ],
+    "room": [
+      7,
+      7,
+      8
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_7980.scan",
+    "source": "cubi",
+    "band": "middle",
+    "primary": true,
+    "wall_recall": [
+      3575.211703935801,
+      3984.777009186773
+    ],
+    "wall_precision": [
+      3465.2398448026606,
+      3892.8465435870703
+    ],
+    "door": [
+      6,
+      10,
+      8
+    ],
+    "window": [
+      2,
+      3,
+      6
+    ],
+    "room": [
+      2,
+      7,
+      3
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_7980",
+    "source": "cubi",
+    "band": "middle",
+    "primary": false,
+    "wall_recall": [
+      3919.4658350539034,
+      4073.949574396462
+    ],
+    "wall_precision": [
+      3991.663059477568,
+      4227.97230741961
+    ],
+    "door": [
+      10,
+      10,
+      11
+    ],
+    "window": [
+      1,
+      3,
+      2
+    ],
+    "room": [
+      2,
+      7,
+      4
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_7037.scan",
+    "source": "cubi",
+    "band": "high",
+    "primary": true,
+    "wall_recall": [
+      5793.3397441521,
+      5836.144406104082
+    ],
+    "wall_precision": [
+      5885.48592714617,
+      5955.863492605151
+    ],
+    "door": [
+      11,
+      12,
+      13
+    ],
+    "window": [
+      10,
+      10,
+      11
+    ],
+    "room": [
+      9,
+      9,
+      9
+    ],
+    "imported_furniture": 3,
+    "imported_stairs": 1,
+    "pass": false
+  },
+  {
+    "key": "cc5k_7037",
+    "source": "cubi",
+    "band": "high",
+    "primary": false,
+    "wall_recall": [
+      5609.779251905957,
+      5689.67398874806
+    ],
+    "wall_precision": [
+      5690.063999999999,
+      5749.318833995939
+    ],
+    "door": [
+      11,
+      12,
+      11
+    ],
+    "window": [
+      10,
+      10,
+      10
+    ],
+    "room": [
+      9,
+      9,
+      10
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_1319.scan",
+    "source": "cubi",
+    "band": "high",
+    "primary": true,
+    "wall_recall": [
+      4792.130535211814,
+      5039.827276771586
+    ],
+    "wall_precision": [
+      4824.5159116994655,
+      7192.275584742594
+    ],
+    "door": [
+      9,
+      11,
+      14
+    ],
+    "window": [
+      6,
+      9,
+      12
+    ],
+    "room": [
+      9,
+      9,
+      13
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_1319",
+    "source": "cubi",
+    "band": "high",
+    "primary": false,
+    "wall_recall": [
+      5278.369250701621,
+      5565.405730896034
+    ],
+    "wall_precision": [
+      5332.906216189039,
+      5780.240620262523
+    ],
+    "door": [
+      9,
+      11,
+      10
+    ],
+    "window": [
+      6,
+      9,
+      9
+    ],
+    "room": [
+      9,
+      9,
+      9
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_9671.scan",
+    "source": "cubi",
+    "band": "high",
+    "primary": true,
+    "wall_recall": [
+      5878.812815574165,
+      5976.789238758824
+    ],
+    "wall_precision": [
+      5899.847271437287,
+      6299.624551437288
+    ],
+    "door": [
+      12,
+      13,
+      12
+    ],
+    "window": [
+      4,
+      6,
+      6
+    ],
+    "room": [
+      9,
+      11,
+      10
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_9671",
+    "source": "cubi",
+    "band": "high",
+    "primary": false,
+    "wall_recall": [
+      6115.539891634961,
+      6115.539891634961
+    ],
+    "wall_precision": [
+      6189.2973852584155,
+      6189.2973852584155
+    ],
+    "door": [
+      12,
+      13,
+      12
+    ],
+    "window": [
+      4,
+      6,
+      6
+    ],
+    "room": [
+      10,
+      11,
+      10
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_287.scan",
+    "source": "cubi",
+    "band": "high",
+    "primary": true,
+    "wall_recall": [
+      5232.44016877771,
+      5646.926669429243
+    ],
+    "wall_precision": [
+      5284.788858299594,
+      5502.5279999999975
+    ],
+    "door": [
+      14,
+      18,
+      15
+    ],
+    "window": [
+      18,
+      23,
+      25
+    ],
+    "room": [
+      8,
+      13,
+      11
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 4,
+    "pass": false
+  },
+  {
+    "key": "cc5k_287",
+    "source": "cubi",
+    "band": "high",
+    "primary": false,
+    "wall_recall": [
+      5926.366043784342,
+      5926.366043784342
+    ],
+    "wall_precision": [
+      5971.968,
+      5995.968
+    ],
+    "door": [
+      13,
+      18,
+      13
+    ],
+    "window": [
+      21,
+      23,
+      23
+    ],
+    "room": [
+      13,
+      13,
+      13
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_5100.scan",
+    "source": "cubi",
+    "band": "high",
+    "primary": true,
+    "wall_recall": [
+      6435.757613060907,
+      6459.392531098001
+    ],
+    "wall_precision": [
+      6560.348129128017,
+      6898.377095453676
+    ],
+    "door": [
+      8,
+      17,
+      10
+    ],
+    "window": [
+      17,
+      21,
+      29
+    ],
+    "room": [
+      11,
+      15,
+      17
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_5100",
+    "source": "cubi",
+    "band": "high",
+    "primary": false,
+    "wall_recall": [
+      6616.956597155781,
+      6620.925079774318
+    ],
+    "wall_precision": [
+      6688.283503553856,
+      6772.096000000001
+    ],
+    "door": [
+      15,
+      17,
+      16
+    ],
+    "window": [
+      9,
+      21,
+      13
+    ],
+    "room": [
+      13,
+      15,
+      15
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "cc5k_7606.scan",
+    "source": "cubi",
+    "band": "high",
+    "primary": true,
+    "wall_recall": [
+      4166.231608768926,
+      4740.023320977959
+    ],
+    "wall_precision": [
+      4210.722066228279,
+      5004.9407107744655
+    ],
+    "door": [
+      7,
+      7,
+      7
+    ],
+    "window": [
+      9,
+      10,
+      17
+    ],
+    "room": [
+      3,
+      7,
+      4
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 3,
+    "pass": false
+  },
+  {
+    "key": "cc5k_7606",
+    "source": "cubi",
+    "band": "high",
+    "primary": false,
+    "wall_recall": [
+      3892.7493966986262,
+      4894.741808046707
+    ],
+    "wall_precision": [
+      3880.5566592026867,
+      4400.470920744062
+    ],
+    "door": [
+      7,
+      7,
+      8
+    ],
+    "window": [
+      7,
+      10,
+      8
+    ],
+    "room": [
+      5,
+      7,
+      6
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "resplan_13934",
+    "source": "res",
+    "band": "low",
+    "primary": true,
+    "wall_recall": [
+      4646.66859804077,
+      4825.630000000001
+    ],
+    "wall_precision": [
+      4635.192722189286,
+      4808.981108763598
+    ],
+    "door": [
+      4,
+      8,
+      7
+    ],
+    "window": [
+      2,
+      5,
+      3
+    ],
+    "room": [
+      5,
+      6,
+      5
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "resplan_12531",
+    "source": "res",
+    "band": "low",
+    "primary": true,
+    "wall_recall": [
+      4145.14110060912,
+      4623.78301854542
+    ],
+    "wall_precision": [
+      4080.403186346829,
+      4186.291294275263
+    ],
+    "door": [
+      2,
+      5,
+      4
+    ],
+    "window": [
+      1,
+      5,
+      3
+    ],
+    "room": [
+      1,
+      4,
+      1
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "resplan_9926",
+    "source": "res",
+    "band": "low",
+    "primary": true,
+    "wall_recall": [
+      4193.981023934765,
+      4472.6330358619525
+    ],
+    "wall_precision": [
+      4108.585858432624,
+      4276.313109426063
+    ],
+    "door": [
+      7,
+      9,
+      8
+    ],
+    "window": [
+      1,
+      2,
+      2
+    ],
+    "room": [
+      2,
+      4,
+      2
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "resplan_3382",
+    "source": "res",
+    "band": "low",
+    "primary": true,
+    "wall_recall": [
+      3289.2360154043977,
+      3681.5654324759553
+    ],
+    "wall_precision": [
+      3255.296060456404,
+      3285.057328412398
+    ],
+    "door": [
+      0,
+      6,
+      1
+    ],
+    "window": [
+      0,
+      6,
+      1
+    ],
+    "room": [
+      1,
+      5,
+      1
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "resplan_15971",
+    "source": "res",
+    "band": "middle",
+    "primary": true,
+    "wall_recall": [
+      6088.44481389508,
+      6335.867333980622
+    ],
+    "wall_precision": [
+      6030.698680423604,
+      6151.956334647197
+    ],
+    "door": [
+      4,
+      7,
+      6
+    ],
+    "window": [
+      0,
+      8,
+      0
+    ],
+    "room": [
+      5,
+      6,
+      5
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "resplan_14203",
+    "source": "res",
+    "band": "middle",
+    "primary": true,
+    "wall_recall": [
+      5796.588092492474,
+      5826.180091198549
+    ],
+    "wall_precision": [
+      5824.460188147526,
+      5896.460188147526
+    ],
+    "door": [
+      7,
+      8,
+      9
+    ],
+    "window": [
+      0,
+      4,
+      2
+    ],
+    "room": [
+      4,
+      5,
+      4
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "resplan_9033",
+    "source": "res",
+    "band": "middle",
+    "primary": true,
+    "wall_recall": [
+      5522.712236024843,
+      5642.469999999998
+    ],
+    "wall_precision": [
+      5543.252337360094,
+      5589.252337360094
+    ],
+    "door": [
+      4,
+      5,
+      5
+    ],
+    "window": [
+      3,
+      9,
+      7
+    ],
+    "room": [
+      4,
+      5,
+      4
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "resplan_14592",
+    "source": "res",
+    "band": "middle",
+    "primary": true,
+    "wall_recall": [
+      6244.429999999999,
+      6244.429999999999
+    ],
+    "wall_precision": [
+      6295.325538461539,
+      6344.064
+    ],
+    "door": [
+      5,
+      7,
+      8
+    ],
+    "window": [
+      1,
+      5,
+      2
+    ],
+    "room": [
+      3,
+      4,
+      4
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "resplan_16737",
+    "source": "res",
+    "band": "high",
+    "primary": true,
+    "wall_recall": [
+      4775.870651692121,
+      5672.93853833186
+    ],
+    "wall_precision": [
+      4743.828121055004,
+      5089.818607541491
+    ],
+    "door": [
+      4,
+      12,
+      11
+    ],
+    "window": [
+      0,
+      15,
+      1
+    ],
+    "room": [
+      2,
+      10,
+      5
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "resplan_7660",
+    "source": "res",
+    "band": "high",
+    "primary": true,
+    "wall_recall": [
+      6460.036484437296,
+      6863.790293883918
+    ],
+    "wall_precision": [
+      6476.185635159513,
+      6693.880261656704
+    ],
+    "door": [
+      7,
+      9,
+      14
+    ],
+    "window": [
+      1,
+      10,
+      1
+    ],
+    "room": [
+      4,
+      7,
+      5
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "resplan_780",
+    "source": "res",
+    "band": "high",
+    "primary": true,
+    "wall_recall": [
+      6268.819794604289,
+      6274.68888551338
+    ],
+    "wall_precision": [
+      6306.402589024926,
+      6378.402589024926
+    ],
+    "door": [
+      9,
+      9,
+      12
+    ],
+    "window": [
+      0,
+      10,
+      3
+    ],
+    "room": [
+      6,
+      7,
+      8
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  },
+  {
+    "key": "resplan_11914",
+    "source": "res",
+    "band": "high",
+    "primary": true,
+    "wall_recall": [
+      4587.666384141392,
+      5134.84
+    ],
+    "wall_precision": [
+      4609.786645793717,
+      4980.236296258432
+    ],
+    "door": [
+      3,
+      7,
+      11
+    ],
+    "window": [
+      1,
+      4,
+      1
+    ],
+    "room": [
+      2,
+      5,
+      3
+    ],
+    "imported_furniture": 0,
+    "imported_stairs": 0,
+    "pass": false
+  }
+]

@@ -45,7 +45,7 @@ import {
 } from '../utils/planToEnvisioner';
 import { STAIR_CATALOG } from '../utils/stairs';
 import { adaptMlResponse }  from '../utils/mlAdapter';
-import { ML_ENDPOINTS, PROVIDERS } from '../utils/mlConfig';
+import { ML_ENDPOINTS, ML_IS_REMOTE, ML_SERVICE_BASE, PROVIDERS } from '../utils/mlConfig';
 import AiConvertReviewCanvas from './AiConvertReviewCanvas';
 import AiDiagnosticsPanel from './AiDiagnosticsPanel';
 
@@ -53,17 +53,23 @@ import AiDiagnosticsPanel from './AiDiagnosticsPanel';
 const STEPS = ['Upload', 'Scale', 'Process', 'Review'];
 const MAX_FILE_SIZE = 15 * 1024 * 1024;
 const ACCEPTED_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+const IS_HOSTED_ORIGIN =
+  typeof window !== 'undefined' &&
+  !['localhost', '127.0.0.1', ''].includes(window.location.hostname);
 
 // ---------------------------------------------------------------------------
-export default function AiConvertModal({ onClose, onGenerateProject }) {
+export default function AiConvertModal({ onClose, onGenerateProject, theme = 'dark' }) {
+  const isLight = theme === 'light';
   const [step, setStep]               = useState(0);
   const [imageFile, setImageFile]     = useState(null);
   const [imagePreview, setImagePreview] = useState(null);
   const [imageMeta, setImageMeta]     = useState(null);   // { width, height } original
   const [uploadError, setUploadError] = useState('');
 
-  // Provider selection — set before processing starts; never changed mid-run
-  const [provider, setProvider]       = useState(PROVIDERS.LOCAL_ML);
+  // Provider selection — default to browser Basic on hosted frontends without a remote ML URL
+  const [provider, setProvider]       = useState(
+    !IS_HOSTED_ORIGIN || ML_IS_REMOTE ? PROVIDERS.LOCAL_ML : PROVIDERS.BASIC
+  );
   // ML service health: null=unchecked, true=ready, false=unavailable
   const [mlHealth, setMlHealth]       = useState(null);
   const [mlHealthMsg, setMlHealthMsg] = useState('');
@@ -120,10 +126,14 @@ export default function AiConvertModal({ onClose, onGenerateProject }) {
           setMlHealthMsg(data.error ?? 'Service returned unexpected status.');
         }
       })
-      .catch((err) => {
+      .catch(() => {
         if (cancelled) return;
         setMlHealth(false);
-        setMlHealthMsg('Service unavailable. Start it with: python ml/server.py');
+        setMlHealthMsg(
+          IS_HOSTED_ORIGIN && !ML_IS_REMOTE
+            ? 'No cloud ML URL configured — switch to Browser Basic (runs in-browser)'
+            : `ML service unavailable at ${ML_SERVICE_BASE}. Start ml/server.py or use Browser Basic.`
+        );
       });
     return () => { cancelled = true; };
   }, [provider, mlHealthRetry]);
@@ -208,10 +218,11 @@ export default function AiConvertModal({ onClose, onGenerateProject }) {
     const c1 = toCanvas(line.x1, line.y1);
     const c2 = toCanvas(line.x2, line.y2);
 
+    const scaleColor = isLight ? '#0D9488' : '#2FC497';
     ctx.beginPath();
     ctx.moveTo(c1.x, c1.y);
     ctx.lineTo(c2.x, c2.y);
-    ctx.strokeStyle = '#D4A853';
+    ctx.strokeStyle = scaleColor;
     ctx.lineWidth   = 2;
     ctx.setLineDash([6, 4]);
     ctx.stroke();
@@ -220,13 +231,13 @@ export default function AiConvertModal({ onClose, onGenerateProject }) {
     [c1, c2].forEach(({ x, y }) => {
       ctx.beginPath();
       ctx.arc(x, y, 5.5, 0, Math.PI * 2);
-      ctx.fillStyle = '#D4A853';
+      ctx.fillStyle = scaleColor;
       ctx.fill();
       ctx.lineWidth = 1.5;
-      ctx.strokeStyle = '#141312';
+      ctx.strokeStyle = isLight ? '#F7F6F2' : '#0D0F10';
       ctx.stroke();
     });
-  }, [refLine, drawing, drawStart, drawCurrent, imageMeta]);
+  }, [refLine, drawing, drawStart, drawCurrent, imageMeta, isLight]);
 
   /**
    * Convert a mouse event on the canvas to ORIGINAL image pixel coordinates.
@@ -312,7 +323,7 @@ export default function AiConvertModal({ onClose, onGenerateProject }) {
       setProcessError(
         `Processing failed: ${err.message || 'Unknown error'}. ` +
         (provider === PROVIDERS.LOCAL_ML
-          ? 'Is the ML service running? Start it with: python ml/server.py'
+          ? `Check ML service (${ML_SERVICE_BASE}) or switch to Browser Basic.`
           : 'Check the diagnostics panel for details.')
       );
     } finally {
@@ -732,7 +743,7 @@ export default function AiConvertModal({ onClose, onGenerateProject }) {
 
         {/* Diagnostics overlay */}
         {showDiag && diagData && (
-          <AiDiagnosticsPanel diag={diagData} onClose={() => setShowDiag(false)} />
+          <AiDiagnosticsPanel diag={diagData} theme={theme} onClose={() => setShowDiag(false)} />
         )}
 
         {/* Body */}
@@ -796,6 +807,7 @@ export default function AiConvertModal({ onClose, onGenerateProject }) {
                 onDeleteRoom={handleDeleteRoom}
                 diagData={diagData}
                 onShowDiag={() => setShowDiag(true)}
+                theme={theme}
               />
             )}
           </div>
@@ -876,7 +888,7 @@ function UploadStep({ imageFile, imagePreview, imageMeta, error, onFileSelect,
         <button
           className={`ai-provider-btn ${provider === PROVIDERS.LOCAL_ML ? 'active' : ''}`}
           onClick={() => onSetProvider(PROVIDERS.LOCAL_ML)}
-          title="Run the CubiCasa5K ML model locally (requires python ml/server.py)"
+          title={ML_IS_REMOTE ? `Hosted AI inference (${ML_SERVICE_BASE})` : 'Run the CubiCasa5K ML model locally (requires python ml/server.py)'}
         >
           {mlHealth === true
             ? <Wifi size={12} style={{ color: 'var(--accent-primary)' }} />
@@ -884,7 +896,7 @@ function UploadStep({ imageFile, imagePreview, imageMeta, error, onFileSelect,
               ? <WifiOff size={12} style={{ color: 'var(--accent-warning)' }} />
               : <Wifi size={12} style={{ opacity: 0.4 }} />
           }
-          {' '}Local ML
+          {' '}{ML_IS_REMOTE ? 'Cloud ML' : 'Local ML'}
         </button>
         <button
           className={`ai-provider-btn ${provider === PROVIDERS.BASIC ? 'active' : ''}`}
@@ -1089,7 +1101,7 @@ function ReviewStep({
   selectedId, onSelect,
   selectedWall, selectedOpening, selectedRoom,
   onToggleWall, onChangeOpening, onRenameRoom, onDeleteRoom,
-  diagData, onShowDiag,
+  diagData, onShowDiag, theme = 'dark',
 }) {
   const [renamingRoom, setRenamingRoom] = useState(null);
   const [renameValue, setRenameValue]   = useState('');
@@ -1156,6 +1168,7 @@ function ReviewStep({
             onChangeOpening={onChangeOpening}
             onRenameRoom={onRenameRoom}
             onDeleteRoom={onDeleteRoom}
+            theme={theme}
           />
         </div>
       </div>

@@ -27,7 +27,8 @@ const STAGES = [
 // ---------------------------------------------------------------------------
 // Main component
 // ---------------------------------------------------------------------------
-export default function AiDiagnosticsPanel({ diag, onClose }) {
+export default function AiDiagnosticsPanel({ diag, onClose, theme = 'dark' }) {
+  const isLight = theme === 'light';
   const [stageIdx, setStageIdx] = useState(0);
   const canvasRef = useRef(null);
   const stage = STAGES[stageIdx];
@@ -37,6 +38,8 @@ export default function AiDiagnosticsPanel({ diag, onClose }) {
     const canvas = canvasRef.current;
     if (!canvas || !diag) return;
     const ctx = canvas.getContext('2d');
+    const blankBg = isLight ? '#F6F5F0' : '#101315';
+    const dotBg = isLight ? '#181A18' : '#FFFFFF';
 
     const drawImageData = (imgData) => {
       canvas.width  = imgData.width;
@@ -44,10 +47,10 @@ export default function AiDiagnosticsPanel({ diag, onClose }) {
       ctx.putImageData(imgData, 0, 0);
     };
 
-    const drawSegsOnBlank = (segs, w, h, color = '#14B8A6') => {
+    const drawSegsOnBlank = (segs, w, h, color = '#2FC497') => {
       canvas.width  = w;
       canvas.height = h;
-      ctx.fillStyle = '#141518';
+      ctx.fillStyle = blankBg;
       ctx.fillRect(0, 0, w, h);
       ctx.strokeStyle = color;
       ctx.lineWidth = 1.5;
@@ -56,14 +59,14 @@ export default function AiDiagnosticsPanel({ diag, onClose }) {
         ctx.moveTo(s.x1, s.y1);
         ctx.lineTo(s.x2, s.y2);
         ctx.stroke();
-        ctx.fillStyle = '#FFFFFF';
+        ctx.fillStyle = dotBg;
         ctx.beginPath(); ctx.arc(s.x1, s.y1, 2, 0, Math.PI * 2); ctx.fill();
         ctx.beginPath(); ctx.arc(s.x2, s.y2, 2, 0, Math.PI * 2); ctx.fill();
       }
     };
 
     const notProduced = (label) => {
-      _placeholder(ctx, canvas, `Not produced by this provider\n(${label})`);
+      _placeholder(ctx, canvas, `Not produced by this provider\n(${label})`, isLight);
     };
 
     switch (stage.key) {
@@ -94,7 +97,7 @@ export default function AiDiagnosticsPanel({ diag, onClose }) {
         if (diag.rawSegments?.length)
           drawSegsOnBlank(diag.rawSegments, diag.procWidth, diag.procHeight, '#EF4444');
         else if (diag.rawSegments)
-          _placeholder(ctx, canvas, 'No raw segments detected');
+          _placeholder(ctx, canvas, 'No raw segments detected', isLight);
         else notProduced('raw segments');
         break;
 
@@ -102,7 +105,7 @@ export default function AiDiagnosticsPanel({ diag, onClose }) {
         if (diag.mergedSegments?.length)
           drawSegsOnBlank(diag.mergedSegments, diag.procWidth, diag.procHeight, '#22D3EE');
         else if (diag.mergedSegments)
-          _placeholder(ctx, canvas, 'No merged segments');
+          _placeholder(ctx, canvas, 'No merged segments', isLight);
         else notProduced('merged segments');
         break;
 
@@ -111,8 +114,8 @@ export default function AiDiagnosticsPanel({ diag, onClose }) {
         if (segs && diag.xform && diag.procWidth) {
           const w = diag.procWidth, h = diag.procHeight;
           canvas.width = w; canvas.height = h;
-          ctx.fillStyle = '#141518'; ctx.fillRect(0, 0, w, h);
-          ctx.strokeStyle = '#A78BFA'; ctx.lineWidth = 1.5;
+          ctx.fillStyle = blankBg; ctx.fillRect(0, 0, w, h);
+          ctx.strokeStyle = isLight ? '#0D9488' : '#A78BFA'; ctx.lineWidth = 1.5;
           for (const s of segs) {
             const p1 = diag.xform.worldToProc(s.x1, s.y1);
             const p2 = diag.xform.worldToProc(s.x2, s.y2);
@@ -145,9 +148,9 @@ export default function AiDiagnosticsPanel({ diag, onClose }) {
         break;
 
       default:
-        _placeholder(ctx, canvas, 'Unknown stage');
+        _placeholder(ctx, canvas, 'Unknown stage', isLight);
     }
-  }, [stageIdx, diag, stage]);
+  }, [stageIdx, diag, stage, isLight]);
 
   if (!diag) return null;
 
@@ -277,8 +280,8 @@ export default function AiDiagnosticsPanel({ diag, onClose }) {
         const isolated = [...epMap.values()].filter((v) => v === 0).length;
         const connected = epMap.size - dangling - isolated;
         return (
-          <div className="diag-counts" style={{ borderTop: '1px solid #2a2d3a', marginTop: 4 }}>
-            <div style={{ color: '#6B7280', fontSize: '0.7rem', padding: '4px 0 2px' }}>Graph connectivity (world coords)</div>
+          <div className="diag-counts" style={{ borderTop: '1px solid var(--border-subtle)', marginTop: 4 }}>
+            <div style={{ color: 'var(--text-muted)', fontSize: '0.7rem', padding: '4px 0 2px' }}>Graph connectivity (world coords)</div>
             <CountRow label="Unique vertices"   value={epMap.size} />
             <CountRow label="Dangling (deg=1)"  value={dangling}  warn={dangling > 0} />
             <CountRow label="Connected (deg≥2)" value={connected} ok={connected > 0} />
@@ -322,12 +325,12 @@ function CountRow({ label, value, warn = false, ok = false }) {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-function _placeholder(ctx, canvas, msg) {
+function _placeholder(ctx, canvas, msg, isLight = false) {
   canvas.width  = 320;
   canvas.height = 180;
-  ctx.fillStyle = '#1e2029';
+  ctx.fillStyle = isLight ? '#F6F5F0' : '#131618';
   ctx.fillRect(0, 0, 320, 180);
-  ctx.fillStyle = '#6B7280';
+  ctx.fillStyle = isLight ? '#545852' : '#8C9493';
   ctx.font = '13px Inter, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';

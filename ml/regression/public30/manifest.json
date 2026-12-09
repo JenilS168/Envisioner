@@ -1,0 +1,212 @@
+[
+  {
+    "key": "cc5k_1622",
+    "id": "cc5k/1622",
+    "source": "cubi",
+    "band": "low",
+    "sha256_rgb": "3c4d395cbda94008f832525d7d59c34941a1d9788fc0c96d219db7423815120b"
+  },
+  {
+    "key": "cc5k_13181",
+    "id": "cc5k/13181",
+    "source": "cubi",
+    "band": "low",
+    "sha256_rgb": "e319b5a254ffbf44aeb25a3aeb20f1cfb92748cd113abe706e88e794d742e743"
+  },
+  {
+    "key": "cc5k_1601",
+    "id": "cc5k/1601",
+    "source": "cubi",
+    "band": "low",
+    "sha256_rgb": "77bd6d7783e72b825282629be4e3e44cc01b1803a7929e0186a20a8657d35114"
+  },
+  {
+    "key": "cc5k_2035",
+    "id": "cc5k/2035",
+    "source": "cubi",
+    "band": "low",
+    "sha256_rgb": "18190603a1255b2c7a2e2641611af9f9af2cfe36ede3182afd7f11807795ff86"
+  },
+  {
+    "key": "cc5k_3868",
+    "id": "cc5k/3868",
+    "source": "cubi",
+    "band": "low",
+    "sha256_rgb": "9536a96784c14a318cd434018f60709617845fca13e55b13d1387497e689ef32"
+  },
+  {
+    "key": "cc5k_1767",
+    "id": "cc5k/1767",
+    "source": "cubi",
+    "band": "low",
+    "sha256_rgb": "bf94452e83af58208ed6dd25e7b1bdc625e4a94d656b48e8c8c9481d760fbdd2"
+  },
+  {
+    "key": "cc5k_3638",
+    "id": "cc5k/3638",
+    "source": "cubi",
+    "band": "middle",
+    "sha256_rgb": "88a1061246136234247d5433d7c228d06aaea4e1bd90539e616c9229256af6fb"
+  },
+  {
+    "key": "cc5k_6483",
+    "id": "cc5k/6483",
+    "source": "cubi",
+    "band": "middle",
+    "sha256_rgb": "6e2d7dc4cc126e165eba913637fb2e5a189f712fb71baec2dbc043c047ff9fd0"
+  },
+  {
+    "key": "cc5k_3801",
+    "id": "cc5k/3801",
+    "source": "cubi",
+    "band": "middle",
+    "sha256_rgb": "452fa3ef2e64a0e109fa0b0712621db124b5a959508c685cbeb85f1970373d6d"
+  },
+  {
+    "key": "cc5k_6259",
+    "id": "cc5k/6259",
+    "source": "cubi",
+    "band": "middle",
+    "sha256_rgb": "743008e762453e964f03bcc7ed92e13312bc3dfab8a2baa8dc59177f54e3f2c3"
+  },
+  {
+    "key": "cc5k_9334",
+    "id": "cc5k/9334",
+    "source": "cubi",
+    "band": "middle",
+    "sha256_rgb": "05099474abb4d1aab56af8121c1275a23965742e5fd8f1c73befda67cdaa1971"
+  },
+  {
+    "key": "cc5k_7980",
+    "id": "cc5k/7980",
+    "source": "cubi",
+    "band": "middle",
+    "sha256_rgb": "d2eed391d4fb0fed227547bcb701d86ce511d9712421c47f0c18cd0cf1e5ed95"
+  },
+  {
+    "key": "cc5k_7037",
+    "id": "cc5k/7037",
+    "source": "cubi",
+    "band": "high",
+    "sha256_rgb": "193dfad9e467a7c75acd01eab63f98b4ec22a5d6e76e6c50a99b5efed2afd729"
+  },
+  {
+    "key": "cc5k_1319",
+    "id": "cc5k/1319",
+    "source": "cubi",
+    "band": "high",
+    "sha256_rgb": "6f7433ac6f442211ae4ba73ea8fc8caaafcbcd8e1fc9f01067dfe2eb8baf6935"
+  },
+  {
+    "key": "cc5k_9671",
+    "id": "cc5k/9671",
+    "source": "cubi",
+    "band": "high",
+    "sha256_rgb": "31d2508bedeffc8f7f815c9c086d889299b1d55fe8bc148097823354fff5b30a"
+  },
+  {
+    "key": "cc5k_287",
+    "id": "cc5k/287",
+    "source": "cubi",
+    "band": "high",
+    "sha256_rgb": "b809d983e194bcfbe610fc416051a8efb53f6fd013e256e1a3434af05fc9680a"
+  },
+  {
+    "key": "cc5k_5100",
+    "id": "cc5k/5100",
+    "source": "cubi",
+    "band": "high",
+    "sha256_rgb": "e58f04da1747937e72c8c771c6678918306827d0af8a9cf83f0f90b1d77c35df"
+  },
+  {
+    "key": "cc5k_7606",
+    "id": "cc5k/7606",
+    "source": "cubi",
+    "band": "high",
+    "sha256_rgb": "18b684761db95b5aea5084dd27a8372f9974c77703f035029d2cee0dc4b056b5"
+  },
+  {
+    "key": "resplan_13934",
+    "id": "resplan/13934",
+    "source": "res",
+    "band": "low",
+    "sha256_rgb": "5d06a5c0f58034bc3106e47219b7761917dedb0128d5206689771dc0bc69e00b"
+  },
+  {
+    "key": "resplan_12531",
+    "id": "resplan/12531",
+    "source": "res",
+    "band": "low",
+    "sha256_rgb": "ed516315d936ea57b89dc5194195f6bade778d9390964ceca62f76d8410bef8b"
+  },
+  {
+    "key": "resplan_9926",
+    "id": "resplan/9926",
+    "source": "res",
+    "band": "low",
+    "sha256_rgb": "f1cdea5fa4089e321cde39efe325020ad96baf110546eba5cac8705ae3365044"
+  },
+  {
+    "key": "resplan_3382",
+    "id": "resplan/3382",
+    "source": "res",
+    "band": "low",
+    "sha256_rgb": "d3b45d6586951240d4bdce81c005b4ebcb7010caeed9a252eaf455cc9e471347"
+  },
+  {
+    "key": "resplan_15971",
+    "id": "resplan/15971",
+    "source": "res",
+    "band": "middle",
+    "sha256_rgb": "f6b92731743826e9033b2d3708c8913be4b481718a33fc343cebab870f233086"
+  },
+  {
+    "key": "resplan_14203",
+    "id": "resplan/14203",
+    "source": "res",
+    "band": "middle",
+    "sha256_rgb": "b2f15f6f5d77c8fbb66fc5d4724326bf9ce3974cd764f6655c7ba60d3350c4bb"
+  },
+  {
+    "key": "resplan_9033",
+    "id": "resplan/9033",
+    "source": "res",
+    "band": "middle",
+    "sha256_rgb": "617d7bffec863dcfe40d5f45d3ce90f3f285128040e9984658c80aa8f3c1a309"
+  },
+  {
+    "key": "resplan_14592",
+    "id": "resplan/14592",
+    "source": "res",
+    "band": "middle",
+    "sha256_rgb": "89dd6027370e6a5160ef8e67dfafd5a738580e05571bc68f4393979d2512c933"
+  },
+  {
+    "key": "resplan_16737",
+    "id": "resplan/16737",
+    "source": "res",
+    "band": "high",
+    "sha256_rgb": "206fb78bd4e099f481d41a89c0c09c590c6a24ccea56945a6ea65649eb1821fa"
+  },
+  {
+    "key": "resplan_7660",
+    "id": "resplan/7660",
+    "source": "res",
+    "band": "high",
+    "sha256_rgb": "43d85fc9ca2762f01411a1ae7448915b7e5929f1aef5c04470569fa006b2a4cf"
+  },
+  {
+    "key": "resplan_780",
+    "id": "resplan/780",
+    "source": "res",
+    "band": "high",
+    "sha256_rgb": "167e73b0d1299dea0d256ae586cc49cff2b3913c892316c74dcbbff62f6054d9"
+  },
+  {
+    "key": "resplan_11914",
+    "id": "resplan/11914",
+    "source": "res",
+    "band": "high",
+    "sha256_rgb": "b6864f3e4250861cb5e158420c755b94a7edc3c7d1c2b3689e70186b1ba4f304"
+  }
+]

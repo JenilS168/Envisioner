@@ -1,0 +1,240 @@
+{
+  "1": {
+    "baseline": {
+      "beds": {
+        "matched": 0,
+        "extra": 0,
+        "missed": 3
+      },
+      "all_candidate_beds": {
+        "matched": 0,
+        "extra": 0,
+        "missed": 3
+      },
+      "imported": 0,
+      "review": 0,
+      "stair_flights": 0,
+      "loose_ends": 12
+    },
+    "final": {
+      "beds": {
+        "matched": 3,
+        "extra": 0,
+        "missed": 0
+      },
+      "all_candidate_beds": {
+        "matched": 3,
+        "extra": 0,
+        "missed": 0
+      },
+      "imported": 6,
+      "review": 0,
+      "stair_flights": 0,
+      "loose_ends": 10
+    }
+  },
+  "2": {
+    "baseline": {
+      "beds": {
+        "matched": 0,
+        "extra": 0,
+        "missed": 0
+      },
+      "all_candidate_beds": {
+        "matched": 0,
+        "extra": 0,
+        "missed": 0
+      },
+      "imported": 0,
+      "review": 0,
+      "stair_flights": 0,
+      "loose_ends": 2
+    },
+    "final": {
+      "beds": {
+        "matched": 0,
+        "extra": 0,
+        "missed": 0
+      },
+      "all_candidate_beds": {
+        "matched": 0,
+        "extra": 0,
+        "missed": 0
+      },
+      "imported": 0,
+      "review": 0,
+      "stair_flights": 0,
+      "loose_ends": 2
+    }
+  },
+  "3": {
+    "baseline": {
+      "beds": {
+        "matched": 0,
+        "extra": 0,
+        "missed": 0
+      },
+      "all_candidate_beds": {
+        "matched": 0,
+        "extra": 0,
+        "missed": 0
+      },
+      "imported": 0,
+      "review": 0,
+      "stair_flights": 0,
+      "loose_ends": 8
+    },
+    "final": {
+      "beds": {
+        "matched": 0,
+        "extra": 0,
+        "missed": 0
+      },
+      "all_candidate_beds": {
+        "matched": 0,
+        "extra": 0,
+        "missed": 0
+      },
+      "imported": 0,
+      "review": 0,
+      "stair_flights": 0,
+      "loose_ends": 2
+    }
+  },
+  "4": {
+    "baseline": {
+      "beds": {
+        "matched": 1,
+        "extra": 0,
+        "missed": 0
+      },
+      "all_candidate_beds": {
+        "matched": 1,
+        "extra": 0,
+        "missed": 0
+      },
+      "imported": 10,
+      "review": 0,
+      "stair_flights": 2,
+      "loose_ends": 9
+    },
+    "final": {
+      "beds": {
+        "matched": 1,
+        "extra": 0,
+        "missed": 0
+      },
+      "all_candidate_beds": {
+        "matched": 1,
+        "extra": 0,
+        "missed": 0
+      },
+      "imported": 10,
+      "review": 0,
+      "stair_flights": 1,
+      "loose_ends": 8
+    }
+  },
+  "5": {
+    "baseline": {
+      "beds": {
+        "matched": 0,
+        "extra": 0,
+        "missed": 2
+      },
+      "all_candidate_beds": {
+        "matched": 0,
+        "extra": 0,
+        "missed": 2
+      },
+      "imported": 1,
+      "review": 0,
+      "stair_flights": 1,
+      "loose_ends": 23
+    },
+    "final": {
+      "beds": {
+        "matched": 2,
+        "extra": 0,
+        "missed": 0
+      },
+      "all_candidate_beds": {
+        "matched": 2,
+        "extra": 0,
+        "missed": 0
+      },
+      "imported": 2,
+      "review": 1,
+      "stair_flights": 1,
+      "loose_ends": 21
+    }
+  },
+  "6": {
+    "baseline": {
+      "beds": {
+        "matched": 0,
+        "extra": 0,
+        "missed": 3
+      },
+      "all_candidate_beds": {
+        "matched": 0,
+        "extra": 0,
+        "missed": 3
+      },
+      "imported": 1,
+      "review": 0,
+      "stair_flights": 0,
+      "loose_ends": 15
+    },
+    "final": {
+      "beds": {
+        "matched": 0,
+        "extra": 0,
+        "missed": 3
+      },
+      "all_candidate_beds": {
+        "matched": 1,
+        "extra": 14,
+        "missed": 2
+      },
+      "imported": 0,
+      "review": 16,
+      "stair_flights": 0,
+      "loose_ends": 14
+    }
+  },
+  "7": {
+    "baseline": {
+      "beds": {
+        "matched": 0,
+        "extra": 0,
+        "missed": 3
+      },
+      "all_candidate_beds": {
+        "matched": 0,
+        "extra": 0,
+        "missed": 3
+      },
+      "imported": 0,
+      "review": 0,
+      "stair_flights": 0,
+      "loose_ends": 8
+    },
+    "final": {
+      "beds": {
+        "matched": 0,
+        "extra": 0,
+        "missed": 3
+      },
+      "all_candidate_beds": {
+        "matched": 2,
+        "extra": 15,
+        "missed": 1
+      },
+      "imported": 0,
+      "review": 24,
+      "stair_flights": 0,
+      "loose_ends": 8
+    }
+  }
+}

@@ -45,7 +45,8 @@
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { floorRoomLoops, computePolygonOverhang, computeSupportFraction, pointInPolygon } from './geometry.js';
-import { getStairOutline } from './stairs.js';
+import { getStairOutline, getSpiralRadius } from './stairs.js';
+import { getDoorStyleId, getWindowStyleId } from './openings.js';
 import { getFloorBaseY } from './floors.js';
 import { FURNITURE_CATALOG } from './furniture.js';
 
@@ -206,7 +207,8 @@ function buildWallMeshes(wall, wallDoors, wallWindows, wallColor) {
 // ---------------------------------------------------------------------------
 
 function buildDoorMeshes(door, wallStart, wallAngle, wallUx, wallUz, wallLength, wallThickness, frameColor, panelColor) {
-  const { position: tPos, width: doorW, height: doorH, isOpen } = door;
+  const { position: tPos, width: doorW, height: doorH, isOpen, hingeSide = 'left', swingDir = 1 } = door;
+  const style = getDoorStyleId(door);
   const centreMetre = tPos * wallLength;
   const worldX = wallStart.x + wallUx * centreMetre;
   const worldZ = wallStart.y + wallUz * centreMetre;
@@ -216,10 +218,14 @@ function buildDoorMeshes(door, wallStart, wallAngle, wallUx, wallUz, wallLength,
   const panelW     = doorW - frameThick * 2;
   const panelH     = doorH - frameThick * 2;
   const panelDepth = 0.04;
-  const hingeAngle = isOpen ? (85 * Math.PI) / 180 : 0;
+  const isRightHinge = hingeSide === 'right';
+  const dirSign = swingDir === -1 ? -1 : 1;
+  const hingeAngle = isOpen ? (isRightHinge ? -1 : 1) * dirSign * ((85 * Math.PI) / 180) : 0;
 
   const fMat = mat(frameColor, { roughness: 0.8 });
   const pMat = mat(panelColor, { roughness: 0.5 });
+  const hMat = mat('#c0c0c0', { metalness: 0.8, roughness: 0.2 });
+  const gMat = mat('#cce6ff', { roughness: 0.1, metalness: 0.1, transparent: true, opacity: 0.35 });
 
   // Group at door world position, rotated by wall angle
   const group = new THREE.Group();
@@ -227,30 +233,99 @@ function buildDoorMeshes(door, wallStart, wallAngle, wallUx, wallUz, wallLength,
   group.rotation.y = -wallAngle;
   group.userData = { kind: 'door', entityId: door.id };
 
-  // Left jamb
-  const lj = boxMesh(frameThick, doorH, frameDepth, -doorW / 2 + frameThick / 2, doorH / 2, 0, 0, fMat);
-  // Right jamb
-  const rj = boxMesh(frameThick, doorH, frameDepth, doorW / 2 - frameThick / 2, doorH / 2, 0, 0, fMat);
-  // Top lintel
-  const tl = boxMesh(doorW, frameThick, frameDepth, 0, doorH - frameThick / 2, 0, 0, fMat);
-  // Bottom sill
-  const bs = boxMesh(doorW, frameThick, frameDepth, 0, frameThick / 2, 0, 0, fMat);
+  // Perimeter frame jambs + lintel + sill
+  group.add(
+    boxMesh(frameThick, doorH, frameDepth, -doorW / 2 + frameThick / 2, doorH / 2, 0, 0, fMat),
+    boxMesh(frameThick, doorH, frameDepth,  doorW / 2 - frameThick / 2, doorH / 2, 0, 0, fMat),
+    boxMesh(doorW, frameThick, frameDepth,  0, doorH - frameThick / 2, 0, 0, fMat),
+    boxMesh(doorW, frameThick, frameDepth,  0, frameThick / 2, 0, 0, fMat)
+  );
 
-  group.add(lj, rj, tl, bs);
+  if (style === 'sliding') {
+    const sashW = panelW * 0.52;
+    const slideShift = isOpen ? panelW * 0.36 : 0;
+    const addGlazedSash = (cx, cz) => {
+      const sg = new THREE.Group();
+      sg.position.set(cx, frameThick, cz);
+      sg.add(boxMesh(0.05, panelH, 0.025, -sashW / 2 + 0.025, panelH / 2, 0, 0, fMat));
+      sg.add(boxMesh(0.05, panelH, 0.025,  sashW / 2 - 0.025, panelH / 2, 0, 0, fMat));
+      sg.add(boxMesh(sashW, 0.06, 0.025, 0, panelH - 0.03, 0, 0, fMat));
+      sg.add(boxMesh(sashW, 0.06, 0.025, 0, 0.03, 0, 0, fMat));
+      sg.add(boxMesh(sashW - 0.1, panelH - 0.12, 0.012, 0, panelH / 2, 0, 0, gMat));
+      return sg;
+    };
+    group.add(addGlazedSash(-panelW * 0.24, -0.02));
+    group.add(addGlazedSash(panelW * 0.24 - slideShift, 0.02));
+    return group;
+  }
 
-  // Panel (respects isOpen angle)
+  if (style === 'pocket') {
+    const shift = isOpen ? (isRightHinge ? panelW * 0.68 : -panelW * 0.68) : 0;
+    const leaf = boxMesh(panelW, panelH, panelDepth, shift, frameThick + panelH / 2, 0, 0, pMat);
+    const pull = boxMesh(0.03, 0.14, panelDepth + 0.015, shift + (isRightHinge ? -panelW * 0.42 : panelW * 0.42), frameThick + panelH / 2, 0, 0, hMat);
+    group.add(leaf, pull);
+    return group;
+  }
+
+  if (style === 'double' || style === 'bifold') {
+    const halfW = (panelW - 0.01) / 2;
+    const openDeg = style === 'bifold' ? 68 : 85;
+    const angL = isOpen ? dirSign * ((openDeg * Math.PI) / 180) : 0;
+    const angR = isOpen ? -dirSign * ((openDeg * Math.PI) / 180) : 0;
+
+    const addLeaf = (pivotX, leafX, ang, knobX) => {
+      const lg = new THREE.Group();
+      lg.position.set(pivotX, frameThick, 0);
+      lg.rotation.y = ang;
+      lg.add(boxMesh(halfW, panelH, panelDepth, leafX, panelH / 2, 0, 0, pMat));
+      const hm = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 10), hMat);
+      hm.position.set(knobX, panelH / 2, (panelDepth / 2 + 0.015) * dirSign);
+      lg.add(hm);
+      return lg;
+    };
+    group.add(addLeaf(-panelW / 2, halfW / 2, angL, halfW - 0.07));
+    group.add(addLeaf(panelW / 2, -halfW / 2, angR, -(halfW - 0.07)));
+    return group;
+  }
+
+  if (style === 'entry') {
+    const sideW = Math.max(0.14, panelW * 0.18);
+    const mainW = Math.max(0.55, panelW - sideW * 2 - frameThick * 2);
+    // Flanking mullions + sidelight glazing
+    group.add(
+      boxMesh(frameThick, panelH, frameDepth, -mainW / 2 - frameThick / 2, frameThick + panelH / 2, 0, 0, fMat),
+      boxMesh(frameThick, panelH, frameDepth,  mainW / 2 + frameThick / 2, frameThick + panelH / 2, 0, 0, fMat),
+      boxMesh(sideW, panelH, 0.015, -panelW / 2 + sideW / 2, frameThick + panelH / 2, 0, 0, gMat),
+      boxMesh(sideW, panelH, 0.015,  panelW / 2 - sideW / 2, frameThick + panelH / 2, 0, 0, gMat)
+    );
+    const hingeX = isRightHinge ? mainW / 2 : -mainW / 2;
+    const leafOffsetX = isRightHinge ? -mainW / 2 : mainW / 2;
+    const handleOffsetX = isRightHinge ? -(mainW - 0.08) : mainW - 0.08;
+    const panelGroup = new THREE.Group();
+    panelGroup.position.set(hingeX, frameThick, 0);
+    panelGroup.rotation.y = hingeAngle;
+    panelGroup.add(boxMesh(mainW, panelH, panelDepth, leafOffsetX, panelH / 2, 0, 0, pMat));
+    const hm = new THREE.Mesh(new THREE.SphereGeometry(0.03, 12, 12), hMat);
+    hm.position.set(handleOffsetX, panelH / 2, (panelDepth / 2 + 0.015) * dirSign);
+    panelGroup.add(hm);
+    group.add(panelGroup);
+    return group;
+  }
+
+  // Default: single hinged leaf
+  const hingeX = isRightHinge ? panelW / 2 : -panelW / 2;
+  const leafOffsetX = isRightHinge ? -panelW / 2 : panelW / 2;
+  const handleOffsetX = isRightHinge ? -(panelW - 0.08) : panelW - 0.08;
+
   const panelGroup = new THREE.Group();
-  panelGroup.position.set(-panelW / 2, frameThick, 0);
+  panelGroup.position.set(hingeX, frameThick, 0);
   panelGroup.rotation.y = hingeAngle;
 
-  const panel = boxMesh(panelW, panelH, panelDepth, panelW / 2, panelH / 2, 0, 0, pMat);
+  const panel = boxMesh(panelW, panelH, panelDepth, leafOffsetX, panelH / 2, 0, 0, pMat);
   panelGroup.add(panel);
 
-  // Handle (small sphere)
-  const hMat = mat('#c0c0c0', { metalness: 0.8, roughness: 0.2 });
-  const hGeom = new THREE.SphereGeometry(0.03, 12, 12);
-  const hMesh = new THREE.Mesh(hGeom, hMat);
-  hMesh.position.set(panelW - 0.08, panelH / 2, panelDepth / 2 + 0.015);
+  const hMesh = new THREE.Mesh(new THREE.SphereGeometry(0.03, 12, 12), hMat);
+  hMesh.position.set(handleOffsetX, panelH / 2, (panelDepth / 2 + 0.015) * dirSign);
   panelGroup.add(hMesh);
 
   group.add(panelGroup);
@@ -263,6 +338,7 @@ function buildDoorMeshes(door, wallStart, wallAngle, wallUx, wallUz, wallLength,
 
 function buildWindowMeshes(win, wallStart, wallAngle, wallUx, wallUz, wallLength, wallThickness, frameColor, glassColor) {
   const { position: tPos, width: winW, height: winH, sillHeight } = win;
+  const style = getWindowStyleId(win);
   const centreMetre = tPos * wallLength;
   const worldX = wallStart.x + wallUx * centreMetre;
   const worldZ = wallStart.y + wallUz * centreMetre;
@@ -281,19 +357,77 @@ function buildWindowMeshes(win, wallStart, wallAngle, wallUx, wallUz, wallLength
   group.rotation.y = -wallAngle;
   group.userData = { kind: 'window', entityId: win.id };
 
-  group.add(boxMesh(frameThick, winH, frameDepth, -winW / 2 + frameThick / 2, winH / 2, 0, 0, fMat));
-  group.add(boxMesh(frameThick, winH, frameDepth,  winW / 2 - frameThick / 2, winH / 2, 0, 0, fMat));
-  group.add(boxMesh(winW, frameThick, frameDepth,  0, winH - frameThick / 2, 0, 0, fMat));
-  group.add(boxMesh(winW, frameThick, frameDepth,  0, frameThick / 2, 0, 0, fMat));
-  // Centre mullions
-  group.add(boxMesh(frameThick * 0.7, winH - frameThick * 2, frameDepth * 0.8, 0, winH / 2, 0, 0, fMat));
-  group.add(boxMesh(winW - frameThick * 2, frameThick * 0.7, frameDepth * 0.8, 0, winH / 2, 0, 0, fMat));
-  // Glass
-  const glassGeom = new THREE.BoxGeometry(glassW, glassH, glassDepth);
-  const glassMesh = new THREE.Mesh(glassGeom, gMat);
-  glassMesh.position.set(0, winH / 2, 0);
-  group.add(glassMesh);
+  // Perimeter frame
+  group.add(
+    boxMesh(frameThick, winH, frameDepth, -winW / 2 + frameThick / 2, winH / 2, 0, 0, fMat),
+    boxMesh(frameThick, winH, frameDepth,  winW / 2 - frameThick / 2, winH / 2, 0, 0, fMat),
+    boxMesh(winW, frameThick, frameDepth,  0, winH - frameThick / 2, 0, 0, fMat),
+    boxMesh(winW, frameThick, frameDepth,  0, frameThick / 2, 0, 0, fMat)
+  );
 
+  if (style === 'bay') {
+    const bayD = Math.min(0.45, Math.max(0.24, winW * 0.2));
+    const frontW = winW * 0.56;
+    const wingLen = Math.hypot((winW - frontW) / 2, bayD);
+    const wingAngle = Math.atan2(bayD, (winW - frontW) / 2);
+    // Projecting bay sill & cap
+    group.add(
+      boxMesh(winW, frameThick, bayD + frameDepth * 0.5, 0, frameThick / 2, bayD / 2, 0, fMat),
+      boxMesh(winW, frameThick, bayD + frameDepth * 0.5, 0, winH - frameThick / 2, bayD / 2, 0, fMat),
+      // Front pane & corner mullions
+      boxMesh(frontW, glassH, glassDepth, 0, winH / 2, bayD, 0, gMat),
+      boxMesh(frameThick, winH, frameThick, -frontW / 2, winH / 2, bayD, 0, fMat),
+      boxMesh(frameThick, winH, frameThick,  frontW / 2, winH / 2, bayD, 0, fMat),
+      // Left & right angled wing panes
+      boxMesh(wingLen, glassH, glassDepth, -(winW + frontW) / 4, winH / 2, bayD / 2,  wingAngle, gMat),
+      boxMesh(wingLen, glassH, glassDepth,  (winW + frontW) / 4, winH / 2, bayD / 2, -wingAngle, gMat)
+    );
+    return group;
+  }
+
+  if (style === 'sliding') {
+    const paneW = glassW * 0.53;
+    group.add(
+      boxMesh(frameThick * 0.85, glassH, frameDepth * 0.4, 0, winH / 2, 0, 0, fMat),
+      boxMesh(paneW, glassH, glassDepth, -glassW * 0.24, winH / 2, -0.015, 0, gMat),
+      boxMesh(paneW, glassH, glassDepth,  glassW * 0.24, winH / 2,  0.015, 0, gMat)
+    );
+    return group;
+  }
+
+  if (style === 'picture') {
+    group.add(boxMesh(glassW, glassH, glassDepth, 0, winH / 2, 0, 0, gMat));
+    return group;
+  }
+
+  if (style === 'clerestory') {
+    group.add(
+      boxMesh(frameThick * 0.7, glassH, frameDepth * 0.75, -glassW / 6, winH / 2, 0, 0, fMat),
+      boxMesh(frameThick * 0.7, glassH, frameDepth * 0.75,  glassW / 6, winH / 2, 0, 0, fMat),
+      boxMesh(glassW, glassH, glassDepth, 0, winH / 2, 0, 0, gMat)
+    );
+    return group;
+  }
+
+  if (style === 'arched') {
+    group.add(
+      boxMesh(glassW, frameThick * 0.8, frameDepth * 0.85, 0, winH * 0.66, 0, 0, fMat),
+      boxMesh(frameThick * 0.7, glassH, frameDepth * 0.8, 0, winH / 2, 0, 0, fMat),
+      boxMesh(glassW, glassH, glassDepth, 0, winH / 2, 0, 0, gMat)
+    );
+    const archCrown = cylMesh(winW / 2, winW / 2, frameDepth * 0.65, 16, 0, winH - winW * 0.12, 0, fMat);
+    archCrown.rotation.x = Math.PI / 2;
+    archCrown.scale.set(1, 1, 0.35);
+    group.add(archCrown);
+    return group;
+  }
+
+  // Default: casement cross mullions
+  group.add(
+    boxMesh(frameThick * 0.7, glassH, frameDepth * 0.8, 0, winH / 2, 0, 0, fMat),
+    boxMesh(glassW, frameThick * 0.7, frameDepth * 0.8, 0, winH / 2, 0, 0, fMat),
+    boxMesh(glassW, glassH, glassDepth, 0, winH / 2, 0, 0, gMat)
+  );
   return group;
 }
 
@@ -549,6 +683,293 @@ function buildFurnitureMeshes(item) {
       group.add(boxMesh(1.22, 0.07, 0.62, 0, 2.07, 0, 0, dp));       // crown
       break;
 
+    case 'dining_set':
+      group.add(boxMesh(1.45, 0.05, 0.90, 0, 0.76, 0, 0, mp));
+      for (const [lx, lz] of [[-0.64, -0.37], [0.64, -0.37], [-0.64, 0.37], [0.64, 0.37]]) {
+        group.add(cylMesh(0.035, 0.035, 0.74, 8, lx, 0.37, lz, dp));
+      }
+      for (const c of [
+        { cx: -0.38, cz: -0.56, ry: 0 },
+        { cx:  0.38, cz: -0.56, ry: 0 },
+        { cx: -0.38, cz:  0.56, ry: Math.PI },
+        { cx:  0.38, cz:  0.56, ry: Math.PI },
+      ]) {
+        const cg = new THREE.Group();
+        cg.position.set(c.cx, 0, c.cz);
+        cg.rotation.y = c.ry;
+        cg.add(boxMesh(0.42, 0.06, 0.40, 0, 0.45, 0, 0, mp));
+        cg.add(boxMesh(0.42, 0.44, 0.05, 0, 0.70, -0.18, 0, dp));
+        for (const [lx, lz] of [[-0.17, -0.16], [0.17, -0.16], [-0.17, 0.16], [0.17, 0.16]]) {
+          cg.add(cylMesh(0.02, 0.02, 0.42, 6, lx, 0.21, lz, dp));
+        }
+        group.add(cg);
+      }
+      break;
+
+    case 'desk': {
+      const darkSteel = mat('#27272a', { roughness: 0.4, metalness: 0.6 });
+      const screenMat = mat('#111827', { roughness: 0.25, metalness: 0.4 });
+      group.add(boxMesh(1.38, 0.045, 0.68, 0, 0.74, 0, 0, mp));
+      for (const lz of [-0.28, 0.28]) {
+        group.add(boxMesh(0.045, 0.72, 0.045, -0.62, 0.36, lz, 0, darkSteel));
+      }
+      group.add(boxMesh(0.42, 0.72, 0.62, 0.45, 0.36, 0, 0, dp));
+      group.add(boxMesh(0.08, 0.16, 0.06, 0, 0.84, -0.18, 0, darkSteel));
+      group.add(boxMesh(0.64, 0.36, 0.03, 0, 1.04, -0.18, 0, screenMat));
+      break;
+    }
+
+    case 'coffee_table': {
+      const legM = mat('#27272a', { roughness: 0.4, metalness: 0.5 });
+      group.add(boxMesh(1.08, 0.045, 0.62, 0, 0.41, 0, 0, mp));
+      group.add(boxMesh(0.96, 0.03, 0.50, 0, 0.16, 0, 0, dp));
+      for (const [lx, lz] of [[-0.48, -0.25], [0.48, -0.25], [-0.48, 0.25], [0.48, 0.25]]) {
+        group.add(cylMesh(0.028, 0.022, 0.40, 8, lx, 0.20, lz, legM));
+      }
+      break;
+    }
+
+    case 'toilet': {
+      const ceramic = mat(mainColor, { roughness: 0.18, metalness: 0.05 });
+      group.add(cylMesh(0.16, 0.14, 0.36, 14, 0, 0.18, 0.06, ceramic));
+      group.add(cylMesh(0.20, 0.18, 0.08, 16, 0, 0.39, 0.08, ceramic));
+      group.add(boxMesh(0.42, 0.42, 0.19, 0, 0.56, -0.22, 0, ceramic));
+      group.add(cylMesh(0.025, 0.025, 0.02, 10, 0, 0.78, -0.22, metP));
+      break;
+    }
+
+    case 'sink': {
+      const basinMat = mat('#f8fafc', { roughness: 0.12 });
+      const chrome = mat(metalColor, { metalness: 0.9, roughness: 0.15 });
+      group.add(boxMesh(0.72, 0.80, 0.48, 0, 0.40, 0, 0, dp));
+      group.add(boxMesh(0.75, 0.04, 0.52, 0, 0.82, 0.01, 0, mp));
+      group.add(boxMesh(0.46, 0.04, 0.34, 0, 0.85, 0.04, 0, basinMat));
+      group.add(cylMesh(0.02, 0.02, 0.16, 10, 0, 0.92, -0.16, chrome));
+      const spout = cylMesh(0.014, 0.014, 0.12, 8, 0, 0.99, -0.10, chrome);
+      spout.rotation.x = Math.PI / 2;
+      group.add(spout);
+      break;
+    }
+
+    case 'shower': {
+      const trayMat = mat(mainColor, { roughness: 0.35 });
+      const glassMat = new THREE.MeshStandardMaterial({
+        color: '#bae6fd', transparent: true, opacity: 0.28, roughness: 0.1, metalness: 0.1,
+      });
+      group.add(boxMesh(0.98, 0.10, 0.98, 0, 0.05, 0, 0, trayMat));
+      group.add(cylMesh(0.06, 0.06, 0.01, 12, 0, 0.105, 0, metP));
+      group.add(boxMesh(0.96, 1.90, 0.02, 0, 1.05, 0.47, 0, glassMat));
+      group.add(boxMesh(0.02, 1.90, 0.96, 0.47, 1.05, 0, 0, glassMat));
+      group.add(cylMesh(0.018, 0.018, 2.0, 10, 0, 1.15, -0.42, metP));
+      group.add(cylMesh(0.10, 0.08, 0.03, 14, 0, 2.08, -0.26, metP));
+      break;
+    }
+
+    case 'l_sofa':
+      group.add(
+        boxMesh(2.25, 0.30, 0.82, 0, 0.21, -0.38, 0, mp),
+        boxMesh(0.86, 0.30, 0.86, -0.70, 0.21, 0.40, 0, mp),
+        boxMesh(2.25, 0.44, 0.16, 0, 0.56, -0.74, 0, dp),
+        boxMesh(0.16, 0.44, 1.56, -1.06, 0.52, -0.02, 0, dp),
+        boxMesh(0.16, 0.44, 0.84,  1.06, 0.44, -0.38, 0, mp)
+      );
+      break;
+
+    case 'armchair':
+      group.add(
+        boxMesh(0.62, 0.28, 0.62, 0, 0.22, 0.04, 0, mp),
+        boxMesh(0.76, 0.42, 0.14, 0, 0.55, -0.30, 0, dp),
+        boxMesh(0.12, 0.38, 0.72, -0.34, 0.41, 0, 0, mp),
+        boxMesh(0.12, 0.38, 0.72,  0.34, 0.41, 0, 0, mp)
+      );
+      break;
+
+    case 'tv_console': {
+      const oled = mat('#111827', { roughness: 0.2, metalness: 0.45 });
+      group.add(
+        boxMesh(1.75, 0.42, 0.42, 0, 0.27, 0.02, 0, dp),
+        boxMesh(1.78, 0.03, 0.44, 0, 0.49, 0.02, 0, mp),
+        boxMesh(0.12, 0.18, 0.08, 0, 0.58, -0.04, 0, metP),
+        boxMesh(1.36, 0.76, 0.04, 0, 1.02, -0.04, 0, oled)
+      );
+      break;
+    }
+
+    case 'bookshelf':
+      group.add(
+        boxMesh(0.04, 1.88, 0.34, -0.66, 0.94, 0, 0, dp),
+        boxMesh(0.04, 1.88, 0.34,  0.66, 0.94, 0, 0, dp),
+        boxMesh(1.36, 1.88, 0.03,  0, 0.94, -0.15, 0, dp)
+      );
+      for (const sy of [0.10, 0.52, 0.94, 1.36, 1.84]) {
+        group.add(boxMesh(1.32, 0.035, 0.32, 0, sy, 0, 0, mp));
+      }
+      break;
+
+    case 'rug':
+      group.add(
+        boxMesh(2.34, 0.015, 1.54, 0, 0.01, 0, 0, mp),
+        boxMesh(2.14, 0.018, 1.34, 0, 0.012, 0, 0, lp)
+      );
+      break;
+
+    case 'king_bed':
+      group.add(
+        boxMesh(1.98, 0.24, 2.08, 0, 0.16, 0, 0, dp),
+        boxMesh(1.90, 0.22, 1.98, 0, 0.38, 0.02, 0, lp),
+        boxMesh(1.92, 0.14, 1.38, 0, 0.47, 0.28, 0, mp),
+        boxMesh(2.04, 1.05, 0.10, 0, 0.55, -1.00, 0, dp),
+        boxMesh(0.75, 0.12, 0.42, -0.48, 0.54, -0.72, 0, lp),
+        boxMesh(0.75, 0.12, 0.42,  0.48, 0.54, -0.72, 0, lp)
+      );
+      break;
+
+    case 'nightstand': {
+      const lampShade = mat('#fef3c7', { roughness: 0.6 });
+      group.add(
+        boxMesh(0.46, 0.48, 0.42, 0, 0.26, 0, 0, dp),
+        boxMesh(0.48, 0.03, 0.44, 0, 0.51, 0, 0, mp),
+        boxMesh(0.06, 0.04, 0.04, 0, 0.36, 0.22, 0, metP),
+        cylMesh(0.04, 0.05, 0.18, 10, 0, 0.61, 0, metP),
+        cylMesh(0.09, 0.14, 0.18, 12, 0, 0.76, 0, lampShade)
+      );
+      break;
+    }
+
+    case 'dresser':
+      group.add(
+        boxMesh(1.26, 0.84, 0.46, 0, 0.44, 0, 0, dp),
+        boxMesh(1.30, 0.04, 0.48, 0, 0.88, 0, 0, mp)
+      );
+      for (const dy of [0.22, 0.46, 0.70]) {
+        group.add(boxMesh(1.16, 0.18, 0.02, 0, dy, 0.24, 0, lp));
+        group.add(boxMesh(0.18, 0.025, 0.03, 0, dy, 0.26, 0, metP));
+      }
+      break;
+
+    case 'dining_round':
+      group.add(
+        cylMesh(0.58, 0.58, 0.05, 20, 0, 0.75, 0, mp),
+        cylMesh(0.07, 0.07, 0.70, 12, 0, 0.38, 0, dp),
+        cylMesh(0.30, 0.32, 0.04, 16, 0, 0.02, 0, dp)
+      );
+      for (const a of [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2]) {
+        const cx = Math.cos(a) * 0.56;
+        const cz = Math.sin(a) * 0.56;
+        group.add(boxMesh(0.36, 0.06, 0.36, cx, 0.44, cz, -a, dp));
+      }
+      break;
+
+    case 'kitchen_island':
+      group.add(
+        boxMesh(2.05, 0.86, 0.74, 0, 0.43, -0.06, 0, mp),
+        boxMesh(2.18, 0.05, 0.98, 0, 0.89, 0.01, 0, lp),
+        cylMesh(0.17, 0.17, 0.05, 14, -0.52, 0.65, 0.36, dp),
+        cylMesh(0.03, 0.03, 0.63, 10, -0.52, 0.32, 0.36, metP),
+        cylMesh(0.17, 0.17, 0.05, 14,  0.52, 0.65, 0.36, dp),
+        cylMesh(0.03, 0.03, 0.63, 10,  0.52, 0.32, 0.36, metP)
+      );
+      break;
+
+    case 'fridge':
+      group.add(
+        boxMesh(0.82, 1.82, 0.72, 0, 0.92, -0.02, 0, mp),
+        boxMesh(0.39, 1.15, 0.04, -0.20, 1.24, 0.35, 0, lp),
+        boxMesh(0.39, 1.15, 0.04,  0.20, 1.24, 0.35, 0, lp),
+        boxMesh(0.80, 0.58, 0.04,  0, 0.32, 0.35, 0, dp),
+        boxMesh(0.025, 0.48, 0.04, -0.05, 1.24, 0.39, 0, metP),
+        boxMesh(0.025, 0.48, 0.04,  0.05, 1.24, 0.39, 0, metP)
+      );
+      break;
+
+    case 'stove': {
+      const darkBurner = mat('#18181b', { roughness: 0.4, metalness: 0.6 });
+      group.add(
+        boxMesh(0.76, 0.86, 0.64, 0, 0.43, 0, 0, mp),
+        boxMesh(0.76, 0.24, 0.06, 0, 0.98, -0.29, 0, dp),
+        boxMesh(0.60, 0.38, 0.03, 0, 0.40, 0.33, 0, darkBurner)
+      );
+      for (const [bx, bz] of [[-0.18, -0.14], [0.18, -0.14], [-0.18, 0.14], [0.18, 0.14]]) {
+        group.add(cylMesh(0.09, 0.09, 0.02, 12, bx, 0.87, bz, darkBurner));
+      }
+      break;
+    }
+
+    case 'double_vanity': {
+      const basinMat = mat('#f8fafc', { roughness: 0.12 });
+      const chrome = mat(metalColor, { metalness: 0.9, roughness: 0.15 });
+      group.add(
+        boxMesh(1.36, 0.80, 0.50, 0, 0.40, 0, 0, dp),
+        boxMesh(1.39, 0.04, 0.54, 0, 0.82, 0.01, 0, mp),
+        boxMesh(0.46, 0.04, 0.34, -0.35, 0.85, 0.04, 0, basinMat),
+        boxMesh(0.46, 0.04, 0.34,  0.35, 0.85, 0.04, 0, basinMat),
+        cylMesh(0.02, 0.02, 0.16, 10, -0.35, 0.92, -0.16, chrome),
+        cylMesh(0.02, 0.02, 0.16, 10,  0.35, 0.92, -0.16, chrome)
+      );
+      break;
+    }
+
+    case 'bathtub': {
+      const shell = mat('#f8fafc', { roughness: 0.15 });
+      group.add(
+        boxMesh(1.66, 0.54, 0.76, 0, 0.28, 0, 0, shell),
+        boxMesh(1.42, 0.06, 0.56, 0, 0.54, 0, 0, mat('#bae6fd', { roughness: 0.1, transparent: true, opacity: 0.5 })),
+        cylMesh(0.025, 0.025, 0.72, 10, -0.72, 0.38, -0.28, metP)
+      );
+      break;
+    }
+
+    case 'washer_dryer': {
+      const white = mat('#e2e8f0', { roughness: 0.3 });
+      const port = mat('#1e293b', { roughness: 0.2, metalness: 0.5 });
+      group.add(
+        boxMesh(0.62, 0.86, 0.62, -0.33, 0.44, 0, 0, white),
+        boxMesh(0.62, 0.86, 0.62,  0.33, 0.44, 0, 0, white)
+      );
+      for (const wx of [-0.33, 0.33]) {
+        const d1 = cylMesh(0.20, 0.20, 0.04, 16, wx, 0.42, 0.31, port);
+        d1.rotation.x = Math.PI / 2;
+        group.add(d1);
+      }
+      break;
+    }
+
+    case 'indoor_plant': {
+      const leaf = mat('#3f7d4d', { roughness: 0.75 });
+      const pot = mat('#b45309', { roughness: 0.8 });
+      const canopy1 = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), leaf);
+      canopy1.position.set(0, 1.05, 0);
+      const canopy2 = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), leaf);
+      canopy2.position.set(0.12, 0.88, 0.08);
+      group.add(
+        cylMesh(0.20, 0.15, 0.36, 14, 0, 0.18, 0, pot),
+        cylMesh(0.03, 0.04, 0.65, 8, 0, 0.62, 0, dp),
+        canopy1,
+        canopy2
+      );
+      break;
+    }
+
+    case 'piano': {
+      const ebony = mat('#1f1b1a', { roughness: 0.25, metalness: 0.15 });
+      const keys = mat('#f8fafc', { roughness: 0.3 });
+      group.add(
+        boxMesh(1.46, 1.18, 0.38, 0, 0.59, -0.10, 0, ebony),
+        boxMesh(1.46, 0.12, 0.32, 0, 0.74,  0.14, 0, ebony),
+        boxMesh(1.36, 0.03, 0.20, 0, 0.80,  0.16, 0, keys),
+        boxMesh(0.84, 0.45, 0.34, 0, 0.24,  0.52, 0, ebony)
+      );
+      break;
+    }
+
+    case 'patio_lounger':
+      group.add(
+        boxMesh(0.76, 0.08, 1.32, 0, 0.28, 0.26, 0, dp),
+        boxMesh(0.72, 0.07, 1.28, 0, 0.35, 0.26, 0, lp),
+        boxMesh(0.76, 0.08, 0.62, 0, 0.48, -0.58, 0, mp)
+      );
+      break;
+
     case 'kitchen_counter':
     default:
       group.add(boxMesh(2.37, 0.85, 0.57, 0, 0.43, 0, 0, mp));           // cabinet
@@ -614,6 +1035,53 @@ function buildStairMeshes(stair, floorHeight) {
       const h = (N1 + 1 + i + 1) * riser;
       const cx = (dir * w / 2) + (dir * t2 / 2) + (dir * i * t2);
       group.add(boxMesh(t2, h, w, cx, h / 2, landingCenterZ, 0, stairMat));
+    }
+  } else if (type === 'winder') {
+    const f1Run = d / 2;
+    const f2Run = d / 2;
+    const dir = turnDirection === 'left' ? -1 : 1;
+    const N1 = Math.max(2, Math.floor((N - 3) / 2));
+    const Nw = 3;
+    const N2 = Math.max(2, N - N1 - Nw);
+    const t1 = f1Run / N1;
+    const t2 = f2Run / N2;
+
+    for (let i = 0; i < N1; i++) {
+      const h = (i + 1) * riser;
+      group.add(boxMesh(w, h, t1, 0, h / 2, -f1Run / 2 + t1 / 2 + i * t1, 0, stairMat));
+    }
+
+    const pivotX = dir * (w / 2);
+    const pivotZ = f1Run / 2;
+    group.add(cylMesh(0.06, 0.06, floorHeight + 0.05, 10, pivotX, (floorHeight + 0.05) / 2, pivotZ, stairMat));
+    for (let k = 0; k < Nw; k++) {
+      const h = (N1 + k + 1) * riser;
+      const frac = (k + 0.5) / Nw;
+      const angle = frac * (Math.PI / 2);
+      const rMid = w * 0.52;
+      const sx = pivotX - dir * Math.cos(angle) * rMid;
+      const sz = pivotZ + Math.sin(angle) * rMid;
+      group.add(boxMesh(w * 0.90, h, w * 0.34, sx, h / 2, sz, dir * angle, stairMat));
+    }
+
+    const f2Z = f1Run / 2 + w / 2;
+    for (let i = 0; i < N2; i++) {
+      const h = (N1 + Nw + i + 1) * riser;
+      const cx = (dir * w / 2) + (dir * t2 / 2) + (dir * i * t2);
+      group.add(boxMesh(t2, h, w, cx, h / 2, f2Z, 0, stairMat));
+    }
+  } else if (type === 'spiral') {
+    const R = getSpiralRadius(stair);
+    const dirSign = turnDirection === 'left' ? -1 : 1;
+    const poleMat = mat('#334155', { metalness: 0.7, roughness: 0.35 });
+    group.add(cylMesh(0.09, 0.09, floorHeight + 0.06, 14, 0, (floorHeight + 0.06) / 2, 0, poleMat));
+    const chord = (2 * Math.PI * R * 0.52) / Math.max(8, N) * 1.25;
+    for (let i = 0; i < N; i++) {
+      const hTop = (i + 1) * riser;
+      const theta = dirSign * (i / N) * Math.PI * 1.75;
+      const cx = Math.cos(theta) * R * 0.52;
+      const cz = Math.sin(theta) * R * 0.52;
+      group.add(boxMesh(R * 0.88, 0.06, chord, cx, hTop - 0.03, cz, -theta, stairMat));
     }
   } else if (type === 'u_shape') {
     const gap = stair.flightGap ?? 0.2;

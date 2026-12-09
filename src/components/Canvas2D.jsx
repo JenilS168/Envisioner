@@ -1,5 +1,13 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
+import { Maximize2, Minus, Plus, Ruler, Tag, X, Compass } from 'lucide-react';
 import { pointInPolygon } from '../utils/geometry';
+import {
+  SNAP_PRESETS,
+  snapValue,
+  resolveDraftPoint,
+  computePointAtDistanceAndAngle,
+  computeTapeMeasurement,
+} from '../utils/cad';
 import {
   FURNITURE_CATALOG,
   furnitureFootprint,
@@ -11,11 +19,18 @@ import {
 import {
   STAIR_CATALOG,
   getStairPolygons,
+  getSpiralRadius,
   checkStairOverlap,
   checkStairWallOverlap,
   checkStairFurnitureOverlap,
   checkStairInRoom
 } from '../utils/stairs';
+import {
+  getDoorStyleId,
+  getDoorSpec,
+  getWindowStyleId,
+  getWindowSpec,
+} from '../utils/openings';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -26,15 +41,6 @@ const HIT_THRESHOLD    = 12; // px — max distance for wall / opening click
 const ENDPOINT_RADIUS  = 8;  // px — radius around wall endpoints
 const ROTATE_HANDLE_OFFSET = 24; // px beyond half-depth edge to handle centre
 const ROTATE_HANDLE_HIT    = 10; // px hit radius for the rotate grip circle
-
-const FURNITURE_LABELS = {
-  bed:            'BED',
-  sofa:           'SOFA',
-  table:          'TABLE',
-  chair:          'CHR',
-  wardrobe:       'WARD',
-  kitchen_counter:'CNTR',
-};
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -72,10 +78,13 @@ export default function Canvas2D({
   walls        = [],
   doors        = [],
   windows      = [],
+  rooms        = [],
   closedLoops  = [],
   materials    = {},
   furniture    = [],
   stairs       = [],
+  selectedDoorStyle = 'single',
+  selectedWindowStyle = 'casement',
   selectedFurnitureType = 'bed',
   selectedStairType = 'straight',
   snapRotation = true,
@@ -126,17 +135,59 @@ export default function Canvas2D({
   onToggleDoor,
   // Auto-center: increment to trigger a fit-to-view of all walls
   centerTrigger = 0,
+  // Drafting HUD controls
+  gridStep = 0.5,
+  onChangeGridStep,
+  showAnnotations = true,
+  onToggleAnnotations,
+  // Empty canvas quick-start guidance
+  hasContent = true,
+  hintDismissed = false,
+  onDismissHint,
+  theme = 'dark',
 }) {
+  const isLight = theme === 'light';
+  const selAccent   = isLight ? '#0D9488' : '#2FC497';
+  const selHover    = isLight ? '#0F766E' : '#3FD6A8';
+  const selFillTint = isLight ? 'rgba(13, 148, 136, 0.14)' : 'rgba(47, 196, 151, 0.14)';
+  const doorAccent  = isLight ? '#B45309' : '#F59E0B';
+  const doorBgFill  = isLight ? '#F6F5F0' : '#141719';
+  const winColor    = isLight ? '#0284C7' : '#38BDF8';
+  const epFillColor = isLight ? '#181A18' : '#E3E7E6';
+  const roomBase    = isLight ? 'rgba(24, 26, 24, 0.035)' : 'rgba(255, 255, 255, 0.03)';
+  const itemBdr     = isLight ? 'rgba(24, 26, 24, 0.45)' : 'rgba(255, 255, 255, 0.35)';
+
   const containerRef = useRef(null);
   // ---- Pan & Zoom state ----
   const [pan, setPan]   = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1.0);
+  const [cursorWorld, setCursorWorld] = useState(null);
   const [containerSize, setContainerSize] = useState({ w: 800, h: 600 });
   const MIN_ZOOM = 0.15;
   const MAX_ZOOM = 4.0;
   // Pan-drag internal ref — tracks active middle/right/space+left drag
   const panDragRef = useRef(null); // { startX, startY, startPanX, startPanY }
   const spaceHeldRef = useRef(false);
+
+  // Wall-drawing state
+  const [isDrawing,    setIsDrawing]    = useState(false);
+  const [startPoint,   setStartPoint]   = useState(null);
+  const [currentPoint, setCurrentPoint] = useState(null);
+  const [lengthInput,  setLengthInput]  = useState('');
+  const [osnapTarget,  setOsnapTarget]  = useState(null);
+  const [orthoHeld,    setOrthoHeld]    = useState(false);
+
+  // Tape measure tool state ({ p1, p2, pinned } | null)
+  const [measureState, setMeasureState] = useState(null);
+
+  // Hover state
+  const [hoveredWallId, setHoveredWallId] = useState(null);
+
+  // Ghost preview for furniture mode
+  const [ghostPos,    setGhostPos]    = useState(null);
+  const [ghostLoopId, setGhostLoopId] = useState(null);
+
+  const [dragTarget, setDragTarget] = useState(null);
 
   // Track container size reactively for SVG transform
   useEffect(() => {
@@ -188,16 +239,93 @@ export default function Canvas2D({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [centerTrigger]);
 
-  // Keyboard: track spacebar for pan mode
+  // Reset mode-specific transient states when switching tools
+  useEffect(() => {
+    if (mode !== 'wall') {
+      setIsDrawing(false);
+      setStartPoint(null);
+      setCurrentPoint(null);
+      setLengthInput('');
+    }
+    if (mode !== 'measure') {
+      setMeasureState(null);
+    }
+    if (mode !== 'wall' && mode !== 'measure' && mode !== 'select') {
+      setOsnapTarget(null);
+    }
+  }, [mode]);
+
+  // Keyboard: track Space (pan), Shift (45 deg ortho), numeric wall length entry & Esc
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (e.code === 'Space' && e.target === document.body) {
+      const inInput =
+        e.target.tagName === 'INPUT' ||
+        e.target.tagName === 'TEXTAREA' ||
+        e.target.tagName === 'SELECT';
+
+      if (e.key === 'Shift') {
+        setOrthoHeld(true);
+      }
+
+      if (e.code === 'Space' && !inInput && e.target === document.body) {
         spaceHeldRef.current = true;
         e.preventDefault();
+        return;
+      }
+
+      if (inInput) return;
+
+      if (mode === 'measure' && e.key === 'Escape' && measureState) {
+        e.preventDefault();
+        setMeasureState(null);
+        setOsnapTarget(null);
+        return;
+      }
+
+      if (mode === 'wall' && isDrawing && startPoint) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setIsDrawing(false);
+          setStartPoint(null);
+          setCurrentPoint(null);
+          setLengthInput('');
+          setOsnapTarget(null);
+          return;
+        }
+        if (/^[0-9.]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          if (e.key === '.' && lengthInput.includes('.')) return;
+          e.preventDefault();
+          setLengthInput((prev) => (prev.length < 7 ? prev + e.key : prev));
+          return;
+        }
+        if (e.key === 'Backspace' && lengthInput.length > 0) {
+          e.preventDefault();
+          setLengthInput((prev) => prev.slice(0, -1));
+          return;
+        }
+        if (e.key === 'Enter' && lengthInput.length > 0) {
+          const parsedLen = Number(lengthInput);
+          if (Number.isFinite(parsedLen) && parsedLen >= 0.1 && parsedLen <= 500) {
+            e.preventDefault();
+            const exactEnd = computePointAtDistanceAndAngle(startPoint, currentPoint, parsedLen);
+            onAddWall({
+              start: { x: startPoint.x, y: startPoint.y },
+              end:   { x: exactEnd.x,   y: exactEnd.y },
+              height: 3, thickness: 0.2,
+            });
+            setIsDrawing(false);
+            setStartPoint(null);
+            setCurrentPoint(null);
+            setLengthInput('');
+            setOsnapTarget(null);
+          }
+          return;
+        }
       }
     };
     const onKeyUp = (e) => {
       if (e.code === 'Space') spaceHeldRef.current = false;
+      if (e.key === 'Shift') setOrthoHeld(false);
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -205,13 +333,16 @@ export default function Canvas2D({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, []);
+  }, [mode, isDrawing, startPoint, currentPoint, lengthInput, measureState, onAddWall]);
 
   useEffect(() => {
     function handleBlur() {
       setIsDrawing(false);
       setStartPoint(null);
       setCurrentPoint(null);
+      setLengthInput('');
+      setOsnapTarget(null);
+      setOrthoHeld(false);
       setDragTarget(null);
       panDragRef.current = null;
       spaceHeldRef.current = false;
@@ -219,30 +350,6 @@ export default function Canvas2D({
     window.addEventListener('blur', handleBlur);
     return () => window.removeEventListener('blur', handleBlur);
   }, []);
-
-  // Wall-drawing state
-  const [isDrawing,    setIsDrawing]    = useState(false);
-  const [startPoint,   setStartPoint]   = useState(null);
-  const [currentPoint, setCurrentPoint] = useState(null);
-
-  // Hover state
-  const [hoveredWallId, setHoveredWallId] = useState(null);
-
-  // Ghost preview for furniture mode
-  const [ghostPos,    setGhostPos]    = useState(null);
-  const [ghostLoopId, setGhostLoopId] = useState(null);
-
-  // Drag state — tracks the TYPE of active drag plus the data needed to
-  // drive it during pointermove and finalize it on pointerup.
-  //
-  //   { type:'door',             doorId, latestPosition }
-  //   { type:'window',           windowId, latestPosition }
-  //   { type:'endpoint',         wallId, whichEnd, latestCoords }
-  //   { type:'furniture',        furnitureId, offsetX, offsetY, latestX, latestY }
-  //   { type:'furniture-rotate', furnitureId, startAngleDeg, itemStartRotation, latestDeg }
-  //   { type:'stair',            stairId, offsetX, offsetY, latestX, latestY }
-  //   { type:'stair-rotate',     stairId, startAngleDeg, itemStartRotation, latestDeg }
-  const [dragTarget, setDragTarget] = useState(null);
 
   // ---------------------------------------------------------------------------
   // Coordinate helpers — pan/zoom aware
@@ -274,13 +381,21 @@ export default function Canvas2D({
       y: wy * SCALE * zoom + cy + pan.y,
     };
   }
-  // Snap world metres to nearest 0.5m grid
-  function snapWorld(wx) { return Math.round(wx / 0.5) * 0.5; }
-  // Convenience: screen → snapped world
-  function getSnappedWorld(e) {
+  // Resolve pointer coordinate with grid snap, Shift ortho lock, and wall OSNAP
+  function resolvePointerWorld(e, extraOpts = {}) {
     const { rx, ry } = getRawScreenCoords(e);
-    const { x, y } = screenToWorld(rx, ry);
-    return { x: snapWorld(x), y: snapWorld(y) };
+    const rawWorld = screenToWorld(rx, ry);
+    const thresholdWorld = 14 / (SCALE * zoom);
+    return resolveDraftPoint({
+      rawWorld,
+      walls,
+      gridStep,
+      orthoLock: Boolean(e.shiftKey || orthoHeld),
+      startPoint: extraOpts.startPoint !== undefined ? extraOpts.startPoint : null,
+      thresholdWorld,
+      excludeWallId: extraOpts.excludeWallId ?? null,
+      excludeWhichEnd: extraOpts.excludeWhichEnd ?? null,
+    });
   }
   // Legacy compat — returns snapped screen px (used for drawing wall start/end only)
   function getRawCoords(e) {
@@ -375,7 +490,7 @@ export default function Canvas2D({
   }
 
   function getStairRotateHandlePixelPos(s) {
-    const halfD_px = ((s.run ?? 3) * SCALE) / 2;
+    const halfD_px = s.type === 'spiral' ? getSpiralRadius(s) * SCALE : ((s.run ?? 3) * SCALE) / 2;
     const rad = ((s.rotation ?? 0) * Math.PI) / 180;
     return {
       x: s.x * SCALE + (halfD_px + ROTATE_HANDLE_OFFSET) * Math.sin(rad),
@@ -464,25 +579,60 @@ export default function Canvas2D({
 
     // ---- Wall drawing ----
     if (mode === 'wall') {
-      const w = getSnappedWorld(e);
-      setStartPoint(w);
-      setCurrentPoint(w);
+      const { point, osnap } = resolvePointerWorld(e);
+      setStartPoint(point);
+      setCurrentPoint(point);
+      setLengthInput('');
+      setOsnapTarget(osnap);
       setIsDrawing(true);
       e.target.setPointerCapture(e.pointerId);
+      return;
+    }
+
+    // ---- Tape Measure ----
+    if (mode === 'measure') {
+      const activeStart = measureState && !measureState.pinned ? measureState.p1 : null;
+      const { point, osnap } = resolvePointerWorld(e, { startPoint: activeStart });
+      setOsnapTarget(osnap);
+      if (!measureState || measureState.pinned) {
+        setMeasureState({ p1: point, p2: point, pinned: false });
+      } else {
+        setMeasureState({ p1: measureState.p1, p2: point, pinned: true });
+      }
       return;
     }
 
     // ---- Door placement ----
     if (mode === 'door') {
       const hit = findNearestWall(dpx, dpy);
-      if (hit) onAddDoor({ wallId: hit.wall.id, position: hit.t, width: 0.9, height: 2.1, isOpen: false });
+      if (hit) {
+        const spec = getDoorSpec(selectedDoorStyle);
+        onAddDoor({
+          wallId: hit.wall.id,
+          position: hit.t,
+          width: spec.defaultWidth,
+          height: spec.defaultHeight,
+          style: spec.id,
+          isOpen: false,
+        });
+      }
       return;
     }
 
     // ---- Window placement ----
     if (mode === 'window') {
       const hit = findNearestWall(dpx, dpy);
-      if (hit) onAddWindow({ wallId: hit.wall.id, position: hit.t, width: 1.2, height: 1.0, sillHeight: 1.0 });
+      if (hit) {
+        const spec = getWindowSpec(selectedWindowStyle);
+        onAddWindow({
+          wallId: hit.wall.id,
+          position: hit.t,
+          width: spec.defaultWidth,
+          height: spec.defaultHeight,
+          sillHeight: spec.defaultSillHeight,
+          style: spec.id,
+        });
+      }
       return;
     }
 
@@ -648,6 +798,11 @@ export default function Canvas2D({
   function handlePointerMove(e) {
     const { rx, ry } = getRawScreenCoords(e);
     const { dpx, dpy } = screenToDisplayPx(rx, ry);
+    const worldPt = screenToWorld(rx, ry);
+    setCursorWorld({
+      x: snapValue(worldPt.x, gridStep),
+      y: snapValue(worldPt.y, gridStep),
+    });
 
     // ---- Pan drag ----
     if (panDragRef.current) {
@@ -656,8 +811,24 @@ export default function Canvas2D({
       return;
     }
 
-    if (mode === 'wall' && isDrawing) {
-      setCurrentPoint(getSnappedWorld(e));
+    if (mode === 'wall') {
+      const { point, osnap } = resolvePointerWorld(e, {
+        startPoint: isDrawing ? startPoint : null,
+      });
+      setOsnapTarget(osnap);
+      if (isDrawing) {
+        setCurrentPoint(point);
+      }
+      return;
+    }
+
+    if (mode === 'measure') {
+      const activeStart = measureState && !measureState.pinned ? measureState.p1 : null;
+      const { point, osnap } = resolvePointerWorld(e, { startPoint: activeStart });
+      setOsnapTarget(osnap);
+      if (measureState && !measureState.pinned) {
+        setMeasureState((prev) => (prev ? { ...prev, p2: point } : null));
+      }
       return;
     }
 
@@ -711,7 +882,11 @@ export default function Canvas2D({
         setDragTarget((prev) => ({ ...prev, latestPosition: clamped }));
 
       } else if (dragTarget.type === 'endpoint') {
-        const snapped = getSnappedWorld(e);
+        const { point: snapped, osnap } = resolvePointerWorld(e, {
+          excludeWallId: dragTarget.wallId,
+          excludeWhichEnd: dragTarget.whichEnd,
+        });
+        setOsnapTarget(osnap);
         // Live update — no history
         onMoveWallEndpoint && onMoveWallEndpoint(dragTarget.wallId, dragTarget.whichEnd, snapped);
         setDragTarget((prev) => ({ ...prev, latestCoords: snapped }));
@@ -787,7 +962,12 @@ export default function Canvas2D({
     // ---- Wall drawing commit ----
     if (mode === 'wall' && isDrawing) {
       setIsDrawing(false);
-      const endPt = getSnappedWorld(e);
+      const { point: resolvedEnd } = resolvePointerWorld(e, { startPoint });
+      const typedLen = Number(lengthInput);
+      const endPt =
+        lengthInput.length > 0 && Number.isFinite(typedLen) && typedLen >= 0.1
+          ? computePointAtDistanceAndAngle(startPoint, resolvedEnd, typedLen)
+          : resolvedEnd;
       if (startPoint && (startPoint.x !== endPt.x || startPoint.y !== endPt.y)) {
         onAddWall({
           start: { x: startPoint.x, y: startPoint.y },
@@ -797,7 +977,13 @@ export default function Canvas2D({
       }
       setStartPoint(null);
       setCurrentPoint(null);
+      setLengthInput('');
+      setOsnapTarget(null);
       return;
+    }
+
+    if (dragTarget?.type === 'endpoint') {
+      setOsnapTarget(null);
     }
 
     // ---- Drag commit (one history entry) ----
@@ -855,6 +1041,7 @@ export default function Canvas2D({
   function renderDoorIcon(door, key) {
     const wall = walls.find((w) => w.id === door.wallId);
     if (!wall) return null;
+    const style = getDoorStyleId(door);
     const ax = wall.start.x * SCALE, ay = wall.start.y * SCALE;
     const bx = wall.end.x   * SCALE, by = wall.end.y   * SCALE;
     const cx = ax + door.position * (bx - ax);
@@ -863,25 +1050,78 @@ export default function Canvas2D({
     const iconW  = door.width * SCALE;
     const iconH  = 16;
     const isSelected = door.id === selectedId;
-    const strokeColor = isSelected ? '#14B8A6' : '#f59e0b';
-    const fillColor   = isSelected ? 'rgba(20, 184, 166, 0.15)' : '#181A1F';
+    const strokeColor = isSelected ? selAccent : doorAccent;
+    const fillColor   = isSelected ? selFillTint : doorBgFill;
     const arcAngle    = door.isOpen ? Math.PI / 2 : Math.PI / 3;
-    const arcEndX     = -iconW / 2 + iconW * Math.cos(arcAngle);
-    const arcEndY     = (iconW / 2) * Math.sin(arcAngle);
+    const sx = door.hingeSide === 'right' ? -1 : 1;
+    const sy = door.swingDir === -1 ? -1 : 1;
+
     return (
       <g key={key} transform={`translate(${cx},${cy}) rotate(${angle})`}>
         {isSelected && (
-          <circle r={iconW / 2 + 6} fill="none" stroke="#14B8A6"
-            strokeWidth={2} strokeDasharray="4 3" opacity={0.6} />
+          <circle r={iconW / 2 + 6} fill="none" stroke={selAccent}
+            strokeWidth={2} strokeDasharray="4 3" opacity={0.65} />
         )}
-        <rect x={-iconW/2} y={-iconH/2} width={iconW} height={iconH}
-          fill={fillColor} stroke={strokeColor} strokeWidth={1.5} />
-        <path d={`M ${-iconW/2} 0 A ${iconW/2} ${iconW/2} 0 0 1 ${arcEndX} ${arcEndY}`}
-          fill="none" stroke={strokeColor} strokeWidth={1.5} />
-        {door.isOpen && (
-          <line x1={-iconW/2} y1={0} x2={arcEndX} y2={arcEndY}
-            stroke={strokeColor} strokeWidth={1} opacity={0.5} />
-        )}
+        <g transform={`scale(${sx}, ${sy})`}>
+          <rect x={-iconW/2} y={-iconH/2} width={iconW} height={iconH}
+            fill={fillColor} stroke={strokeColor} strokeWidth={1.5} />
+
+          {style === 'sliding' && (
+            <>
+              <line x1={-iconW/2} y1={-2.5} x2={3} y2={-2.5} stroke={strokeColor} strokeWidth={2} />
+              <line x1={-3} y1={2.5} x2={iconW/2} y2={2.5} stroke={strokeColor} strokeWidth={2} />
+            </>
+          )}
+
+          {style === 'pocket' && (
+            <>
+              <rect x={iconW/2} y={-iconH*0.28} width={iconW*0.85} height={iconH*0.56}
+                fill="none" stroke={strokeColor} strokeWidth={1} strokeDasharray="3 2" opacity={0.75} />
+              <line x1={-iconW/2} y1={0} x2={door.isOpen ? -iconW*0.35 : iconW/2} y2={0}
+                stroke={strokeColor} strokeWidth={2.2} />
+            </>
+          )}
+
+          {(style === 'double' || style === 'bifold') && (() => {
+            const halfW = iconW / 2;
+            const ex1 = -halfW + halfW * Math.cos(arcAngle);
+            const ey1 = halfW * Math.sin(arcAngle);
+            const ex2 = halfW - halfW * Math.cos(arcAngle);
+            const ey2 = halfW * Math.sin(arcAngle);
+            const dash = style === 'bifold' ? '3 2' : undefined;
+            return (
+              <>
+                <path d={`M ${-halfW} 0 A ${halfW} ${halfW} 0 0 1 ${ex1} ${ey1}`}
+                  fill="none" stroke={strokeColor} strokeWidth={1.3} strokeDasharray={dash} />
+                <line x1={-halfW} y1={0} x2={ex1} y2={ey1} stroke={strokeColor} strokeWidth={1.3} strokeDasharray={dash} />
+                <path d={`M ${halfW} 0 A ${halfW} ${halfW} 0 0 0 ${ex2} ${ey2}`}
+                  fill="none" stroke={strokeColor} strokeWidth={1.3} strokeDasharray={dash} />
+                <line x1={halfW} y1={0} x2={ex2} y2={ey2} stroke={strokeColor} strokeWidth={1.3} strokeDasharray={dash} />
+              </>
+            );
+          })()}
+
+          {(style === 'single' || style === 'entry') && (() => {
+            const leafW = style === 'entry' ? iconW * 0.65 : iconW;
+            const lx0 = -leafW / 2;
+            const ex = lx0 + leafW * Math.cos(arcAngle);
+            const ey = leafW * 0.65 * Math.sin(arcAngle);
+            return (
+              <>
+                <path d={`M ${lx0} 0 A ${leafW*0.65} ${leafW*0.65} 0 0 1 ${ex} ${ey}`}
+                  fill="none" stroke={strokeColor} strokeWidth={1.5} />
+                <line x1={lx0} y1={0} x2={ex} y2={ey}
+                  stroke={strokeColor} strokeWidth={door.isOpen ? 1.5 : 1} opacity={door.isOpen ? 0.85 : 0.45} />
+                {style === 'entry' && (
+                  <>
+                    <line x1={-leafW/2} y1={-iconH/2} x2={-leafW/2} y2={iconH/2} stroke={strokeColor} strokeWidth={1.2} />
+                    <line x1={leafW/2} y1={-iconH/2} x2={leafW/2} y2={iconH/2} stroke={strokeColor} strokeWidth={1.2} />
+                  </>
+                )}
+              </>
+            );
+          })()}
+        </g>
       </g>
     );
   }
@@ -889,6 +1129,7 @@ export default function Canvas2D({
   function renderWindowIcon(win, key) {
     const wall = walls.find((w) => w.id === win.wallId);
     if (!wall) return null;
+    const style = getWindowStyleId(win);
     const ax = wall.start.x * SCALE, ay = wall.start.y * SCALE;
     const bx = wall.end.x   * SCALE, by = wall.end.y   * SCALE;
     const cx = ax + win.position * (bx - ax);
@@ -897,18 +1138,45 @@ export default function Canvas2D({
     const iconW  = win.width * SCALE;
     const iconH  = 14;
     const isSelected = win.id === selectedId;
-    const strokeColor = isSelected ? '#14B8A6' : '#38bdf8';
-    const fillColor   = isSelected ? 'rgba(20, 184, 166, 0.15)' : 'rgba(56,189,248,0.15)';
+    const strokeColor = isSelected ? selAccent : winColor;
+    const fillColor   = isSelected ? selFillTint : (isLight ? 'rgba(2, 132, 199, 0.16)' : 'rgba(56,189,248,0.15)');
+    const bayDepth = Math.max(8, Math.min(18, iconW * 0.18));
     return (
       <g key={key} transform={`translate(${cx},${cy}) rotate(${angle})`}>
         {isSelected && (
-          <circle r={iconW / 2 + 6} fill="none" stroke="#14B8A6"
-            strokeWidth={2} strokeDasharray="4 3" opacity={0.6} />
+          <circle r={iconW / 2 + 6} fill="none" stroke={selAccent}
+            strokeWidth={2} strokeDasharray="4 3" opacity={0.65} />
         )}
         <rect x={-iconW/2} y={-iconH/2} width={iconW} height={iconH}
-          fill={fillColor} stroke={strokeColor} strokeWidth={1.5} />
-        <line x1={0} y1={-iconH/2} x2={0} y2={iconH/2} stroke={strokeColor} strokeWidth={1} />
-        <line x1={-iconW/2} y1={0} x2={iconW/2} y2={0} stroke={strokeColor} strokeWidth={1} />
+          fill={fillColor} stroke={strokeColor} strokeWidth={1.5}
+          strokeDasharray={style === 'clerestory' ? '4 2' : undefined} />
+        {style === 'bay' && (
+          <polygon
+            points={`${-iconW/2},${iconH/2} ${-iconW*0.32},${iconH/2 + bayDepth} ${iconW*0.32},${iconH/2 + bayDepth} ${iconW/2},${iconH/2}`}
+            fill={fillColor} stroke={strokeColor} strokeWidth={1.5}
+          />
+        )}
+        {style === 'sliding' && (
+          <>
+            <line x1={-iconW/2} y1={-2} x2={3} y2={-2} stroke={strokeColor} strokeWidth={1.4} />
+            <line x1={-3} y1={2} x2={iconW/2} y2={2} stroke={strokeColor} strokeWidth={1.4} />
+          </>
+        )}
+        {style === 'picture' && (
+          <line x1={-iconW/2} y1={0} x2={iconW/2} y2={0} stroke={strokeColor} strokeWidth={1.5} />
+        )}
+        {style === 'arched' && (
+          <>
+            <path d={`M ${-iconW/2} 0 Q 0 ${-iconH*0.9} ${iconW/2} 0`} fill="none" stroke={strokeColor} strokeWidth={1.2} />
+            <line x1={0} y1={-iconH/2} x2={0} y2={iconH/2} stroke={strokeColor} strokeWidth={1} />
+          </>
+        )}
+        {(style === 'casement' || style === 'clerestory') && (
+          <>
+            <line x1={0} y1={-iconH/2} x2={0} y2={iconH/2} stroke={strokeColor} strokeWidth={1} />
+            <line x1={-iconW/2} y1={0} x2={iconW/2} y2={0} stroke={strokeColor} strokeWidth={1} />
+          </>
+        )}
       </g>
     );
   }
@@ -923,39 +1191,67 @@ export default function Canvas2D({
     const isSelected    = item.id === selectedId;
     const isOverlapping = overlappingFurnIds.has(item.id);
     const baseColor = item.color || FURNITURE_CATALOG[item.type]?.color || '#888888';
-    const label    = FURNITURE_LABELS[item.type] || item.type.slice(0, 4).toUpperCase();
+    const label    = FURNITURE_CATALOG[item.type]?.shortCode || item.type.slice(0, 4).toUpperCase();
     const fontSize = Math.max(7, Math.min(pw, ph) * 0.28);
-    const stroke      = isOverlapping ? '#EF4444' : isSelected ? '#14B8A6' : 'rgba(255,255,255,0.35)';
+    const stroke      = isOverlapping ? '#EF4444' : isSelected ? selAccent : itemBdr;
     const strokeWidth = isOverlapping ? 3 : isSelected ? 2.5 : 1;
     const handleOffsetPx = ph / 2 + ROTATE_HANDLE_OFFSET;
+    const isRound = item.type === 'dining_round' || item.type === 'indoor_plant';
     return (
       <g key={key} transform={`translate(${cx}, ${cy}) rotate(${rotDeg})`}>
-        <rect x={-pw/2} y={-ph/2} width={pw} height={ph}
-          fill={baseColor} fillOpacity={isSelected ? 0.92 : 0.72}
-          stroke={stroke} strokeWidth={strokeWidth} rx={3} />
+        {isRound ? (
+          <ellipse cx={0} cy={0} rx={pw/2} ry={ph/2}
+            fill={baseColor} fillOpacity={isSelected ? 0.92 : 0.72}
+            stroke={stroke} strokeWidth={strokeWidth} />
+        ) : (
+          <rect x={-pw/2} y={-ph/2} width={pw} height={ph}
+            fill={baseColor} fillOpacity={item.type === 'rug' ? (isSelected ? 0.65 : 0.42) : (isSelected ? 0.92 : 0.72)}
+            stroke={stroke} strokeWidth={strokeWidth}
+            strokeDasharray={item.type === 'rug' ? '5 3' : undefined} rx={3} />
+        )}
+        {(item.type === 'bed' || item.type === 'king_bed') && pw > 24 && ph > 24 && (
+          <>
+            <rect x={-pw*0.38} y={-ph*0.42} width={pw*0.32} height={ph*0.18} rx={2}
+              fill="rgba(255,255,255,0.22)" stroke="none" style={{ pointerEvents: 'none' }} />
+            <rect x={pw*0.06} y={-ph*0.42} width={pw*0.32} height={ph*0.18} rx={2}
+              fill="rgba(255,255,255,0.22)" stroke="none" style={{ pointerEvents: 'none' }} />
+          </>
+        )}
+        {item.type === 'stove' && pw > 16 && ph > 16 && (
+          <>
+            <circle cx={-pw*0.22} cy={-ph*0.2} r={Math.min(pw,ph)*0.11} fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth={1} />
+            <circle cx={pw*0.22} cy={-ph*0.2} r={Math.min(pw,ph)*0.11} fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth={1} />
+            <circle cx={-pw*0.22} cy={ph*0.2} r={Math.min(pw,ph)*0.11} fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth={1} />
+            <circle cx={pw*0.22} cy={ph*0.2} r={Math.min(pw,ph)*0.11} fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth={1} />
+          </>
+        )}
+        {item.type === 'bathtub' && pw > 24 && ph > 16 && (
+          <rect x={-pw*0.4} y={-ph*0.34} width={pw*0.8} height={ph*0.68} rx={ph*0.28}
+            fill="none" stroke="rgba(255,255,255,0.35)" strokeWidth={1} style={{ pointerEvents: 'none' }} />
+        )}
         {isSelected && !isOverlapping && (
           <rect x={-pw/2-4} y={-ph/2-4} width={pw+8} height={ph+8}
-            fill="none" stroke="#14B8A6" strokeWidth={1.5} strokeDasharray="5 3" rx={4} opacity={0.65} />
+            fill="none" stroke={selAccent} strokeWidth={1.5} strokeDasharray="5 3" rx={4} opacity={0.7} />
         )}
         {isOverlapping && (
           <rect x={-pw/2-4} y={-ph/2-4} width={pw+8} height={ph+8}
             fill="none" stroke="#EF4444" strokeWidth={2} strokeDasharray="5 3" rx={4} opacity={0.75} />
         )}
         <text x={0} y={fontSize * 0.38} textAnchor="middle" fontSize={fontSize}
-          fill="rgba(255,255,255,0.9)" fontWeight="700" fontFamily="system-ui, sans-serif"
+          fill="rgba(255,255,255,0.92)" fontWeight="700" fontFamily="system-ui, sans-serif"
           style={{ pointerEvents: 'none', userSelect: 'none' }}>
           {label}
         </text>
         {isSelected && mode === 'select' && (
           <>
             <line x1={0} y1={-ph/2} x2={0} y2={-handleOffsetPx}
-              stroke="#14B8A6" strokeWidth={1.5} strokeDasharray="3 3"
+              stroke={selAccent} strokeWidth={1.5} strokeDasharray="3 3"
               style={{ pointerEvents: 'none' }} />
             <circle cx={0} cy={-handleOffsetPx} r={7}
-              fill="#14B8A6" fillOpacity={0.9} stroke="white" strokeWidth={1.5}
+              fill={selAccent} fillOpacity={0.95} stroke="white" strokeWidth={1.5}
               style={{ cursor: 'grab' }} />
-            <text x={11} y={-handleOffsetPx+4} fontSize={9} fill="#14B8A6"
-              fontFamily="system-ui, sans-serif"
+            <text x={11} y={-handleOffsetPx+4} fontSize={9} fill={selAccent}
+              fontFamily="JetBrains Mono, monospace" fontWeight="600"
               style={{ pointerEvents: 'none', userSelect: 'none' }}>
               {Math.round(rotDeg)}°
             </text>
@@ -977,25 +1273,49 @@ export default function Canvas2D({
 
     const polys = getStairPolygons(item);
     const rotDeg = item.rotation ?? 0;
-    const handleOffsetPx = ((item.run ?? 3) * SCALE) / 2 + ROTATE_HANDLE_OFFSET;
+    const isSpiral = item.type === 'spiral';
+    const halfTopPx = isSpiral ? getSpiralRadius(item) * SCALE : ((item.run ?? 3) * SCALE) / 2;
+    const handleOffsetPx = halfTopPx + ROTATE_HANDLE_OFFSET;
+    const stairStroke = isInvalid ? '#EF4444' : isSelected ? selAccent : itemBdr;
+    const stairFill = item.color || '#8b6b45';
 
     return (
       <g key={key}>
-        {polys.map((poly, idx) => {
+        {isSpiral ? (() => {
+          const rPx = getSpiralRadius(item) * SCALE;
+          const steps = Math.max(10, Math.min(20, item.stepCount ?? 15));
+          const spokes = [];
+          for (let i = 0; i < steps; i++) {
+            const a = (i / steps) * Math.PI * 2;
+            spokes.push(
+              <line key={i} x1={0} y1={0} x2={Math.cos(a) * rPx} y2={Math.sin(a) * rPx}
+                stroke="rgba(255,255,255,0.42)" strokeWidth={1} style={{ pointerEvents: 'none' }} />
+            );
+          }
+          return (
+            <g transform={`translate(${item.x * SCALE}, ${item.y * SCALE}) rotate(${rotDeg})`}>
+              <circle cx={0} cy={0} r={rPx}
+                fill={stairFill} fillOpacity={isSelected ? 0.92 : 0.72}
+                stroke={stairStroke} strokeWidth={isInvalid ? 3 : isSelected ? 2.5 : 1.2} />
+              {spokes}
+              <circle cx={0} cy={0} r={Math.max(4, rPx * 0.14)} fill="rgba(255,255,255,0.75)" stroke={stairStroke} strokeWidth={1} />
+            </g>
+          );
+        })() : polys.map((poly, idx) => {
           const pts = poly.map(p => `${p.x * SCALE},${p.y * SCALE}`).join(' ');
           return (
             <polygon key={idx} points={pts}
-              fill={item.color || '#8b6b45'} fillOpacity={isSelected ? 0.92 : 0.72}
-              stroke={isInvalid ? '#EF4444' : isSelected ? '#14B8A6' : 'rgba(255,255,255,0.35)'}
+              fill={stairFill} fillOpacity={isSelected ? 0.92 : 0.72}
+              stroke={stairStroke}
               strokeWidth={isInvalid ? 3 : isSelected ? 2.5 : 1}
             />
           );
         })}
         {isSelected && mode === 'select' && (
           <g transform={`translate(${item.x * SCALE}, ${item.y * SCALE}) rotate(${rotDeg})`}>
-            <line x1={0} y1={-((item.run ?? 3) * SCALE)/2} x2={0} y2={-handleOffsetPx} stroke="#14B8A6" strokeWidth={1.5} strokeDasharray="3 3" />
-            <circle cx={0} cy={-handleOffsetPx} r={7} fill="#14B8A6" fillOpacity={0.9} stroke="white" strokeWidth={1.5} style={{ cursor: 'grab' }} />
-            <text x={11} y={-handleOffsetPx+4} fontSize={9} fill="#14B8A6" fontFamily="system-ui, sans-serif" style={{ pointerEvents: 'none', userSelect: 'none' }}>
+            <line x1={0} y1={-halfTopPx} x2={0} y2={-handleOffsetPx} stroke={selAccent} strokeWidth={1.5} strokeDasharray="3 3" />
+            <circle cx={0} cy={-handleOffsetPx} r={7} fill={selAccent} fillOpacity={0.95} stroke="white" strokeWidth={1.5} style={{ cursor: 'grab' }} />
+            <text x={11} y={-handleOffsetPx+4} fontSize={9} fill={selAccent} fontFamily="JetBrains Mono, monospace" fontWeight="600" style={{ pointerEvents: 'none', userSelect: 'none' }}>
               {Math.round(rotDeg)}°
             </text>
           </g>
@@ -1084,11 +1404,42 @@ export default function Canvas2D({
   let cursorStyle = 'crosshair';
   if (mode === 'door' || mode === 'window') cursorStyle = hoveredWallId ? 'cell' : 'not-allowed';
   else if (mode === 'furniture' || mode === 'stairs') cursorStyle = ghostLoopId ? 'copy' : 'not-allowed';
+  else if (mode === 'measure') cursorStyle = 'crosshair';
   else if (mode === 'select') {
     if (dragTarget?.type === 'furniture-rotate' || dragTarget?.type === 'stair-rotate') cursorStyle = 'grab';
     else if (dragTarget) cursorStyle = 'grabbing';
     else cursorStyle = 'default';
   }
+
+  // Dynamic CSS grid alignment matching active zoom, pan & snap increment
+  const effectiveGridStep = gridStep > 0 ? gridStep : 0.25;
+  let fineGridPx = effectiveGridStep * SCALE * zoom;
+  while (fineGridPx < 8) fineGridPx *= 2;
+  let boldGridPx = (effectiveGridStep === 0.5 ? 2.5 : 1.0) * SCALE * zoom;
+  while (boldGridPx < fineGridPx * 2) boldGridPx *= 2;
+
+  const coordDecimals = gridStep === 0.5 ? 1 : 2;
+  const activeSnapPreset = SNAP_PRESETS.find((p) => p.value === gridStep) || SNAP_PRESETS[2];
+  const cycleGridStep = () => {
+    if (!onChangeGridStep) return;
+    const idx = SNAP_PRESETS.findIndex((p) => p.value === gridStep);
+    const next = SNAP_PRESETS[(idx + 1) % SNAP_PRESETS.length];
+    onChangeGridStep(next.value);
+  };
+
+  // Preview wall endpoint respecting active typed numeric length buffer
+  const typedLenNum = Number(lengthInput);
+  const drawPreviewEnd =
+    isDrawing && startPoint && currentPoint
+      ? (lengthInput.length > 0 && Number.isFinite(typedLenNum) && typedLenNum >= 0.1
+          ? computePointAtDistanceAndAngle(startPoint, currentPoint, typedLenNum)
+          : currentPoint)
+      : null;
+
+  const activeMeasureData =
+    measureState && measureState.p1 && measureState.p2
+      ? computeTapeMeasurement(measureState.p1, measureState.p2)
+      : null;
 
   return (
     <div className="canvas-2d-container" ref={containerRef}
@@ -1096,12 +1447,22 @@ export default function Canvas2D({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerCancel}
+      onPointerLeave={() => {
+        setCursorWorld(null);
+        if (!isDrawing) setOsnapTarget(null);
+      }}
       onWheel={handleWheel}
       onContextMenu={(e) => e.preventDefault()}
-      style={{ touchAction: 'none', cursor:
-        panDragRef.current ? 'grabbing' :
-        (spaceHeldRef.current ? 'grab' : cursorStyle),
-        position: 'relative', overflow: 'hidden' }}>
+      style={{
+        touchAction: 'none',
+        cursor:
+          panDragRef.current ? 'grabbing' :
+          (spaceHeldRef.current ? 'grab' : cursorStyle),
+        position: 'relative',
+        overflow: 'hidden',
+        backgroundSize: `${fineGridPx}px ${fineGridPx}px, ${fineGridPx}px ${fineGridPx}px, ${boldGridPx}px ${boldGridPx}px, ${boldGridPx}px ${boldGridPx}px`,
+        backgroundPosition: `calc(50% + ${pan.x}px) calc(50% + ${pan.y}px)`,
+      }}>
       <svg width="100%" height="100%" style={{ display: 'block' }}>
         {/* Single transform group — all draw coords in world*SCALE space */}
         <g transform={`translate(${containerSize.w / 2 + pan.x}, ${containerSize.h / 2 + pan.y}) scale(${zoom})`}>
@@ -1124,7 +1485,7 @@ export default function Canvas2D({
         {closedLoops.map((loop) => (
           <polygon key={loop.id}
             points={loop.points.map((p) => `${p.x * SCALE},${p.y * SCALE}`).join(' ')}
-            fill={loop.id === selectedId ? 'rgba(20, 184, 166, 0.12)' : 'rgba(255,255,255,0.03)'}
+            fill={loop.id === selectedId ? selFillTint : roomBase}
             stroke="none" style={{ pointerEvents: 'none' }} />
         ))}
 
@@ -1142,8 +1503,9 @@ export default function Canvas2D({
           const isSel = wall.id === selectedId;
           const isHov = wall.id === hoveredWallId;
           const isUnsupported = unsupportedWallIds.has(wall.id);
-          const baseColor = wall.material?.color || materials.wallColor || '#E5E7EB';
-          const stroke = isSel ? '#14B8A6' : isHov ? '#0D9488' : baseColor;
+          const baseColor = wall.material?.color || materials.wallColor || (isLight ? '#232623' : '#E5E7EB');
+          const stroke = isSel ? selAccent : isHov ? selHover : baseColor;
+          const wallPxW = (wall.thickness ?? 0.2) * SCALE;
           return (
             <React.Fragment key={wall.id}>
               {/* Unsupported-wall warning outline — drawn behind the wall line */}
@@ -1152,17 +1514,28 @@ export default function Canvas2D({
                   x1={wall.start.x * SCALE} y1={wall.start.y * SCALE}
                   x2={wall.end.x   * SCALE} y2={wall.end.y   * SCALE}
                   stroke="#EF4444"
-                  strokeWidth={(wall.thickness ?? 0.2) * SCALE + 6}
+                  strokeWidth={wallPxW + 6}
                   strokeLinecap="round"
                   strokeDasharray="7 4"
-                  opacity={0.7}
+                  opacity={0.75}
+                  style={{ pointerEvents: 'none' }}
+                />
+              )}
+              {/* Crisp dark casing stroke in Light Paper mode so pale wall colors remain vivid */}
+              {isLight && !isSel && !isHov && (
+                <line
+                  x1={wall.start.x * SCALE} y1={wall.start.y * SCALE}
+                  x2={wall.end.x   * SCALE} y2={wall.end.y   * SCALE}
+                  stroke="#363A35"
+                  strokeWidth={wallPxW + 2.2}
+                  strokeLinecap="round"
                   style={{ pointerEvents: 'none' }}
                 />
               )}
               <line
                 x1={wall.start.x * SCALE} y1={wall.start.y * SCALE}
                 x2={wall.end.x   * SCALE} y2={wall.end.y   * SCALE}
-                stroke={stroke} strokeWidth={(wall.thickness ?? 0.2) * SCALE} strokeLinecap="round"
+                stroke={stroke} strokeWidth={wallPxW} strokeLinecap="round"
               />
             </React.Fragment>
           );
@@ -1172,7 +1545,7 @@ export default function Canvas2D({
         {walls.map((wall) => {
           const isSel = wall.id === selectedId;
           const r = isSel ? 6 : 4;
-          const fill = isSel ? '#14B8A6' : '#ffffff';
+          const fill = isSel ? selAccent : epFillColor;
           return (
             <React.Fragment key={`ep-${wall.id}`}>
               <circle cx={wall.start.x * SCALE} cy={wall.start.y * SCALE} r={r} fill={fill} />
@@ -1181,14 +1554,39 @@ export default function Canvas2D({
           );
         })}
 
-        {/* Wall-draw preview — coords in world metres → display pixels */}
-        {isDrawing && startPoint && currentPoint && (
-          <line
-            x1={startPoint.x * SCALE} y1={startPoint.y * SCALE}
-            x2={currentPoint.x * SCALE} y2={currentPoint.y * SCALE}
-            stroke="#14B8A6" strokeWidth={0.2 * SCALE} strokeLinecap="round" strokeDasharray="4 4"
-            style={{ pointerEvents: 'none' }} />
-        )}
+        {/* Wall-draw preview + Live length & angle CAD readout */}
+        {isDrawing && startPoint && drawPreviewEnd && (() => {
+          const dx = drawPreviewEnd.x - startPoint.x;
+          const dy = drawPreviewEnd.y - startPoint.y;
+          const len = Math.hypot(dx, dy);
+          const deg = Math.round(((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360);
+          const mx = ((startPoint.x + drawPreviewEnd.x) / 2) * SCALE;
+          const my = ((startPoint.y + drawPreviewEnd.y) / 2) * SCALE - 18 / zoom;
+          const hasTyped = lengthInput.length > 0;
+          const badgeLabel = hasTyped
+            ? `LEN ${lengthInput}m · ↵`
+            : `${len.toFixed(2)}m · ${deg}°${orthoHeld ? ' · ORTHO' : ''}`;
+          const badgeW = Math.max(96, badgeLabel.length * 7 + 16);
+          return (
+            <g style={{ pointerEvents: 'none' }}>
+              <line
+                x1={startPoint.x * SCALE} y1={startPoint.y * SCALE}
+                x2={drawPreviewEnd.x * SCALE} y2={drawPreviewEnd.y * SCALE}
+                stroke={selAccent} strokeWidth={0.2 * SCALE} strokeLinecap="round" strokeDasharray="4 4"
+              />
+              {(len > 0.05 || hasTyped) && (
+                <g transform={`translate(${mx}, ${my}) scale(${1 / zoom})`}>
+                  <rect x={-badgeW / 2} y={-11} width={badgeW} height={21} rx={3}
+                    fill={isLight ? '#181A18' : '#131618'} stroke={selAccent} strokeWidth={1.2} />
+                  <text x={0} y={3} textAnchor="middle" fontSize={10.5} fontWeight="600"
+                    fontFamily="JetBrains Mono, monospace" fill={isLight ? '#F7F6F2' : '#E3E7E6'}>
+                    {badgeLabel}
+                  </text>
+                </g>
+              )}
+            </g>
+          );
+        })()}
 
         {/* Doors */}
         {doors.map((door, idx) => renderDoorIcon(door, `door-${door.id ?? idx}`))}
@@ -1196,50 +1594,248 @@ export default function Canvas2D({
         {/* Windows */}
         {windows.map((win, idx) => renderWindowIcon(win, `win-${win.id ?? idx}`))}
 
+        {/* Live CAD Annotations (Wall lengths + Room area tags) */}
+        {showAnnotations && (
+          <g style={{ pointerEvents: 'none' }}>
+            {walls.map((w) => {
+              const lenM = Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y);
+              if (lenM < 0.45) return null;
+              const x1 = w.start.x * SCALE;
+              const y1 = w.start.y * SCALE;
+              const x2 = w.end.x * SCALE;
+              const y2 = w.end.y * SCALE;
+              const dx = x2 - x1;
+              const dy = y2 - y1;
+              const pxLen = Math.hypot(dx, dy) || 1;
+              const nx = -dy / pxLen;
+              const ny = dx / pxLen;
+              const offsetPx = 15 / zoom;
+              const mx = (x1 + x2) / 2 + nx * offsetPx;
+              const my = (y1 + y2) / 2 + ny * offsetPx;
+              let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+              if (deg > 90 || deg < -90) deg += 180;
+              return (
+                <g key={`dim-${w.id}`} transform={`translate(${mx}, ${my}) rotate(${deg}) scale(${1 / zoom})`}>
+                  <rect x={-22} y={-8} width={44} height={15} rx={2}
+                    fill={isLight ? 'rgba(246, 245, 240, 0.85)' : 'rgba(16, 19, 21, 0.82)'} />
+                  <text x={0} y={2.5} textAnchor="middle" fontSize={9.5} fontWeight="600"
+                    fontFamily="JetBrains Mono, monospace" fill={isLight ? '#545852' : '#99A2A1'}>
+                    {lenM.toFixed(2)}m
+                  </text>
+                </g>
+              );
+            })}
+
+            {closedLoops.map((loop, idx) => {
+              if (!loop?.bounds) return null;
+              const cx = loop.bounds.centerX * SCALE;
+              const cy = loop.bounds.centerY * SCALE;
+              const customName = rooms.find((r) => r.id === loop.id)?.name?.trim();
+              const prefix = customName || `RM ${String(idx + 1).padStart(2, '0')}`;
+              const label = `${prefix} · ${(loop.area || 0).toFixed(1)} m²`;
+              const pillW = Math.max(82, label.length * 6.5 + 14);
+              return (
+                <g key={`rmlbl-${loop.id}`} transform={`translate(${cx}, ${cy}) scale(${1 / zoom})`}>
+                  <rect x={-pillW / 2} y={-10} width={pillW} height={19} rx={3}
+                    fill={isLight ? 'rgba(247, 246, 242, 0.90)' : 'rgba(19, 22, 24, 0.86)'}
+                    stroke={isLight ? 'rgba(13, 148, 136, 0.28)' : 'rgba(47, 196, 151, 0.28)'}
+                    strokeWidth={1} />
+                  <text x={0} y={2.5} textAnchor="middle" fontSize={9.5} fontWeight="600"
+                    fontFamily="JetBrains Mono, monospace" fill={selAccent}>
+                    {label}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+        )}
+
+        {/* OSNAP Endpoint / Midpoint Indicator */}
+        {osnapTarget && (
+          <g transform={`translate(${osnapTarget.x * SCALE}, ${osnapTarget.y * SCALE}) scale(${1 / zoom})`} style={{ pointerEvents: 'none' }}>
+            {osnapTarget.kind === 'end' ? (
+              <rect x={-6} y={-6} width={12} height={12} fill="none" stroke={selAccent} strokeWidth={2} />
+            ) : (
+              <polygon points="0,-7 7,0 0,7 -7,0" fill="none" stroke={winColor} strokeWidth={2} />
+            )}
+            <rect x={9} y={-8} width={28} height={15} rx={2}
+              fill={isLight ? '#181A18' : '#131618'} stroke={osnapTarget.kind === 'end' ? selAccent : winColor} strokeWidth={1} />
+            <text x={23} y={2.5} textAnchor="middle" fontSize={8.5} fontWeight="700"
+              fontFamily="JetBrains Mono, monospace" fill={osnapTarget.kind === 'end' ? selAccent : winColor}>
+              {osnapTarget.kind === 'end' ? 'END' : 'MID'}
+            </text>
+          </g>
+        )}
+
+        {/* Interactive Tape Measure Overlay */}
+        {mode === 'measure' && measureState && activeMeasureData && (() => {
+          const x1 = measureState.p1.x * SCALE;
+          const y1 = measureState.p1.y * SCALE;
+          const x2 = measureState.p2.x * SCALE;
+          const y2 = measureState.p2.y * SCALE;
+          const mx = activeMeasureData.midX * SCALE;
+          const my = activeMeasureData.midY * SCALE;
+          const txt = `${activeMeasureData.length.toFixed(2)}m (ΔX ${activeMeasureData.absDx.toFixed(2)} · ΔY ${activeMeasureData.absDy.toFixed(2)} · ${activeMeasureData.angleDeg}°)`;
+          const boxW = Math.max(150, txt.length * 6.4 + 18);
+          return (
+            <g style={{ pointerEvents: 'none' }}>
+              {/* X/Y projection triangle legs */}
+              <line x1={x1} y1={y1} x2={x2} y2={y1} stroke={winColor} strokeWidth={1.2 / zoom} strokeDasharray={`${4 / zoom} ${4 / zoom}`} opacity={0.6} />
+              <line x1={x2} y1={y1} x2={x2} y2={y2} stroke={winColor} strokeWidth={1.2 / zoom} strokeDasharray={`${4 / zoom} ${4 / zoom}`} opacity={0.6} />
+              {/* Primary distance ray */}
+              <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={doorAccent} strokeWidth={2 / zoom} />
+              <circle cx={x1} cy={y1} r={4.5 / zoom} fill={doorAccent} />
+              <circle cx={x2} cy={y2} r={4.5 / zoom} fill={doorAccent} />
+              {activeMeasureData.length > 0.02 && (
+                <g transform={`translate(${mx}, ${my - 18 / zoom}) scale(${1 / zoom})`}>
+                  <rect x={-boxW / 2} y={-11} width={boxW} height={21} rx={3}
+                    fill={isLight ? '#181A18' : '#131618'} stroke={doorAccent} strokeWidth={1.2} />
+                  <text x={0} y={3} textAnchor="middle" fontSize={10} fontWeight="600"
+                    fontFamily="JetBrains Mono, monospace" fill={isLight ? '#F7F6F2' : '#E3E7E6'}>
+                    {txt}
+                  </text>
+                </g>
+              )}
+            </g>
+          );
+        })()}
+
         </g>{/* end pan/zoom group */}
       </svg>
 
-      {/* ---- Floating zoom mini-controls ---- */}
-      <div style={{
-        position: 'absolute', bottom: 12, left: 12,
-        display: 'flex', flexDirection: 'column', gap: 4,
-        zIndex: 10,
-      }}>
+      {/* ---- Floating 2D Architectural HUD ---- */}
+      <div
+        className="canvas2d-zoom-dock"
+        onPointerDown={(e) => e.stopPropagation()}
+      >
         <button
-          id="canvas2d-zoom-in"
-          title="Zoom In"
-          onClick={() => setZoom(z => Math.min(MAX_ZOOM, z * 1.25))}
-          style={{
-            width: 28, height: 28, borderRadius: 6, border: '1px solid var(--border)',
-            background: 'var(--bg-surface-elevated)', color: 'var(--text-primary)',
-            fontSize: 16, lineHeight: 1, cursor: 'pointer', display: 'flex',
-            alignItems: 'center', justifyContent: 'center',
-          }}>+</button>
-        <button
+          type="button"
           id="canvas2d-zoom-out"
+          className="canvas2d-zoom-btn"
           title="Zoom Out"
-          onClick={() => setZoom(z => Math.max(MIN_ZOOM, z / 1.25))}
-          style={{
-            width: 28, height: 28, borderRadius: 6, border: '1px solid var(--border)',
-            background: 'var(--bg-surface-elevated)', color: 'var(--text-primary)',
-            fontSize: 16, lineHeight: 1, cursor: 'pointer', display: 'flex',
-            alignItems: 'center', justifyContent: 'center',
-          }}>−</button>
+          aria-label="Zoom Out"
+          onClick={() => setZoom((z) => Math.max(MIN_ZOOM, z / 1.25))}
+        >
+          <Minus size={13} />
+        </button>
+        <span className="canvas2d-zoom-pct" title="Current 2D viewport zoom">
+          {Math.round(zoom * 100)}%
+        </span>
         <button
+          type="button"
+          id="canvas2d-zoom-in"
+          className="canvas2d-zoom-btn"
+          title="Zoom In"
+          aria-label="Zoom In"
+          onClick={() => setZoom((z) => Math.min(MAX_ZOOM, z * 1.25))}
+        >
+          <Plus size={13} />
+        </button>
+        <div className="canvas2d-zoom-sep" aria-hidden="true" />
+        <button
+          type="button"
           id="canvas2d-zoom-reset"
-          title="Reset View (Fit)"
+          className="canvas2d-zoom-btn"
+          title="Reset View"
+          aria-label="Reset 2D View"
           onClick={() => { setPan({ x: 0, y: 0 }); setZoom(1.0); }}
-          style={{
-            width: 28, height: 28, borderRadius: 6, border: '1px solid var(--border)',
-            background: 'var(--bg-surface-elevated)', color: 'var(--text-primary)',
-            fontSize: 11, lineHeight: 1, cursor: 'pointer', display: 'flex',
-            alignItems: 'center', justifyContent: 'center',
-          }}>⌂</button>
-        <span style={{
-          fontSize: 9, color: 'var(--text-muted)', textAlign: 'center',
-          lineHeight: 1.2, userSelect: 'none',
-        }}>{Math.round(zoom * 100)}%</span>
+        >
+          <Maximize2 size={12} />
+        </button>
       </div>
+
+      {/* Interactive architectural datum bar (Snap preset + Dimensions toggle) */}
+      <div
+        className="canvas2d-datum-tag canvas2d-datum-bar"
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        <span>PLAN 2D</span>
+        <span className="canvas2d-datum-dot" aria-hidden="true">·</span>
+        {onChangeGridStep ? (
+          <button
+            type="button"
+            className="canvas2d-snap-btn"
+            onClick={cycleGridStep}
+            title="Click to cycle grid snap resolution (0.10m / 0.25m / 0.50m / Free)"
+          >
+            <span>{gridStep > 0 ? `${activeSnapPreset.shortLabel} SNAP` : 'FREE SNAP'}</span>
+          </button>
+        ) : (
+          <span>0.50m SNAP</span>
+        )}
+        {onToggleAnnotations && (
+          <>
+            <span className="canvas2d-datum-dot" aria-hidden="true">·</span>
+            <button
+              type="button"
+              className={`canvas2d-anno-btn ${showAnnotations ? 'active' : ''}`}
+              onClick={onToggleAnnotations}
+              title="Toggle wall length & room area labels on canvas"
+              aria-pressed={showAnnotations}
+            >
+              <Tag size={10} aria-hidden="true" />
+              <span>DIMS</span>
+            </button>
+          </>
+        )}
+        {mode === 'measure' && (
+          <>
+            <span className="canvas2d-datum-dot" aria-hidden="true">·</span>
+            <span className="canvas2d-ortho-pill">
+              <Ruler size={10} aria-hidden="true" />
+              <span>TAPE</span>
+            </span>
+          </>
+        )}
+      </div>
+
+      {/* Bottom-right live coordinates + dynamic graphic scale bar */}
+      <div className="canvas2d-scale-hud" aria-hidden="true">
+        {(orthoHeld && (isDrawing || mode === 'measure' || dragTarget?.type === 'endpoint')) && (
+          <span className="canvas2d-ortho-pill">ORTHO 45°</span>
+        )}
+        {cursorWorld && (
+          <span className="canvas2d-coords">
+            X {cursorWorld.x >= 0 ? '+' : ''}{cursorWorld.x.toFixed(coordDecimals)}m · Y {cursorWorld.y >= 0 ? '+' : ''}{cursorWorld.y.toFixed(coordDecimals)}m
+          </span>
+        )}
+        <div className="canvas2d-scale-bar-wrap">
+          <div className="canvas2d-scale-bar" style={{ width: `${Math.max(24, Math.min(140, SCALE * zoom))}px` }} />
+          <span className="canvas2d-scale-lbl">1.0 m</span>
+        </div>
+      </div>
+
+      {/* Empty Canvas Quick-Start Card */}
+      {!hasContent && !hintDismissed && (
+        <div
+          className="canvas2d-quickstart"
+          onPointerDown={(e) => e.stopPropagation()}
+          role="region"
+          aria-label="Quick start guide"
+        >
+          <div className="canvas2d-quickstart-head">
+            <span className="canvas2d-quickstart-title">
+              <Compass size={13} aria-hidden="true" />
+              <span>Quick Start</span>
+            </span>
+            {onDismissHint && (
+              <button
+                type="button"
+                className="canvas2d-quickstart-close"
+                onClick={onDismissHint}
+                aria-label="Dismiss quick start hint"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+          <ol className="canvas2d-quickstart-steps">
+            <li>Switch to <strong>Wall</strong> (<kbd>W</kbd>) and drag 4 connected segments to enclose a room.</li>
+            <li>Select the closed floor in <strong>Select</strong> (<kbd>S</kbd>) to enable a roof or pick finishes.</li>
+            <li>Place <strong>Doors</strong> (<kbd>D</kbd>), <strong>Windows</strong> (<kbd>N</kbd>), or furniture inside rooms.</li>
+          </ol>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.pyo
+*.log
+training/
+regression/
+baseline_frozen/
+smoke_test_output/
+fixtures/
+model_best_val_loss_var.pkl

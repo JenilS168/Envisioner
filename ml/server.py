@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import cgi
+import errno
 import io
 import json
 import math
@@ -32,6 +33,7 @@ import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
@@ -52,6 +54,7 @@ from cad_furniture import paper_rgb, production_model, suggestions
 from stair_detection import detect_stairs
 from symbol_model import classifier
 from opening_alignment import align_openings
+from window_strips import classifier as window_classifier, refine_windows
 from printed_spans import printed_spans
 from wall_alignment import straighten
 from dense_symbols import filters as dense_filters, overlaps
@@ -76,6 +79,7 @@ NUM_HEATMAPS    = 21
 NUM_ROOMS       = 12
 NUM_ICONS       = 11
 CHECKPOINT_NAME = "model_best_val_loss_var.pkl"
+PIPELINE_VERSION = "plan-symbols-7"
 
 ROOM_CLASSES = [
     "Background", "Outdoor", "Wall", "Kitchen", "Living Room",
@@ -83,10 +87,16 @@ ROOM_CLASSES = [
 ]
 ICON_CLASSES = _icon_class_names()   # verified CubiCasa5K: Empty,Window,Door,Closet,...
 
-ALLOWED_ORIGINS = {
+_DEFAULT_ORIGINS = {
     "http://localhost:5173",
     "http://127.0.0.1:5173",
 }
+_ENV_ORIGINS = {
+    o.strip().rstrip("/")
+    for o in os.environ.get("ENVISIONER_ALLOWED_ORIGINS", "").split(",")
+    if o.strip()
+}
+ALLOWED_ORIGINS = _DEFAULT_ORIGINS | _ENV_ORIGINS
 
 SCHEMA_VERSION = "1.0"
 
@@ -492,7 +502,9 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
     gray = np.asarray(pil_image.convert("L").resize((proc_w, proc_h), Image.BILINEAR))
     wall_data = run_wall_extraction(room_seg, scale, orig_w, orig_h, icon_seg, gray)
 
-    opening_candidates = align_openings(opening_candidates, wall_data["segments"], np.asarray(pil_image.convert("L")), scale)
+    original_gray = np.asarray(pil_image.convert("L"))
+    opening_candidates = align_openings(opening_candidates, wall_data["segments"], original_gray, scale)
+    opening_candidates = refine_windows(opening_candidates, wall_data["segments"], original_gray, scale)
     furniture = merge_suggestions(detect_furniture(pil_image), suggestions(pil_image))
     stairs = detect_stairs(pil_image)
     for stair in stairs:
@@ -618,9 +630,18 @@ class _Handler(BaseHTTPRequestHandler):
     def _origin(self) -> str:
         return self.headers.get("Origin", "")
 
+    def _origin_allowed(self, origin: str) -> bool:
+        if "*" in ALLOWED_ORIGINS:
+            return True
+        return origin in ALLOWED_ORIGINS
+
     def _add_cors(self) -> None:
         origin = self._origin()
-        if origin in ALLOWED_ORIGINS:
+        if "*" in ALLOWED_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", origin or "*")
+            if origin:
+                self.send_header("Vary", "Origin")
+        elif origin in ALLOWED_ORIGINS:
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
@@ -633,7 +654,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _reject_origin(self) -> bool:
         """Return True (and send 403) when Origin is non-empty and not allowed."""
         origin = self._origin()
-        if origin and origin not in ALLOWED_ORIGINS:
+        if origin and not self._origin_allowed(origin):
             self._send_json({"error": "Origin not allowed"}, 403)
             return True
         return False
@@ -690,7 +711,7 @@ class _Handler(BaseHTTPRequestHandler):
                 device_name = "cuda"
         self._send_json({
             "status": "ready",
-            "pipeline_version": "plan-symbols-5",
+            "pipeline_version": PIPELINE_VERSION,
             "model": "hg_furukawa_original",
             "checkpoint": Path(_checkpoint_path).name or CHECKPOINT_NAME,
             "device": device_name,
@@ -889,6 +910,26 @@ def _resolve_checkpoint(path: str) -> Path:
     raise FileNotFoundError(f"Checkpoint not found: {path}")
 
 
+def _existing_model_ready(host, port, checkpoint, device):
+    connection = HTTPConnection("127.0.0.1" if host in ("", "0.0.0.0") else host,
+                                port, timeout=2)
+    try:
+        connection.request("GET", "/health")
+        response = connection.getresponse()
+        if response.status != 200:
+            return False
+        data = json.loads(response.read(4096))
+        return (isinstance(data, dict) and data.get("status") == "ready"
+                and data.get("model") == "hg_furukawa_original"
+                and data.get("pipeline_version") == PIPELINE_VERSION
+                and data.get("checkpoint") == checkpoint.name
+                and str(data.get("device", "")).split(" ")[0] == device.type)
+    except (OSError, HTTPException, ValueError):
+        return False
+    finally:
+        connection.close()
+
+
 def main() -> None:
     global _model, _device, _checkpoint_path
 
@@ -909,13 +950,13 @@ def main() -> None:
     parser.add_argument(
         "--port",
         type=int,
-        default=7437,
-        help="Port to listen on (default: 7437)",
+        default=int(os.environ.get("PORT", "7437")),
+        help="Port to listen on (default: $PORT or 7437)",
     )
     parser.add_argument(
         "--host",
-        default="127.0.0.1",
-        help="Host/bind address (default: 127.0.0.1)",
+        default=os.environ.get("HOST", "127.0.0.1"),
+        help="Host/bind address (default: $HOST or 127.0.0.1)",
     )
     args = parser.parse_args()
 
@@ -934,12 +975,31 @@ def main() -> None:
         sys.exit(1)
     _checkpoint_path = str(ckpt_path)
 
+    try:
+        server = _StoppableHTTPServer((args.host, args.port), _Handler)
+    except OSError as exc:
+        address_busy = exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", None) == 10048
+        if (address_busy or getattr(exc, "winerror", None) == 10013) and _existing_model_ready(
+                args.host, args.port, ckpt_path, device):
+            print(f"Envisioner model is already running and ready on port {args.port}.")
+            return
+        if address_busy:
+            sys.exit(f"Port {args.port} is in use. Could not verify the requested Envisioner model there.")
+        sys.exit(f"Cannot start Envisioner on {args.host}:{args.port}: {exc}")
+
+    with server:
+        _serve_model(server, device)
+
+
+def _serve_model(server, device):
+    global _model
     # --- Load model ---
     try:
         _model = load_model(_checkpoint_path, device)
         classifier()
         dense_filters()
         production_model()
+        window_classifier()
     except Exception as exc:
         import traceback
         print(f"[ML Server] ERROR loading model: {exc}", file=sys.stderr)
@@ -956,14 +1016,14 @@ def main() -> None:
             device_label = "cuda"
 
     print(f"[ML Server] Model loaded. Device: {device_label}")
-    print(f"[ML Server] Listening on http://{args.host}:{args.port}")
+    host, port = server.server_address
+    print(f"[ML Server] Listening on http://{host}:{port}")
     print(
         f"[ML Server] Allowed origins: "
         + ", ".join(sorted(ALLOWED_ORIGINS))
     )
 
     # --- Start server ---
-    server = _StoppableHTTPServer((args.host, args.port), _Handler)
 
     def _shutdown(sig, frame):
         print("\n[ML Server] Shutting down gracefully...")
@@ -975,7 +1035,6 @@ def main() -> None:
     try:
         server.serve_until_stopped()
     finally:
-        server.server_close()
         print("[ML Server] Stopped.")
 
 

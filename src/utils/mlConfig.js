@@ -1,12 +1,30 @@
 /**
- * mlConfig.js — Central configuration for the local ML backend.
+ * mlConfig.js — Central configuration for the local or hosted ML backend.
  *
- * Import this wherever the backend URL is needed so it is never scattered
- * across components.
+ * Reads `VITE_ML_API_URL` at build/runtime when configured so online
+ * deployments can connect to a hosted inference container, while preserving
+ * `http://127.0.0.1:7437` as the default for local development.
  */
 
-/** Base URL for the local Python ML service. */
-export const ML_SERVICE_BASE = 'http://127.0.0.1:7437';
+export function normalizeMlBaseUrl(rawUrl) {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  return trimmed
+    .replace(/\/(health|convert)\/?$/i, '')
+    .replace(/\/+$/, '');
+}
+
+export function resolveMlBaseUrl(customEnv = null) {
+  const env = customEnv || (typeof import.meta !== 'undefined' && import.meta.env) || {};
+  const configured = normalizeMlBaseUrl(env.VITE_ML_API_URL);
+  return configured || 'http://127.0.0.1:7437';
+}
+
+export const ML_SERVICE_BASE = resolveMlBaseUrl();
+
+export const ML_IS_REMOTE = !(
+  ML_SERVICE_BASE.includes('127.0.0.1') || ML_SERVICE_BASE.includes('localhost')
+);
 
 /** Endpoints */
 export const ML_ENDPOINTS = {
@@ -19,4 +37,3 @@ export const PROVIDERS = {
   BASIC:    'Basic / Experimental',
   LOCAL_ML: 'Local ML (hg_furukawa_original)',
 };
-

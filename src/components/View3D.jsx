@@ -1,10 +1,13 @@
-import React, { useState, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useMemo, useRef, useCallback, useEffect } from 'react';
 import { Canvas, useThree, useFrame } from '@react-three/fiber';
 import { OrbitControls, Grid } from '@react-three/drei';
+import { ArrowDownToLine, Camera, Eye, Footprints, Grid3x3, RotateCcw, Scan, Sun, X } from 'lucide-react';
 import * as THREE from 'three';
 import { FURNITURE_CATALOG, furnitureFootprint, checkFurnitureOverlap, checkFurnitureWallOverlap } from '../utils/furniture';
 import { floorRoomLoops, computePolygonOverhang, computeSupportFraction, pointInPolygon } from '../utils/geometry';
-import { STAIR_CATALOG, getStairPolygons, getStairOutline } from '../utils/stairs';
+import { STAIR_CATALOG, getStairPolygons, getStairOutline, getSpiralRadius } from '../utils/stairs';
+import { getDoorStyleId, getWindowStyleId } from '../utils/openings';
+import { DEFAULT_SUN_CONFIG, SUN_PRESETS, computeSunLighting, formatSolarTime } from '../utils/lighting';
 
 
 // ---------------------------------------------------------------------------
@@ -185,7 +188,8 @@ function WallSegment({
 // Door3D — frame + openable panel
 // ---------------------------------------------------------------------------
 function Door3D({ door, wallStart, wallAngle, wallUx, wallUz, wallLength, wallThickness, isSelected, onClick, frameColor, panelColor }) {
-  const { position: tPos, width: doorW, height: doorH, isOpen } = door;
+  const { position: tPos, width: doorW, height: doorH, isOpen, hingeSide = 'left', swingDir = 1 } = door;
+  const style = getDoorStyleId(door);
   const centreMetre = tPos * wallLength;
   const worldX = wallStart.x + wallUx * centreMetre;
   const worldZ = wallStart.y + wallUz * centreMetre;
@@ -195,54 +199,163 @@ function Door3D({ door, wallStart, wallAngle, wallUx, wallUz, wallLength, wallTh
   const panelW = doorW - frameThick * 2;
   const panelH = doorH - frameThick * 2;
   const panelDepth = 0.04;
-  const hingeAngle = isOpen ? (85 * Math.PI) / 180 : 0;
+  const isRightHinge = hingeSide === 'right';
+  const dirSign = swingDir === -1 ? -1 : 1;
+  const hingeAngle = isOpen ? (isRightHinge ? -1 : 1) * dirSign * ((85 * Math.PI) / 180) : 0;
   const color = isSelected ? '#a3e635' : panelColor;
   const frameCol = isSelected ? '#6b9c45' : frameColor;
 
-  return (
-    <group position={[worldX, 0, worldZ]} rotation={[0, -wallAngle, 0]}
-      onClick={(e) => { e.stopPropagation(); onClick && onClick(); }}>
-      {/* Left jamb */}
-      <mesh position={[-doorW / 2 + frameThick / 2, doorH / 2, 0]} castShadow>
-        <boxGeometry args={[frameThick, doorH, frameDepth]} />
-        <meshStandardMaterial color={frameCol} roughness={0.8} />
-      </mesh>
-      {/* Right jamb */}
-      <mesh position={[doorW / 2 - frameThick / 2, doorH / 2, 0]} castShadow>
-        <boxGeometry args={[frameThick, doorH, frameDepth]} />
-        <meshStandardMaterial color={frameCol} roughness={0.8} />
-      </mesh>
-      {/* Top lintel */}
-      <mesh position={[0, doorH - frameThick / 2, 0]} castShadow>
-        <boxGeometry args={[doorW, frameThick, frameDepth]} />
-        <meshStandardMaterial color={frameCol} roughness={0.8} />
-      </mesh>
-      {/* Bottom sill */}
-      <mesh position={[0, frameThick / 2, 0]} castShadow>
-        <boxGeometry args={[doorW, frameThick, frameDepth]} />
-        <meshStandardMaterial color={frameCol} roughness={0.8} />
-      </mesh>
-      {/* Panel (openable) — pivots on left hinge edge */}
-      <group position={[-panelW / 2, frameThick, 0]} rotation={[0, hingeAngle, 0]}>
-        <mesh position={[panelW / 2, panelH / 2, 0]} castShadow receiveShadow>
+  const renderDoorLeaves = () => {
+    if (style === 'sliding') {
+      const sashW = panelW * 0.52;
+      const slideShift = isOpen ? panelW * 0.36 : 0;
+      return (
+        <>
+          {[-panelW * 0.24, panelW * 0.24 - slideShift].map((sx, idx) => (
+            <group key={idx} position={[sx, frameThick, idx === 0 ? -0.02 : 0.02]}>
+              <mesh position={[-sashW / 2 + 0.025, panelH / 2, 0]} castShadow><boxGeometry args={[0.05, panelH, 0.025]} /><meshStandardMaterial color={frameCol} roughness={0.6} /></mesh>
+              <mesh position={[ sashW / 2 - 0.025, panelH / 2, 0]} castShadow><boxGeometry args={[0.05, panelH, 0.025]} /><meshStandardMaterial color={frameCol} roughness={0.6} /></mesh>
+              <mesh position={[0, panelH - 0.03, 0]}><boxGeometry args={[sashW, 0.06, 0.025]} /><meshStandardMaterial color={frameCol} roughness={0.6} /></mesh>
+              <mesh position={[0, 0.03, 0]}><boxGeometry args={[sashW, 0.06, 0.025]} /><meshStandardMaterial color={frameCol} roughness={0.6} /></mesh>
+              <mesh position={[0, panelH / 2, 0]}>
+                <boxGeometry args={[sashW - 0.1, panelH - 0.12, 0.012]} />
+                <meshStandardMaterial color="#cce6ff" transparent opacity={0.35} roughness={0.1} metalness={0.1} />
+              </mesh>
+            </group>
+          ))}
+        </>
+      );
+    }
+
+    if (style === 'pocket') {
+      const shift = isOpen ? (isRightHinge ? panelW * 0.68 : -panelW * 0.68) : 0;
+      const pullX = shift + (isRightHinge ? -panelW * 0.42 : panelW * 0.42);
+      return (
+        <>
+          <mesh position={[shift, frameThick + panelH / 2, 0]} castShadow receiveShadow>
+            <boxGeometry args={[panelW, panelH, panelDepth]} />
+            <meshStandardMaterial color={color} roughness={0.5} />
+          </mesh>
+          <mesh position={[pullX, frameThick + panelH / 2, 0]}>
+            <boxGeometry args={[0.03, 0.14, panelDepth + 0.015]} />
+            <meshStandardMaterial color="#c0c0c0" metalness={0.8} roughness={0.2} />
+          </mesh>
+        </>
+      );
+    }
+
+    if (style === 'double' || style === 'bifold') {
+      const halfW = (panelW - 0.01) / 2;
+      const openDeg = style === 'bifold' ? 68 : 85;
+      const angL = isOpen ? dirSign * ((openDeg * Math.PI) / 180) : 0;
+      const angR = isOpen ? -dirSign * ((openDeg * Math.PI) / 180) : 0;
+      return (
+        <>
+          <group position={[-panelW / 2, frameThick, 0]} rotation={[0, angL, 0]}>
+            <mesh position={[halfW / 2, panelH / 2, 0]} castShadow receiveShadow>
+              <boxGeometry args={[halfW, panelH, panelDepth]} />
+              <meshStandardMaterial color={color} roughness={0.5} />
+            </mesh>
+            <mesh position={[halfW - 0.07, panelH / 2, (panelDepth / 2 + 0.015) * dirSign]}>
+              <sphereGeometry args={[0.026, 10, 10]} />
+              <meshStandardMaterial color="#c0c0c0" metalness={0.8} roughness={0.2} />
+            </mesh>
+          </group>
+          <group position={[panelW / 2, frameThick, 0]} rotation={[0, angR, 0]}>
+            <mesh position={[-halfW / 2, panelH / 2, 0]} castShadow receiveShadow>
+              <boxGeometry args={[halfW, panelH, panelDepth]} />
+              <meshStandardMaterial color={color} roughness={0.5} />
+            </mesh>
+            <mesh position={[-(halfW - 0.07), panelH / 2, (panelDepth / 2 + 0.015) * dirSign]}>
+              <sphereGeometry args={[0.026, 10, 10]} />
+              <meshStandardMaterial color="#c0c0c0" metalness={0.8} roughness={0.2} />
+            </mesh>
+          </group>
+        </>
+      );
+    }
+
+    if (style === 'entry') {
+      const sideW = Math.max(0.14, panelW * 0.18);
+      const mainW = Math.max(0.55, panelW - sideW * 2 - frameThick * 2);
+      const hingeX = isRightHinge ? mainW / 2 : -mainW / 2;
+      const leafOffsetX = isRightHinge ? -mainW / 2 : mainW / 2;
+      const handleOffsetX = isRightHinge ? -(mainW - 0.08) : mainW - 0.08;
+      return (
+        <>
+          <mesh position={[-mainW / 2 - frameThick / 2, frameThick + panelH / 2, 0]} castShadow>
+            <boxGeometry args={[frameThick, panelH, frameDepth]} /><meshStandardMaterial color={frameCol} roughness={0.8} />
+          </mesh>
+          <mesh position={[mainW / 2 + frameThick / 2, frameThick + panelH / 2, 0]} castShadow>
+            <boxGeometry args={[frameThick, panelH, frameDepth]} /><meshStandardMaterial color={frameCol} roughness={0.8} />
+          </mesh>
+          <mesh position={[-panelW / 2 + sideW / 2, frameThick + panelH / 2, 0]}>
+            <boxGeometry args={[sideW, panelH, 0.015]} /><meshStandardMaterial color="#cce6ff" transparent opacity={0.35} roughness={0.1} />
+          </mesh>
+          <mesh position={[panelW / 2 - sideW / 2, frameThick + panelH / 2, 0]}>
+            <boxGeometry args={[sideW, panelH, 0.015]} /><meshStandardMaterial color="#cce6ff" transparent opacity={0.35} roughness={0.1} />
+          </mesh>
+          <group position={[hingeX, frameThick, 0]} rotation={[0, hingeAngle, 0]}>
+            <mesh position={[leafOffsetX, panelH / 2, 0]} castShadow receiveShadow>
+              <boxGeometry args={[mainW, panelH, panelDepth]} />
+              <meshStandardMaterial color={color} roughness={0.5} />
+            </mesh>
+            <mesh position={[handleOffsetX, panelH / 2, (panelDepth / 2 + 0.015) * dirSign]}>
+              <sphereGeometry args={[0.03, 12, 12]} />
+              <meshStandardMaterial color="#c0c0c0" metalness={0.8} roughness={0.2} />
+            </mesh>
+          </group>
+        </>
+      );
+    }
+
+    const hingeX = isRightHinge ? panelW / 2 : -panelW / 2;
+    const leafOffsetX = isRightHinge ? -panelW / 2 : panelW / 2;
+    const handleOffsetX = isRightHinge ? -(panelW - 0.08) : panelW - 0.08;
+    return (
+      <group position={[hingeX, frameThick, 0]} rotation={[0, hingeAngle, 0]}>
+        <mesh position={[leafOffsetX, panelH / 2, 0]} castShadow receiveShadow>
           <boxGeometry args={[panelW, panelH, panelDepth]} />
           <meshStandardMaterial color={color} roughness={0.5} />
         </mesh>
-        {/* Handle */}
-        <mesh position={[panelW - 0.08, panelH / 2, panelDepth / 2 + 0.015]}>
+        <mesh position={[handleOffsetX, panelH / 2, (panelDepth / 2 + 0.015) * dirSign]}>
           <sphereGeometry args={[0.03, 12, 12]} />
           <meshStandardMaterial color="#c0c0c0" metalness={0.8} roughness={0.2} />
         </mesh>
       </group>
+    );
+  };
+
+  return (
+    <group position={[worldX, 0, worldZ]} rotation={[0, -wallAngle, 0]}
+      onClick={(e) => { e.stopPropagation(); onClick && onClick(); }}>
+      <mesh position={[-doorW / 2 + frameThick / 2, doorH / 2, 0]} castShadow>
+        <boxGeometry args={[frameThick, doorH, frameDepth]} />
+        <meshStandardMaterial color={frameCol} roughness={0.8} />
+      </mesh>
+      <mesh position={[doorW / 2 - frameThick / 2, doorH / 2, 0]} castShadow>
+        <boxGeometry args={[frameThick, doorH, frameDepth]} />
+        <meshStandardMaterial color={frameCol} roughness={0.8} />
+      </mesh>
+      <mesh position={[0, doorH - frameThick / 2, 0]} castShadow>
+        <boxGeometry args={[doorW, frameThick, frameDepth]} />
+        <meshStandardMaterial color={frameCol} roughness={0.8} />
+      </mesh>
+      <mesh position={[0, frameThick / 2, 0]} castShadow>
+        <boxGeometry args={[doorW, frameThick, frameDepth]} />
+        <meshStandardMaterial color={frameCol} roughness={0.8} />
+      </mesh>
+      {renderDoorLeaves()}
     </group>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Window3D — frame + semi-transparent glass pane
+// Window3D — frame + style-aware semi-transparent glass panes
 // ---------------------------------------------------------------------------
 function Window3D({ win, wallStart, wallAngle, wallUx, wallUz, wallLength, wallThickness, isSelected, onClick, frameColor, glassColor }) {
   const { position: tPos, width: winW, height: winH, sillHeight } = win;
+  const style = getWindowStyleId(win);
   const centreMetre = tPos * wallLength;
   const worldX = wallStart.x + wallUx * centreMetre;
   const worldZ = wallStart.y + wallUz * centreMetre;
@@ -255,6 +368,129 @@ function Window3D({ win, wallStart, wallAngle, wallUx, wallUz, wallLength, wallT
 
   const frameCol = isSelected ? '#86efac' : frameColor;
   const glassCol = isSelected ? '#bbf7d0' : glassColor;
+
+  const renderWindowInterior = () => {
+    if (style === 'bay') {
+      const bayD = Math.min(0.45, Math.max(0.24, winW * 0.2));
+      const frontW = winW * 0.56;
+      const wingLen = Math.hypot((winW - frontW) / 2, bayD);
+      const wingAngle = Math.atan2(bayD, (winW - frontW) / 2);
+      return (
+        <>
+          <mesh position={[0, frameThick / 2, bayD / 2]}>
+            <boxGeometry args={[winW, frameThick, bayD + frameDepth * 0.5]} />
+            <meshStandardMaterial color={frameCol} roughness={0.4} />
+          </mesh>
+          <mesh position={[0, winH - frameThick / 2, bayD / 2]}>
+            <boxGeometry args={[winW, frameThick, bayD + frameDepth * 0.5]} />
+            <meshStandardMaterial color={frameCol} roughness={0.4} />
+          </mesh>
+          <mesh position={[0, winH / 2, bayD]}>
+            <boxGeometry args={[frontW, glassH, glassDepth]} />
+            <meshStandardMaterial color={glassCol} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
+          </mesh>
+          <mesh position={[-frontW / 2, winH / 2, bayD]}>
+            <boxGeometry args={[frameThick, winH, frameThick]} /><meshStandardMaterial color={frameCol} roughness={0.4} />
+          </mesh>
+          <mesh position={[frontW / 2, winH / 2, bayD]}>
+            <boxGeometry args={[frameThick, winH, frameThick]} /><meshStandardMaterial color={frameCol} roughness={0.4} />
+          </mesh>
+          <mesh position={[-(winW + frontW) / 4, winH / 2, bayD / 2]} rotation={[0, wingAngle, 0]}>
+            <boxGeometry args={[wingLen, glassH, glassDepth]} />
+            <meshStandardMaterial color={glassCol} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
+          </mesh>
+          <mesh position={[(winW + frontW) / 4, winH / 2, bayD / 2]} rotation={[0, -wingAngle, 0]}>
+            <boxGeometry args={[wingLen, glassH, glassDepth]} />
+            <meshStandardMaterial color={glassCol} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
+          </mesh>
+        </>
+      );
+    }
+
+    if (style === 'sliding') {
+      const paneW = glassW * 0.53;
+      return (
+        <>
+          <mesh position={[0, winH / 2, 0]}>
+            <boxGeometry args={[frameThick * 0.85, glassH, frameDepth * 0.4]} />
+            <meshStandardMaterial color={frameCol} roughness={0.4} />
+          </mesh>
+          <mesh position={[-glassW * 0.24, winH / 2, -0.015]}>
+            <boxGeometry args={[paneW, glassH, glassDepth]} />
+            <meshStandardMaterial color={glassCol} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
+          </mesh>
+          <mesh position={[glassW * 0.24, winH / 2, 0.015]}>
+            <boxGeometry args={[paneW, glassH, glassDepth]} />
+            <meshStandardMaterial color={glassCol} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
+          </mesh>
+        </>
+      );
+    }
+
+    if (style === 'picture') {
+      return (
+        <mesh position={[0, winH / 2, 0]}>
+          <boxGeometry args={[glassW, glassH, glassDepth]} />
+          <meshStandardMaterial color={glassCol} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
+        </mesh>
+      );
+    }
+
+    if (style === 'clerestory') {
+      return (
+        <>
+          <mesh position={[-glassW / 6, winH / 2, 0]}>
+            <boxGeometry args={[frameThick * 0.7, glassH, frameDepth * 0.75]} /><meshStandardMaterial color={frameCol} roughness={0.4} />
+          </mesh>
+          <mesh position={[glassW / 6, winH / 2, 0]}>
+            <boxGeometry args={[frameThick * 0.7, glassH, frameDepth * 0.75]} /><meshStandardMaterial color={frameCol} roughness={0.4} />
+          </mesh>
+          <mesh position={[0, winH / 2, 0]}>
+            <boxGeometry args={[glassW, glassH, glassDepth]} />
+            <meshStandardMaterial color={glassCol} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
+          </mesh>
+        </>
+      );
+    }
+
+    if (style === 'arched') {
+      return (
+        <>
+          <mesh position={[0, winH * 0.66, 0]}>
+            <boxGeometry args={[glassW, frameThick * 0.8, frameDepth * 0.85]} /><meshStandardMaterial color={frameCol} roughness={0.4} />
+          </mesh>
+          <mesh position={[0, winH / 2, 0]}>
+            <boxGeometry args={[frameThick * 0.7, glassH, frameDepth * 0.8]} /><meshStandardMaterial color={frameCol} roughness={0.4} />
+          </mesh>
+          <mesh position={[0, winH - winW * 0.12, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[1, 1, 0.35]}>
+            <cylinderGeometry args={[winW / 2, winW / 2, frameDepth * 0.65, 16]} />
+            <meshStandardMaterial color={frameCol} roughness={0.4} />
+          </mesh>
+          <mesh position={[0, winH / 2, 0]}>
+            <boxGeometry args={[glassW, glassH, glassDepth]} />
+            <meshStandardMaterial color={glassCol} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
+          </mesh>
+        </>
+      );
+    }
+
+    return (
+      <>
+        <mesh position={[0, winH / 2, 0]}>
+          <boxGeometry args={[frameThick * 0.7, glassH, frameDepth * 0.8]} />
+          <meshStandardMaterial color={frameCol} roughness={0.4} />
+        </mesh>
+        <mesh position={[0, winH / 2, 0]}>
+          <boxGeometry args={[glassW, frameThick * 0.7, frameDepth * 0.8]} />
+          <meshStandardMaterial color={frameCol} roughness={0.4} />
+        </mesh>
+        <mesh position={[0, winH / 2, 0]}>
+          <boxGeometry args={[glassW, glassH, glassDepth]} />
+          <meshStandardMaterial color={glassCol} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
+        </mesh>
+      </>
+    );
+  };
 
   return (
     <group
@@ -278,18 +514,7 @@ function Window3D({ win, wallStart, wallAngle, wallUx, wallUz, wallLength, wallT
         <boxGeometry args={[winW, frameThick, frameDepth]} />
         <meshStandardMaterial color={frameCol} roughness={0.4} />
       </mesh>
-      <mesh position={[0, winH / 2, 0]}>
-        <boxGeometry args={[frameThick * 0.7, winH - frameThick * 2, frameDepth * 0.8]} />
-        <meshStandardMaterial color={frameCol} roughness={0.4} />
-      </mesh>
-      <mesh position={[0, winH / 2, 0]}>
-        <boxGeometry args={[winW - frameThick * 2, frameThick * 0.7, frameDepth * 0.8]} />
-        <meshStandardMaterial color={frameCol} roughness={0.4} />
-      </mesh>
-      <mesh position={[0, winH / 2, 0]}>
-        <boxGeometry args={[glassW, glassH, glassDepth]} />
-        <meshStandardMaterial color={glassCol} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
-      </mesh>
+      {renderWindowInterior()}
     </group>
   );
 }
@@ -895,6 +1120,440 @@ function Furniture3D({ item, isSelected, isOverlapping, snapRotation, onClick, o
       );
       break;
 
+    case 'dining_set':
+      content = (
+        <>
+          {/* Main dining tabletop */}
+          <mesh {...mp} position={[0, 0.76, 0]}>
+            <boxGeometry args={[1.45, 0.05, 0.90]} />
+            <meshStandardMaterial color={mainColor} roughness={0.55} />
+          </mesh>
+          {[[-0.64, -0.37], [0.64, -0.37], [-0.64, 0.37], [0.64, 0.37]].map(([lx, lz], i) => (
+            <mesh key={`dl-${i}`} position={[lx, 0.37, lz]}>
+              <cylinderGeometry args={[0.035, 0.035, 0.74, 8]} />
+              <meshStandardMaterial color={darkColor} roughness={0.7} />
+            </mesh>
+          ))}
+          {/* Four tucked dining chairs */}
+          {[
+            { cx: -0.38, cz: -0.56, ry: 0 },
+            { cx:  0.38, cz: -0.56, ry: 0 },
+            { cx: -0.38, cz:  0.56, ry: Math.PI },
+            { cx:  0.38, cz:  0.56, ry: Math.PI },
+          ].map((c, idx) => (
+            <group key={`dc-${idx}`} position={[c.cx, 0, c.cz]} rotation={[0, c.ry, 0]}>
+              <mesh {...mp} position={[0, 0.45, 0]}>
+                <boxGeometry args={[0.42, 0.06, 0.40]} />
+                <meshStandardMaterial color={mainColor} roughness={0.78} />
+              </mesh>
+              <mesh {...mp} position={[0, 0.70, -0.18]}>
+                <boxGeometry args={[0.42, 0.44, 0.05]} />
+                <meshStandardMaterial color={darkColor} roughness={0.75} />
+              </mesh>
+              {[[-0.17, -0.16], [0.17, -0.16], [-0.17, 0.16], [0.17, 0.16]].map(([lx, lz], j) => (
+                <mesh key={j} position={[lx, 0.21, lz]}>
+                  <cylinderGeometry args={[0.02, 0.02, 0.42, 6]} />
+                  <meshStandardMaterial color={darkColor} roughness={0.7} />
+                </mesh>
+              ))}
+            </group>
+          ))}
+        </>
+      );
+      break;
+
+    case 'desk':
+      content = (
+        <>
+          {/* Desk slab */}
+          <mesh {...mp} position={[0, 0.74, 0]}>
+            <boxGeometry args={[1.38, 0.045, 0.68]} />
+            <meshStandardMaterial color={mainColor} roughness={0.55} />
+          </mesh>
+          {/* Left steel legs */}
+          {[-0.28, 0.28].map((lz, i) => (
+            <mesh key={`dleg-${i}`} position={[-0.62, 0.36, lz]}>
+              <boxGeometry args={[0.045, 0.72, 0.045]} />
+              <meshStandardMaterial color="#27272a" roughness={0.4} metalness={0.6} />
+            </mesh>
+          ))}
+          {/* Right drawer pedestal */}
+          <mesh {...mp} position={[0.45, 0.36, 0]}>
+            <boxGeometry args={[0.42, 0.72, 0.62]} />
+            <meshStandardMaterial color={darkColor} roughness={0.72} />
+          </mesh>
+          {/* Monitor stand + display */}
+          <mesh position={[0, 0.84, -0.18]}>
+            <boxGeometry args={[0.08, 0.16, 0.06]} />
+            <meshStandardMaterial color="#18181b" roughness={0.3} metalness={0.7} />
+          </mesh>
+          <mesh {...mp} position={[0, 1.04, -0.18]}>
+            <boxGeometry args={[0.64, 0.36, 0.03]} />
+            <meshStandardMaterial color="#111827" roughness={0.25} metalness={0.4} />
+          </mesh>
+        </>
+      );
+      break;
+
+    case 'coffee_table':
+      content = (
+        <>
+          {/* Top */}
+          <mesh {...mp} position={[0, 0.41, 0]}>
+            <boxGeometry args={[1.08, 0.045, 0.62]} />
+            <meshStandardMaterial color={mainColor} roughness={0.45} />
+          </mesh>
+          {/* Lower shelf */}
+          <mesh position={[0, 0.16, 0]}>
+            <boxGeometry args={[0.96, 0.03, 0.50]} />
+            <meshStandardMaterial color={darkColor} roughness={0.65} />
+          </mesh>
+          {[[-0.48, -0.25], [0.48, -0.25], [-0.48, 0.25], [0.48, 0.25]].map(([lx, lz], i) => (
+            <mesh key={i} position={[lx, 0.20, lz]}>
+              <cylinderGeometry args={[0.028, 0.022, 0.40, 8]} />
+              <meshStandardMaterial color="#27272a" roughness={0.4} metalness={0.5} />
+            </mesh>
+          ))}
+        </>
+      );
+      break;
+
+    case 'toilet':
+      content = (
+        <>
+          {/* Base pedestal */}
+          <mesh {...mp} position={[0, 0.18, 0.06]}>
+            <cylinderGeometry args={[0.16, 0.14, 0.36, 14]} />
+            <meshStandardMaterial color={mainColor} roughness={0.18} metalness={0.05} />
+          </mesh>
+          {/* Bowl */}
+          <mesh {...mp} position={[0, 0.39, 0.08]}>
+            <cylinderGeometry args={[0.20, 0.18, 0.08, 16]} />
+            <meshStandardMaterial color={mainColor} roughness={0.15} metalness={0.05} />
+          </mesh>
+          {/* Cistern tank */}
+          <mesh {...mp} position={[0, 0.56, -0.22]}>
+            <boxGeometry args={[0.42, 0.42, 0.19]} />
+            <meshStandardMaterial color={mainColor} roughness={0.18} metalness={0.05} />
+          </mesh>
+          {/* Chrome flush button */}
+          <mesh position={[0, 0.78, -0.22]}>
+            <cylinderGeometry args={[0.025, 0.025, 0.02, 10]} />
+            <meshStandardMaterial color={metalColor} metalness={0.85} roughness={0.2} />
+          </mesh>
+        </>
+      );
+      break;
+
+    case 'sink':
+      content = (
+        <>
+          {/* Vanity cabinet */}
+          <mesh {...mp} position={[0, 0.40, 0]}>
+            <boxGeometry args={[0.72, 0.80, 0.48]} />
+            <meshStandardMaterial color={darkColor} roughness={0.65} />
+          </mesh>
+          {/* Counter slab */}
+          <mesh {...mp} position={[0, 0.82, 0.01]}>
+            <boxGeometry args={[0.75, 0.04, 0.52]} />
+            <meshStandardMaterial color={mainColor} roughness={0.2} metalness={0.05} />
+          </mesh>
+          {/* Porcelain basin */}
+          <mesh position={[0, 0.85, 0.04]}>
+            <boxGeometry args={[0.46, 0.04, 0.34]} />
+            <meshStandardMaterial color="#f8fafc" roughness={0.12} />
+          </mesh>
+          {/* Mixer faucet */}
+          <mesh position={[0, 0.92, -0.16]}>
+            <cylinderGeometry args={[0.02, 0.02, 0.16, 10]} />
+            <meshStandardMaterial color={metalColor} metalness={0.9} roughness={0.15} />
+          </mesh>
+          <mesh position={[0, 0.99, -0.10]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[0.014, 0.014, 0.12, 8]} />
+            <meshStandardMaterial color={metalColor} metalness={0.9} roughness={0.15} />
+          </mesh>
+        </>
+      );
+      break;
+
+    case 'shower':
+      content = (
+        <>
+          {/* Curb tray */}
+          <mesh {...mp} position={[0, 0.05, 0]}>
+            <boxGeometry args={[0.98, 0.10, 0.98]} />
+            <meshStandardMaterial color={mainColor} roughness={0.35} />
+          </mesh>
+          {/* Chrome floor drain */}
+          <mesh position={[0, 0.105, 0]}>
+            <cylinderGeometry args={[0.06, 0.06, 0.01, 12]} />
+            <meshStandardMaterial color={metalColor} metalness={0.85} roughness={0.25} />
+          </mesh>
+          {/* Tempered glass partition panels */}
+          <mesh position={[0, 1.05, 0.47]}>
+            <boxGeometry args={[0.96, 1.90, 0.02]} />
+            <meshStandardMaterial color="#bae6fd" transparent opacity={0.28} roughness={0.1} metalness={0.1} />
+          </mesh>
+          <mesh position={[0.47, 1.05, 0]}>
+            <boxGeometry args={[0.02, 1.90, 0.96]} />
+            <meshStandardMaterial color="#bae6fd" transparent opacity={0.28} roughness={0.1} metalness={0.1} />
+          </mesh>
+          {/* Riser pipe & overhead shower head */}
+          <mesh position={[0, 1.15, -0.42]}>
+            <cylinderGeometry args={[0.018, 0.018, 2.0, 10]} />
+            <meshStandardMaterial color={metalColor} metalness={0.9} roughness={0.2} />
+          </mesh>
+          <mesh position={[0, 2.08, -0.26]}>
+            <cylinderGeometry args={[0.10, 0.08, 0.03, 14]} />
+            <meshStandardMaterial color={metalColor} metalness={0.9} roughness={0.2} />
+          </mesh>
+        </>
+      );
+      break;
+
+    case 'l_sofa':
+      content = (
+        <>
+          <mesh {...mp} position={[0, 0.21, -0.38]}><boxGeometry args={[2.25, 0.30, 0.82]} /><meshStandardMaterial color={mainColor} roughness={0.88} /></mesh>
+          <mesh {...mp} position={[-0.70, 0.21, 0.40]}><boxGeometry args={[0.86, 0.30, 0.86]} /><meshStandardMaterial color={mainColor} roughness={0.88} /></mesh>
+          <mesh {...mp} position={[0, 0.56, -0.74]}><boxGeometry args={[2.25, 0.44, 0.16]} /><meshStandardMaterial color={darkColor} roughness={0.85} /></mesh>
+          <mesh {...mp} position={[-1.06, 0.52, -0.02]}><boxGeometry args={[0.16, 0.44, 1.56]} /><meshStandardMaterial color={darkColor} roughness={0.85} /></mesh>
+          <mesh {...mp} position={[1.06, 0.44, -0.38]}><boxGeometry args={[0.16, 0.44, 0.84]} /><meshStandardMaterial color={mainColor} roughness={0.85} /></mesh>
+        </>
+      );
+      break;
+
+    case 'armchair':
+      content = (
+        <>
+          <mesh {...mp} position={[0, 0.22, 0.04]}><boxGeometry args={[0.62, 0.28, 0.62]} /><meshStandardMaterial color={mainColor} roughness={0.88} /></mesh>
+          <mesh {...mp} position={[0, 0.55, -0.30]}><boxGeometry args={[0.76, 0.42, 0.14]} /><meshStandardMaterial color={darkColor} roughness={0.85} /></mesh>
+          <mesh {...mp} position={[-0.34, 0.41, 0]}><boxGeometry args={[0.12, 0.38, 0.72]} /><meshStandardMaterial color={mainColor} roughness={0.85} /></mesh>
+          <mesh {...mp} position={[0.34, 0.41, 0]}><boxGeometry args={[0.12, 0.38, 0.72]} /><meshStandardMaterial color={mainColor} roughness={0.85} /></mesh>
+        </>
+      );
+      break;
+
+    case 'tv_console':
+      content = (
+        <>
+          <mesh {...mp} position={[0, 0.27, 0.02]}><boxGeometry args={[1.75, 0.42, 0.42]} /><meshStandardMaterial color={darkColor} roughness={0.65} /></mesh>
+          <mesh {...mp} position={[0, 0.49, 0.02]}><boxGeometry args={[1.78, 0.03, 0.44]} /><meshStandardMaterial color={mainColor} roughness={0.5} /></mesh>
+          <mesh position={[0, 0.58, -0.04]}><boxGeometry args={[0.12, 0.18, 0.08]} /><meshStandardMaterial color={metalColor} metalness={0.7} roughness={0.3} /></mesh>
+          <mesh {...mp} position={[0, 1.02, -0.04]}><boxGeometry args={[1.36, 0.76, 0.04]} /><meshStandardMaterial color="#111827" roughness={0.2} metalness={0.45} /></mesh>
+        </>
+      );
+      break;
+
+    case 'bookshelf':
+      content = (
+        <>
+          <mesh {...mp} position={[-0.66, 0.94, 0]}><boxGeometry args={[0.04, 1.88, 0.34]} /><meshStandardMaterial color={darkColor} roughness={0.7} /></mesh>
+          <mesh {...mp} position={[0.66, 0.94, 0]}><boxGeometry args={[0.04, 1.88, 0.34]} /><meshStandardMaterial color={darkColor} roughness={0.7} /></mesh>
+          <mesh position={[0, 0.94, -0.15]}><boxGeometry args={[1.36, 1.88, 0.03]} /><meshStandardMaterial color={darkColor} roughness={0.7} /></mesh>
+          {[0.10, 0.52, 0.94, 1.36, 1.84].map((sy, i) => (
+            <mesh key={i} {...mp} position={[0, sy, 0]}>
+              <boxGeometry args={[1.32, 0.035, 0.32]} />
+              <meshStandardMaterial color={mainColor} roughness={0.65} />
+            </mesh>
+          ))}
+        </>
+      );
+      break;
+
+    case 'rug':
+      content = (
+        <>
+          <mesh receiveShadow onClick={clickHandler} position={[0, 0.01, 0]}>
+            <boxGeometry args={[2.34, 0.015, 1.54]} />
+            <meshStandardMaterial color={mainColor} roughness={0.96} />
+          </mesh>
+          <mesh receiveShadow onClick={clickHandler} position={[0, 0.012, 0]}>
+            <boxGeometry args={[2.14, 0.018, 1.34]} />
+            <meshStandardMaterial color={lightColor} roughness={0.96} />
+          </mesh>
+        </>
+      );
+      break;
+
+    case 'king_bed':
+      content = (
+        <>
+          <mesh {...mp} position={[0, 0.16, 0]}><boxGeometry args={[1.98, 0.24, 2.08]} /><meshStandardMaterial color={darkColor} roughness={0.9} /></mesh>
+          <mesh {...mp} position={[0, 0.38, 0.02]}><boxGeometry args={[1.90, 0.22, 1.98]} /><meshStandardMaterial color={lightColor} roughness={0.95} /></mesh>
+          <mesh {...mp} position={[0, 0.47, 0.28]}><boxGeometry args={[1.92, 0.14, 1.38]} /><meshStandardMaterial color={mainColor} roughness={0.85} /></mesh>
+          <mesh {...mp} position={[0, 0.55, -1.00]}><boxGeometry args={[2.04, 1.05, 0.10]} /><meshStandardMaterial color={darkColor} roughness={0.8} /></mesh>
+          {[-0.48, 0.48].map((px, i) => (
+            <mesh key={i} position={[px, 0.54, -0.72]}>
+              <boxGeometry args={[0.75, 0.12, 0.42]} />
+              <meshStandardMaterial color={lightColor} roughness={0.95} />
+            </mesh>
+          ))}
+        </>
+      );
+      break;
+
+    case 'nightstand':
+      content = (
+        <>
+          <mesh {...mp} position={[0, 0.26, 0]}><boxGeometry args={[0.46, 0.48, 0.42]} /><meshStandardMaterial color={darkColor} roughness={0.7} /></mesh>
+          <mesh {...mp} position={[0, 0.51, 0]}><boxGeometry args={[0.48, 0.03, 0.44]} /><meshStandardMaterial color={mainColor} roughness={0.6} /></mesh>
+          <mesh position={[0, 0.36, 0.22]}><boxGeometry args={[0.06, 0.04, 0.04]} /><meshStandardMaterial color={metalColor} metalness={0.7} roughness={0.25} /></mesh>
+          <mesh position={[0, 0.61, 0]}><cylinderGeometry args={[0.04, 0.05, 0.18, 10]} /><meshStandardMaterial color={metalColor} metalness={0.7} roughness={0.25} /></mesh>
+          <mesh position={[0, 0.76, 0]}><cylinderGeometry args={[0.09, 0.14, 0.18, 12]} /><meshStandardMaterial color="#fef3c7" roughness={0.6} /></mesh>
+        </>
+      );
+      break;
+
+    case 'dresser':
+      content = (
+        <>
+          <mesh {...mp} position={[0, 0.44, 0]}><boxGeometry args={[1.26, 0.84, 0.46]} /><meshStandardMaterial color={darkColor} roughness={0.7} /></mesh>
+          <mesh {...mp} position={[0, 0.88, 0]}><boxGeometry args={[1.30, 0.04, 0.48]} /><meshStandardMaterial color={mainColor} roughness={0.55} /></mesh>
+          {[0.22, 0.46, 0.70].map((dy, i) => (
+            <group key={i}>
+              <mesh position={[0, dy, 0.24]}><boxGeometry args={[1.16, 0.18, 0.02]} /><meshStandardMaterial color={lightColor} roughness={0.65} /></mesh>
+              <mesh position={[0, dy, 0.26]}><boxGeometry args={[0.18, 0.025, 0.03]} /><meshStandardMaterial color={metalColor} metalness={0.7} roughness={0.25} /></mesh>
+            </group>
+          ))}
+        </>
+      );
+      break;
+
+    case 'dining_round':
+      content = (
+        <>
+          <mesh {...mp} position={[0, 0.75, 0]}><cylinderGeometry args={[0.58, 0.58, 0.05, 20]} /><meshStandardMaterial color={mainColor} roughness={0.5} /></mesh>
+          <mesh {...mp} position={[0, 0.38, 0]}><cylinderGeometry args={[0.07, 0.07, 0.70, 12]} /><meshStandardMaterial color={darkColor} roughness={0.7} /></mesh>
+          <mesh position={[0, 0.02, 0]}><cylinderGeometry args={[0.30, 0.32, 0.04, 16]} /><meshStandardMaterial color={darkColor} roughness={0.7} /></mesh>
+          {[0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2].map((a, i) => (
+            <mesh key={i} position={[Math.cos(a) * 0.56, 0.44, Math.sin(a) * 0.56]} rotation={[0, -a, 0]}>
+              <boxGeometry args={[0.36, 0.06, 0.36]} />
+              <meshStandardMaterial color={darkColor} roughness={0.75} />
+            </mesh>
+          ))}
+        </>
+      );
+      break;
+
+    case 'kitchen_island':
+      content = (
+        <>
+          <mesh {...mp} position={[0, 0.43, -0.06]}><boxGeometry args={[2.05, 0.86, 0.74]} /><meshStandardMaterial color={mainColor} roughness={0.7} /></mesh>
+          <mesh {...mp} position={[0, 0.89, 0.01]}><boxGeometry args={[2.18, 0.05, 0.98]} /><meshStandardMaterial color={lightColor} roughness={0.22} /></mesh>
+          {[-0.52, 0.52].map((sx, i) => (
+            <group key={i} position={[sx, 0, 0.36]}>
+              <mesh position={[0, 0.65, 0]}><cylinderGeometry args={[0.17, 0.17, 0.05, 14]} /><meshStandardMaterial color={darkColor} roughness={0.7} /></mesh>
+              <mesh position={[0, 0.32, 0]}><cylinderGeometry args={[0.03, 0.03, 0.63, 10]} /><meshStandardMaterial color={metalColor} metalness={0.8} roughness={0.25} /></mesh>
+            </group>
+          ))}
+        </>
+      );
+      break;
+
+    case 'fridge':
+      content = (
+        <>
+          <mesh {...mp} position={[0, 0.92, -0.02]}><boxGeometry args={[0.82, 1.82, 0.72]} /><meshStandardMaterial color={mainColor} roughness={0.35} metalness={0.25} /></mesh>
+          <mesh {...mp} position={[-0.20, 1.24, 0.35]}><boxGeometry args={[0.39, 1.15, 0.04]} /><meshStandardMaterial color={lightColor} roughness={0.25} metalness={0.2} /></mesh>
+          <mesh {...mp} position={[0.20, 1.24, 0.35]}><boxGeometry args={[0.39, 1.15, 0.04]} /><meshStandardMaterial color={lightColor} roughness={0.25} metalness={0.2} /></mesh>
+          <mesh position={[0, 0.32, 0.35]}><boxGeometry args={[0.80, 0.58, 0.04]} /><meshStandardMaterial color={darkColor} roughness={0.3} metalness={0.2} /></mesh>
+          {[-0.05, 0.05].map((hx, i) => (
+            <mesh key={i} position={[hx, 1.24, 0.39]}><boxGeometry args={[0.025, 0.48, 0.04]} /><meshStandardMaterial color={metalColor} metalness={0.85} roughness={0.2} /></mesh>
+          ))}
+        </>
+      );
+      break;
+
+    case 'stove':
+      content = (
+        <>
+          <mesh {...mp} position={[0, 0.43, 0]}><boxGeometry args={[0.76, 0.86, 0.64]} /><meshStandardMaterial color={mainColor} roughness={0.35} metalness={0.3} /></mesh>
+          <mesh position={[0, 0.98, -0.29]}><boxGeometry args={[0.76, 0.24, 0.06]} /><meshStandardMaterial color={darkColor} roughness={0.4} metalness={0.4} /></mesh>
+          <mesh position={[0, 0.40, 0.33]}><boxGeometry args={[0.60, 0.38, 0.03]} /><meshStandardMaterial color="#18181b" roughness={0.2} metalness={0.6} /></mesh>
+          {[[-0.18, -0.14], [0.18, -0.14], [-0.18, 0.14], [0.18, 0.14]].map(([bx, bz], i) => (
+            <mesh key={i} position={[bx, 0.87, bz]}>
+              <cylinderGeometry args={[0.09, 0.09, 0.02, 12]} />
+              <meshStandardMaterial color="#18181b" roughness={0.4} metalness={0.6} />
+            </mesh>
+          ))}
+        </>
+      );
+      break;
+
+    case 'double_vanity':
+      content = (
+        <>
+          <mesh {...mp} position={[0, 0.40, 0]}><boxGeometry args={[1.36, 0.80, 0.50]} /><meshStandardMaterial color={darkColor} roughness={0.65} /></mesh>
+          <mesh {...mp} position={[0, 0.82, 0.01]}><boxGeometry args={[1.39, 0.04, 0.54]} /><meshStandardMaterial color={mainColor} roughness={0.2} /></mesh>
+          {[-0.35, 0.35].map((vx, i) => (
+            <group key={i} position={[vx, 0, 0]}>
+              <mesh position={[0, 0.85, 0.04]}><boxGeometry args={[0.46, 0.04, 0.34]} /><meshStandardMaterial color="#f8fafc" roughness={0.12} /></mesh>
+              <mesh position={[0, 0.92, -0.16]}><cylinderGeometry args={[0.02, 0.02, 0.16, 10]} /><meshStandardMaterial color={metalColor} metalness={0.9} roughness={0.15} /></mesh>
+            </group>
+          ))}
+        </>
+      );
+      break;
+
+    case 'bathtub':
+      content = (
+        <>
+          <mesh {...mp} position={[0, 0.28, 0]}><boxGeometry args={[1.66, 0.54, 0.76]} /><meshStandardMaterial color="#f8fafc" roughness={0.15} /></mesh>
+          <mesh position={[0, 0.54, 0]}><boxGeometry args={[1.42, 0.06, 0.56]} /><meshStandardMaterial color="#bae6fd" roughness={0.1} transparent opacity={0.5} /></mesh>
+          <mesh position={[-0.72, 0.38, -0.28]}><cylinderGeometry args={[0.025, 0.025, 0.72, 10]} /><meshStandardMaterial color={metalColor} metalness={0.9} roughness={0.2} /></mesh>
+        </>
+      );
+      break;
+
+    case 'washer_dryer':
+      content = (
+        <>
+          {[-0.33, 0.33].map((wx, i) => (
+            <group key={i} position={[wx, 0, 0]}>
+              <mesh {...mp} position={[0, 0.44, 0]}><boxGeometry args={[0.62, 0.86, 0.62]} /><meshStandardMaterial color="#e2e8f0" roughness={0.3} /></mesh>
+              <mesh position={[0, 0.42, 0.31]} rotation={[Math.PI / 2, 0, 0]}>
+                <cylinderGeometry args={[0.20, 0.20, 0.04, 16]} />
+                <meshStandardMaterial color="#1e293b" roughness={0.2} metalness={0.5} />
+              </mesh>
+            </group>
+          ))}
+        </>
+      );
+      break;
+
+    case 'indoor_plant':
+      content = (
+        <>
+          <mesh {...mp} position={[0, 0.18, 0]}><cylinderGeometry args={[0.20, 0.15, 0.36, 14]} /><meshStandardMaterial color="#b45309" roughness={0.8} /></mesh>
+          <mesh position={[0, 0.62, 0]}><cylinderGeometry args={[0.03, 0.04, 0.65, 8]} /><meshStandardMaterial color={darkColor} roughness={0.8} /></mesh>
+          <mesh {...mp} position={[0, 1.05, 0]}><sphereGeometry args={[0.24, 12, 10]} /><meshStandardMaterial color="#3f7d4d" roughness={0.75} /></mesh>
+          <mesh position={[0.12, 0.88, 0.08]}><sphereGeometry args={[0.18, 10, 8]} /><meshStandardMaterial color="#3f7d4d" roughness={0.75} /></mesh>
+        </>
+      );
+      break;
+
+    case 'piano':
+      content = (
+        <>
+          <mesh {...mp} position={[0, 0.59, -0.10]}><boxGeometry args={[1.46, 1.18, 0.38]} /><meshStandardMaterial color="#1f1b1a" roughness={0.25} metalness={0.15} /></mesh>
+          <mesh {...mp} position={[0, 0.74, 0.14]}><boxGeometry args={[1.46, 0.12, 0.32]} /><meshStandardMaterial color="#1f1b1a" roughness={0.25} metalness={0.15} /></mesh>
+          <mesh position={[0, 0.80, 0.16]}><boxGeometry args={[1.36, 0.03, 0.20]} /><meshStandardMaterial color="#f8fafc" roughness={0.3} /></mesh>
+          <mesh {...mp} position={[0, 0.24, 0.52]}><boxGeometry args={[0.84, 0.45, 0.34]} /><meshStandardMaterial color="#1f1b1a" roughness={0.3} /></mesh>
+        </>
+      );
+      break;
+
+    case 'patio_lounger':
+      content = (
+        <>
+          <mesh {...mp} position={[0, 0.28, 0.26]}><boxGeometry args={[0.76, 0.08, 1.32]} /><meshStandardMaterial color={darkColor} roughness={0.75} /></mesh>
+          <mesh position={[0, 0.35, 0.26]}><boxGeometry args={[0.72, 0.07, 1.28]} /><meshStandardMaterial color={lightColor} roughness={0.92} /></mesh>
+          <mesh {...mp} position={[0, 0.48, -0.58]}><boxGeometry args={[0.76, 0.08, 0.62]} /><meshStandardMaterial color={mainColor} roughness={0.8} /></mesh>
+        </>
+      );
+      break;
+
     case 'kitchen_counter':
     default:
       content = (
@@ -1152,6 +1811,82 @@ function Stair3D({ stair, floorHeight, isSelected, isOverlapping, onClick }) {
         steps.push(
           <mesh key={`f2-${i}`} position={[f2OffsetX, h/2, landingCenterZ - l/2 - t2/2 - i * t2]}>
             <boxGeometry args={[w, h, t2]} />
+            <meshStandardMaterial {...stairMaterialProps} />
+          </mesh>
+        );
+      }
+    } else if (type === 'winder') {
+      const f1Run = d / 2;
+      const f2Run = d / 2;
+      const dir = turnDirection === 'left' ? -1 : 1;
+      const N1 = Math.max(2, Math.floor((N - 3) / 2));
+      const Nw = 3;
+      const N2 = Math.max(2, N - N1 - Nw);
+      const t1 = f1Run / N1;
+      const t2 = f2Run / N2;
+
+      for (let i = 0; i < N1; i++) {
+        const h = (i + 1) * riser;
+        steps.push(
+          <mesh key={`f1-${i}`} position={[0, h / 2, -f1Run / 2 + t1 / 2 + i * t1]}>
+            <boxGeometry args={[w, h, t1]} />
+            <meshStandardMaterial {...stairMaterialProps} />
+          </mesh>
+        );
+      }
+
+      const pivotX = dir * (w / 2);
+      const pivotZ = f1Run / 2;
+      steps.push(
+        <mesh key="winder-post" position={[pivotX, (floorHeight + 0.05) / 2, pivotZ]}>
+          <cylinderGeometry args={[0.06, 0.06, floorHeight + 0.05, 10]} />
+          <meshStandardMaterial {...stairMaterialProps} />
+        </mesh>
+      );
+      for (let k = 0; k < Nw; k++) {
+        const h = (N1 + k + 1) * riser;
+        const frac = (k + 0.5) / Nw;
+        const angle = frac * (Math.PI / 2);
+        const rMid = w * 0.52;
+        const sx = pivotX - dir * Math.cos(angle) * rMid;
+        const sz = pivotZ + Math.sin(angle) * rMid;
+        steps.push(
+          <mesh key={`wd-${k}`} position={[sx, h / 2, sz]} rotation={[0, dir * angle, 0]}>
+            <boxGeometry args={[w * 0.90, h, w * 0.34]} />
+            <meshStandardMaterial {...stairMaterialProps} />
+          </mesh>
+        );
+      }
+
+      const f2Z = f1Run / 2 + w / 2;
+      for (let i = 0; i < N2; i++) {
+        const h = (N1 + Nw + i + 1) * riser;
+        const cx = (dir * w / 2) + (dir * t2 / 2) + (dir * i * t2);
+        steps.push(
+          <mesh key={`f2-${i}`} position={[cx, h / 2, f2Z]}>
+            <boxGeometry args={[t2, h, w]} />
+            <meshStandardMaterial {...stairMaterialProps} />
+          </mesh>
+        );
+      }
+    } else if (type === 'spiral') {
+      const R = getSpiralRadius(stair);
+      const dirSign = turnDirection === 'left' ? -1 : 1;
+      const chord = (2 * Math.PI * R * 0.52) / Math.max(8, N) * 1.25;
+      steps.push(
+        <mesh key="spiral-pole" position={[0, (floorHeight + 0.06) / 2, 0]}>
+          <cylinderGeometry args={[0.09, 0.09, floorHeight + 0.06, 14]} />
+          <meshStandardMaterial color={isOverlapping ? '#ef4444' : '#334155'} metalness={0.7} roughness={0.35} />
+        </mesh>
+      );
+      for (let i = 0; i < N; i++) {
+        const hTop = (i + 1) * riser;
+        const theta = dirSign * (i / N) * Math.PI * 1.75;
+        const cx = Math.cos(theta) * R * 0.52;
+        const cz = Math.sin(theta) * R * 0.52;
+        steps.push(
+          <mesh key={`sp-${i}`} position={[cx, hTop - 0.03, cz]} rotation={[0, -theta, 0]}>
+            <boxGeometry args={[R * 0.88, 0.06, chord]} />
             <meshStandardMaterial {...stairMaterialProps} />
           </mesh>
         );
@@ -1520,6 +2255,163 @@ function CameraFocusHelper({ triggerRef, activeFloorWalls, activeBaseY }) {
   return null;
 }
 
+/**
+ * Exposes synchronous WebGL PNG capture by rendering once immediately before readback.
+ */
+function SnapshotHelper({ snapshotRef }) {
+  const { gl, scene, camera } = useThree();
+  useEffect(() => {
+    if (!snapshotRef) return undefined;
+    snapshotRef.current = () => {
+      gl.render(scene, camera);
+      return gl.domElement.toDataURL('image/png');
+    };
+    return () => {
+      snapshotRef.current = null;
+    };
+  }, [gl, scene, camera, snapshotRef]);
+  return null;
+}
+
+/**
+ * First-person eye-level walkthrough camera controller (`WASD`/Arrows + Drag Look).
+ */
+function WalkthroughControls({
+  active,
+  activeFloorLoops = [],
+  activeWalls = [],
+  activeBaseY = 0,
+  onEyeHeightChange,
+}) {
+  const { camera, gl } = useThree();
+  const keysRef = useRef(new Set());
+  const lookRef = useRef({ yaw: 0, pitch: -0.04, eyeOffset: 1.65 });
+  const dragRef = useRef(null);
+  const wasActiveRef = useRef(false);
+
+  useEffect(() => {
+    if (!active) {
+      wasActiveRef.current = false;
+      keysRef.current.clear();
+      dragRef.current = null;
+      return undefined;
+    }
+
+    if (!wasActiveRef.current) {
+      wasActiveRef.current = true;
+      let sx = 0;
+      let sz = 4;
+      let yaw = 0;
+      if (activeFloorLoops.length > 0) {
+        const largest = [...activeFloorLoops].sort((a, b) => (b.area || 0) - (a.area || 0))[0];
+        if (largest?.bounds) {
+          sx = largest.bounds.centerX;
+          sz = largest.bounds.centerY;
+        }
+      } else if (activeWalls.length > 0) {
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+        for (const w of activeWalls) {
+          minX = Math.min(minX, w.start.x, w.end.x);
+          maxX = Math.max(maxX, w.start.x, w.end.x);
+          minZ = Math.min(minZ, w.start.y, w.end.y);
+          maxZ = Math.max(maxZ, w.start.y, w.end.y);
+        }
+        sx = (minX + maxX) / 2;
+        sz = (minZ + maxZ) / 2 + 4.5;
+      }
+      lookRef.current = { yaw, pitch: -0.04, eyeOffset: 1.65 };
+      camera.position.set(sx, activeBaseY + 1.65, sz);
+      camera.rotation.order = 'YXZ';
+      camera.rotation.set(-0.04, yaw, 0);
+      onEyeHeightChange?.(1.65);
+    }
+
+    const dom = gl.domElement;
+    const onPointerDown = (e) => {
+      dragRef.current = {
+        x: e.clientX,
+        y: e.clientY,
+        yaw: lookRef.current.yaw,
+        pitch: lookRef.current.pitch,
+      };
+    };
+    const onPointerMove = (e) => {
+      if (!dragRef.current) return;
+      const dx = e.clientX - dragRef.current.x;
+      const dy = e.clientY - dragRef.current.y;
+      const nextYaw = dragRef.current.yaw - dx * 0.0045;
+      const nextPitch = Math.max(-1.25, Math.min(1.25, dragRef.current.pitch - dy * 0.0045));
+      lookRef.current.yaw = nextYaw;
+      lookRef.current.pitch = nextPitch;
+      camera.rotation.order = 'YXZ';
+      camera.rotation.set(nextPitch, nextYaw, 0);
+    };
+    const onPointerUp = () => {
+      dragRef.current = null;
+    };
+    const onKeyDown = (e) => {
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      keysRef.current.add(e.key.toLowerCase());
+    };
+    const onKeyUp = (e) => {
+      keysRef.current.delete(e.key.toLowerCase());
+    };
+
+    dom.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      dom.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [active, activeFloorLoops, activeWalls, activeBaseY, camera, gl, onEyeHeightChange]);
+
+  useFrame((_, delta) => {
+    if (!active) return;
+    const keys = keysRef.current;
+    if (keys.size === 0) return;
+
+    const dt = Math.min(delta, 0.05);
+    const speed = keys.has('shift') ? 5.2 : 2.6;
+    const yaw = lookRef.current.yaw;
+    const fwdX = -Math.sin(yaw);
+    const fwdZ = -Math.cos(yaw);
+    const rightX = Math.cos(yaw);
+    const rightZ = -Math.sin(yaw);
+
+    let mx = 0;
+    let mz = 0;
+    if (keys.has('w') || keys.has('arrowup')) { mx += fwdX; mz += fwdZ; }
+    if (keys.has('s') || keys.has('arrowdown')) { mx -= fwdX; mz -= fwdZ; }
+    if (keys.has('d') || keys.has('arrowright')) { mx += rightX; mz += rightZ; }
+    if (keys.has('a') || keys.has('arrowleft')) { mx -= rightX; mz -= rightZ; }
+
+    const mag = Math.hypot(mx, mz);
+    if (mag > 0) {
+      camera.position.x += (mx / mag) * speed * dt;
+      camera.position.z += (mz / mag) * speed * dt;
+    }
+
+    let dy = 0;
+    if (keys.has('e')) dy += 1.6 * dt;
+    if (keys.has('q')) dy -= 1.6 * dt;
+    if (dy !== 0) {
+      const nextEye = Math.max(0.75, Math.min(9.0, lookRef.current.eyeOffset + dy));
+      lookRef.current.eyeOffset = nextEye;
+      camera.position.y = activeBaseY + nextEye;
+      onEyeHeightChange?.(nextEye);
+    }
+  });
+
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // View3D — top-level 3D scene
 // ---------------------------------------------------------------------------
@@ -1563,7 +2455,13 @@ export default function View3D({
   onFurnRotateStart,
   onSetFurnitureRotation,
   onCommitFurnitureRotation,
+  snapshotRef = null,
+  onTakeSnapshot = null,
+  walkMode = false,
+  onWalkModeChange = null,
+  theme = 'dark',
 }) {
+  const isLight = theme === 'light';
   // Merge with defaults for backward compatibility
   const globalMaterials = { ...GLOBAL_DEFAULTS, ...materialsProp };
 
@@ -1571,7 +2469,24 @@ export default function View3D({
   // 3D Viewing Controls — display-only state, never written to design JSON.
   // ---------------------------------------------------------------------------
   const [viewMode, setViewMode] = useState('normal'); // 'normal' | 'xray' | 'hidden'
+  const [localWalkMode, setLocalWalkMode] = useState(false);
+  const [walkEyeHeight, setWalkEyeHeight] = useState(1.65);
+  const [sunOpen, setSunOpen] = useState(false);
+  const [sunConfig, setSunConfig] = useState(DEFAULT_SUN_CONFIG);
   const focusTriggerRef = useRef(null);
+  const localSnapshotRef = useRef(null);
+  const effectiveSnapshotRef = snapshotRef || localSnapshotRef;
+
+  const isWalkActive = onWalkModeChange ? walkMode : localWalkMode;
+  const setWalkActive = useCallback((nextVal) => {
+    if (onWalkModeChange) onWalkModeChange(nextVal);
+    else setLocalWalkMode(nextVal);
+  }, [onWalkModeChange]);
+
+  const sunLighting = useMemo(
+    () => computeSunLighting({ ...sunConfig, theme }),
+    [sunConfig, theme]
+  );
 
   // Determine which floor index is active (for isAboveActive / activeBaseY)
   const activeFloorIdx = allFloors.findIndex((f) => f.id === activeFloorId);
@@ -1725,53 +2640,219 @@ export default function View3D({
   return (
     <div style={{ width: '100%', height: '100%', position: 'relative' }}>
 
-      {/* ---- 3D Viewing Controls overlay (Floating CAD Glass Pill) ---- */}
-      <div className="view3d-overlay glass">
+      {/* ---- 3D Viewing Controls overlay (Atelier CAD Pill) ---- */}
+      <div className="view3d-overlay">
         {/* Segmented 3D Mode Switch */}
         <div className="view3d-seg-control" role="toolbar" aria-label="3D View Mode">
           <button
+            type="button"
             className={`view3d-seg-btn${viewMode === 'normal' ? ' active' : ''}`}
             onClick={() => setViewMode('normal')}
             title="Normal View — opaque surfaces & roofs"
           >
-            Normal
+            <Eye size={12} aria-hidden="true" />
+            <span>Shaded</span>
           </button>
           <button
+            type="button"
             className={`view3d-seg-btn${viewMode === 'xray' ? ' active' : ''}`}
             onClick={() => setViewMode('xray')}
             title="X-Ray — translucent walls, exposed interior"
           >
-            X-Ray
+            <Scan size={12} aria-hidden="true" />
+            <span>X-Ray</span>
           </button>
           <button
+            type="button"
             className={`view3d-seg-btn${viewMode === 'wireframe' ? ' active' : ''}`}
             onClick={() => setViewMode('wireframe')}
             title="Wireframe — structural outlines"
           >
-            Wireframe
+            <Grid3x3 size={12} aria-hidden="true" />
+            <span>Wire</span>
           </button>
         </div>
 
         <div className="view3d-divider" />
 
-        {/* Floating Camera Reset */}
+        {/* Floating Camera Reset, Walk, Sun & Snapshot */}
         <div className="view3d-camera-group">
           <button
+            type="button"
             className="view3d-tool-btn"
-            onClick={() => focusTriggerRef.current?.('orbit')}
+            onClick={() => {
+              if (isWalkActive) setWalkActive(false);
+              focusTriggerRef.current?.('orbit');
+            }}
             title="Reset Orbit — perspective framing of active floor"
           >
-            Reset Orbit
+            <RotateCcw size={12} aria-hidden="true" />
+            <span>Orbit</span>
           </button>
           <button
+            type="button"
             className="view3d-tool-btn"
-            onClick={() => focusTriggerRef.current?.('top')}
+            onClick={() => {
+              if (isWalkActive) setWalkActive(false);
+              focusTriggerRef.current?.('top');
+            }}
             title="Top-Down — look directly down from above"
           >
-            Top-Down
+            <ArrowDownToLine size={12} aria-hidden="true" />
+            <span>Top</span>
+          </button>
+          <button
+            type="button"
+            className={`view3d-tool-btn${isWalkActive ? ' active' : ''}`}
+            onClick={() => setWalkActive(!isWalkActive)}
+            aria-pressed={isWalkActive}
+            title="First-Person Walkthrough (WASD + Drag Look)"
+          >
+            <Footprints size={12} aria-hidden="true" />
+            <span>Walk</span>
+          </button>
+          <button
+            type="button"
+            className={`view3d-tool-btn${(sunOpen || sunConfig.enabled) ? ' active' : ''}`}
+            onClick={() => setSunOpen((prev) => !prev)}
+            aria-expanded={sunOpen}
+            title="Solar Time-of-Day & Shadow Study"
+          >
+            <Sun size={12} aria-hidden="true" />
+            <span>Sun</span>
+          </button>
+          <button
+            type="button"
+            className="view3d-tool-btn"
+            onClick={() => {
+              if (onTakeSnapshot) {
+                onTakeSnapshot();
+              } else {
+                const url = effectiveSnapshotRef.current?.();
+                if (url) {
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = 'envisioner-3d-snapshot.png';
+                  a.click();
+                }
+              }
+            }}
+            title="Download 3D Viewport Snapshot (.PNG)"
+            aria-label="Download 3D Snapshot PNG"
+          >
+            <Camera size={12} aria-hidden="true" />
+            <span>Snap</span>
           </button>
         </div>
       </div>
+
+      {/* Collapsible Sun Time-of-Day & Azimuth Popover */}
+      {sunOpen && (
+        <div className="view3d-sun-popover" role="region" aria-label="Sun and shadow controls">
+          <div className="view3d-sun-head">
+            <span className="view3d-sun-title">
+              <Sun size={13} aria-hidden="true" />
+              <span>Solar &amp; Shadow Study</span>
+            </span>
+            <button
+              type="button"
+              className="view3d-sun-close"
+              onClick={() => setSunOpen(false)}
+              aria-label="Close solar controls"
+            >
+              <X size={13} />
+            </button>
+          </div>
+
+          <div className="view3d-sun-presets">
+            {SUN_PRESETS.map((preset) => {
+              const isPresetActive =
+                sunConfig.enabled &&
+                Math.abs(sunConfig.hour - preset.hour) < 0.3 &&
+                Math.abs(sunConfig.azimuthDeg - preset.azimuthDeg) < 10;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={`view3d-sun-chip${isPresetActive ? ' active' : ''}`}
+                  onClick={() =>
+                    setSunConfig({ enabled: true, hour: preset.hour, azimuthDeg: preset.azimuthDeg })
+                  }
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              className={`view3d-sun-chip${!sunConfig.enabled ? ' active' : ''}`}
+              onClick={() => setSunConfig(DEFAULT_SUN_CONFIG)}
+            >
+              Studio
+            </button>
+          </div>
+
+          <div className="view3d-sun-sliders">
+            <label className="view3d-sun-row">
+              <div className="view3d-sun-label">
+                <span>Time of Day</span>
+                <strong>{formatSolarTime(sunConfig.hour)} · {sunLighting.elevationDeg}° elev</strong>
+              </div>
+              <input
+                type="range"
+                min="5.5"
+                max="21.5"
+                step="0.25"
+                value={sunConfig.hour}
+                onChange={(e) =>
+                  setSunConfig((prev) => ({ ...prev, enabled: true, hour: parseFloat(e.target.value) }))
+                }
+                className="form-slider"
+                style={{ '--range-pct': `${((sunConfig.hour - 5.5) / 16) * 100}%` }}
+              />
+            </label>
+
+            <label className="view3d-sun-row">
+              <div className="view3d-sun-label">
+                <span>Sun Azimuth</span>
+                <strong>{Math.round(sunConfig.azimuthDeg)}°</strong>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="360"
+                step="5"
+                value={sunConfig.azimuthDeg}
+                onChange={(e) =>
+                  setSunConfig((prev) => ({ ...prev, enabled: true, azimuthDeg: parseFloat(e.target.value) }))
+                }
+                className="form-slider"
+                style={{ '--range-pct': `${(sunConfig.azimuthDeg / 360) * 100}%` }}
+              />
+            </label>
+          </div>
+        </div>
+      )}
+
+      {/* First-Person Walkthrough HUD Bar */}
+      {isWalkActive && (
+        <div className="view3d-walk-hud" role="status">
+          <Footprints size={13} className="view3d-walk-icon" aria-hidden="true" />
+          <span className="view3d-walk-text">
+            <strong>WALK</strong> · Eye +{walkEyeHeight.toFixed(2)}m · <kbd>WASD</kbd> Move · Drag Look · <kbd>Q/E</kbd> Elev
+          </span>
+          <button
+            type="button"
+            className="view3d-walk-exit"
+            onClick={() => {
+              setWalkActive(false);
+              focusTriggerRef.current?.('orbit');
+            }}
+          >
+            Exit
+          </button>
+        </div>
+      )}
 
       <Canvas
         shadows
@@ -1779,16 +2860,39 @@ export default function View3D({
         dpr={Math.min(window.devicePixelRatio, 2)}
         performance={{ min: 1 }}
       >
-        <color attach="background" args={['#141518']} />
-        <ambientLight intensity={0.5} />
+        <SnapshotHelper snapshotRef={effectiveSnapshotRef} />
+        <color attach="background" args={[sunLighting.skyBg]} />
+        <hemisphereLight args={[sunLighting.hemiSkyColor, sunLighting.hemiGroundColor, sunLighting.hemiIntensity]} />
+        <ambientLight intensity={sunLighting.ambientIntensity} />
         <directionalLight
-          position={[10, 20, 10]} intensity={1} castShadow
-          shadow-mapSize-width={2048} shadow-mapSize-height={2048}
-          shadow-camera-far={50}
-          shadow-camera-left={-20} shadow-camera-right={20}
-          shadow-camera-top={20}  shadow-camera-bottom={-20}
+          position={sunLighting.sunPosition}
+          intensity={sunLighting.sunIntensity}
+          color={sunLighting.sunColor}
+          castShadow
+          shadow-mapSize-width={2048}
+          shadow-mapSize-height={2048}
+          shadow-camera-far={65}
+          shadow-camera-left={-24}
+          shadow-camera-right={24}
+          shadow-camera-top={24}
+          shadow-camera-bottom={-24}
         />
-        <Grid infiniteGrid fadeDistance={50} sectionColor="#2A2E37" cellColor="#1C1E24" sectionSize={1} cellSize={0.5} />
+        <Grid
+          infiniteGrid
+          fadeDistance={50}
+          sectionColor={isLight ? '#C9C6BC' : '#252B2E'}
+          cellColor={isLight ? '#DCDBD2' : '#181C1F'}
+          sectionSize={1}
+          cellSize={0.5}
+        />
+
+        <WalkthroughControls
+          active={isWalkActive}
+          activeFloorLoops={closedLoops}
+          activeWalls={activeWalls}
+          activeBaseY={activeBaseY}
+          onEyeHeightChange={setWalkEyeHeight}
+        />
 
         {/* Camera focus animation — must be inside Canvas to use useThree/useFrame */}
         <CameraFocusHelper
@@ -1889,7 +2993,7 @@ export default function View3D({
                 releases the mouse. The default enableDamping=true + dampingFactor=0.05
                 caused the camera to keep easing for ~2-3 s after release, which is
                 what appeared as "blurry for a while after stopping." */}
-        <OrbitControls makeDefault enableDamping={false} />
+        <OrbitControls enabled={!isWalkActive} makeDefault enableDamping={false} />
       </Canvas>
     </div>
   );

@@ -1,18 +1,24 @@
-import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from 'react';
+import { AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 import Header from './components/Header';
 import Toolbar from './components/Toolbar';
 import FloorBar from './components/FloorBar';
 import Sidebar from './components/Sidebar';
 import Canvas2D from './components/Canvas2D';
-import View3D from './components/View3D';
 import DebugPanel from './components/DebugPanel';
 import LandingPage from './components/LandingPage';
 import StatusBar from './components/StatusBar';
 import TemplateGuideDrawer from './components/TemplateGuideDrawer';
-import AiConvertModal from './components/AiConvertModal';
+import StudioDialog from './components/StudioDialog';
+
+const View3D = lazy(() => import('./components/View3D'));
+const AiConvertModal = lazy(() => import('./components/AiConvertModal'));
+const ScheduleModal = lazy(() => import('./components/ScheduleModal'));
+const AuthModal = lazy(() => import('./components/AuthModal'));
+const ProjectsModal = lazy(() => import('./components/ProjectsModal'));
 import useHistory from './hooks/useHistory';
-import { floorRoomLoops, findClosedLoops } from './utils/geometry';
-import { FURNITURE_CATALOG } from './utils/furniture';
+import { findClosedLoops, floorRoomLoops, pointInPolygon } from './utils/geometry';
+import { furnitureCornersAt } from './utils/furniture';
 import {
   DEFAULT_MATERIALS,
   makeEmptyFloor,
@@ -29,7 +35,29 @@ import {
   saveProjectToFile,
   loadProjectFromFile,
 } from './utils/project';
-import { exportGlb } from './utils/exportGlb';
+import { readAutosave, saveAutosave, clearAutosave, designHasContent } from './utils/autosave';
+import {
+  getSupabaseClient,
+  formatUserProfile,
+  signOutUser,
+} from './utils/supabaseClient';
+import {
+  ensureProjectKey,
+  hydrateProjectRecord,
+  readLocalProjects,
+  upsertLocalProject,
+  deleteLocalProject,
+  renameLocalProject,
+  fetchCloudProjects,
+  upsertCloudProject,
+  deleteCloudProject,
+  renameCloudProject,
+  setCloudProjectShare,
+  fetchSharedProject,
+  buildShareUrl,
+} from './utils/cloudProjects';
+import { buildBlueprintSvg, downloadDataUrl, downloadTextFile, exportSvgAsPng } from './utils/blueprintExport';
+import { computeProjectSchedule, scheduleToCsv } from './utils/schedule';
 import './index.css';
 
 // ---------------------------------------------------------------------------
@@ -55,7 +83,6 @@ const INITIAL_DESIGN = migrateToFloors(null); // { floors: [{ id:'floor-0', labe
 // pushState(newDesign) directly — unchanged.
 // ---------------------------------------------------------------------------
 function App() {
-  const [showAiModal, setShowAiModal] = useState(false);
   // ---- History-managed design state ----
   const {
     state: design,
@@ -77,26 +104,115 @@ function App() {
   const [mode, setMode]                      = useState('wall');
   const [selectedId, setSelectedId]          = useState(null);
   const [sidebarOpen, setSidebarOpen]        = useState(true);
+  const [selectedDoorStyle, setSelectedDoorStyle] = useState('single');
+  const [selectedWindowStyle, setSelectedWindowStyle] = useState('casement');
   const [selectedFurnitureType, setSelectedFurnitureType] = useState('bed');
   const [selectedStairType, setSelectedStairType] = useState('straight');
   const [snapRotation, setSnapRotation]      = useState(true);
   const [hintDismissed, setHintDismissed]    = useState(false);
+  const [isSharedView, setIsSharedView]      = useState(false);
+  const clipboardRef                         = useRef(null);
 
   // ---- Viewport layout state ----
   const [viewportMode, setViewportMode]       = useState('split'); // '2d' | 'split' | '3d'
   const [splitPct, setSplitPct]               = useState(50);      // 15% - 85%
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
+  const [walkMode, setWalkMode]               = useState(false);
   const splitContainerRef                     = useRef(null);
 
   // ---- Template guide state ----
   const [activeTemplateGuide, setActiveTemplateGuide] = useState(null); // last loaded catalog entry
   const [isGuideOpen, setIsGuideOpen] = useState(false);                // drawer visibility
-  // ---- 2D canvas auto-center trigger (incremented on template load) ----
+  // ---- 2D canvas auto-center trigger & precision HUD state ----
   const [canvas2dCenterTrigger, setCanvas2dCenterTrigger] = useState(0);
+  const [gridStep, setGridStep] = useState(0.5);
+  const [showAnnotations, setShowAnnotations] = useState(true);
+  const [autosaveDraft, setAutosaveDraft] = useState(() => readAutosave());
+  const view3dSnapshotRef = useRef(null);
+
+  // ---- Theme state ('dark' = Carbon Jade Night, 'light' = Atelier Vellum Day) ----
+  const [theme, setTheme] = useState(() => {
+    try {
+      const attr = document.documentElement.getAttribute('data-theme');
+      if (attr === 'light' || attr === 'dark') return attr;
+      const saved = localStorage.getItem('envisioner-theme');
+      return saved === 'light' || saved === 'dark' ? saved : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      localStorage.setItem('envisioner-theme', theme);
+    } catch {
+      // Ignore storage failures
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'light' ? '#EBEAE4' : '#0D0F10');
+    }
+  }, [theme]);
+
+  const handleToggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next = prev === 'light' ? 'dark' : 'light';
+      return next;
+    });
+  }, []);
+
+  // ---- AI Convert, Schedule, Auth, Projects, Debug Inspector, Toast & Dialog state ----
+  const [showAiModal, setShowAiModal]             = useState(false);
+  const [showScheduleModal, setShowScheduleModal] = useState(false);
+  const [showAuthModal, setShowAuthModal]         = useState(false);
+  const [showProjectsModal, setShowProjectsModal] = useState(false);
+  const [debugOpen, setDebugOpen]                 = useState(false);
+  const [toast, setToast]             = useState(null); // { message, tone }
+  const toastTimerRef                 = useRef(null);
+  const [dialogState, setDialogState] = useState(null);
+
+  const showToast = useCallback((message, tone = 'info', durationMs = 3600) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast({ message, tone });
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, durationMs);
+  }, []);
 
   // ---- Project-level metadata (not part of the undoable design model) ----
-  const [projectMeta, setProjectMeta]        = useState({});
+  const [projectMeta, setProjectMeta]        = useState(() => ({ projectId: ensureProjectKey({}) }));
   const [projectName, setProjectName]        = useState('Untitled Project');
+
+  // ---- Supabase Auth & Unified Cloud/Local Projects Library ----
+  const supabase = useMemo(() => getSupabaseClient(), []);
+  const [authUser, setAuthUser]               = useState(null);
+  const [cloudProjects, setCloudProjects]     = useState([]);
+  const [localProjects, setLocalProjects]     = useState(() => readLocalProjects());
+  const [projectsLoading, setProjectsLoading] = useState(false);
+  const [syncStatus, setSyncStatus]           = useState('local'); // 'local' | 'saving' | 'synced' | 'error'
+  const userProfile = useMemo(() => formatUserProfile(authUser), [authUser]);
+
+  const savedProjects = useMemo(() => {
+    const merged = [];
+    const seenKeys = new Set();
+    if (authUser) {
+      for (const cp of cloudProjects) {
+        if (cp?.projectKey && !seenKeys.has(cp.projectKey)) {
+          seenKeys.add(cp.projectKey);
+          merged.push(cp);
+        }
+      }
+    }
+    for (const lp of localProjects) {
+      if (lp?.projectKey && !seenKeys.has(lp.projectKey)) {
+        seenKeys.add(lp.projectKey);
+        merged.push(lp);
+      }
+    }
+    return merged.sort((a, b) => Date.parse(b.updatedAt || 0) - Date.parse(a.updatedAt || 0));
+  }, [authUser, cloudProjects, localProjects]);
 
   // ---- Dirty tracking: has the design been modified since last save? ----
   const savedDesignRef = useRef(null);
@@ -138,6 +254,9 @@ function App() {
 
   const handleSelectViewportPreset = useCallback((targetMode) => {
     setViewportMode(targetMode);
+    if (targetMode === '2d') {
+      setWalkMode(false);
+    }
     if (targetMode === 'split') {
       setSplitPct(50);
     }
@@ -246,10 +365,15 @@ function App() {
       }, null);
       if (pitchedRoom) {
         const roofType = pitchedRoom.roof.type || 'pitched';
-        alert(
-          `Cannot add a floor above "${topFloor.label}" — it has a ${roofType} roof that would physically collide with the new floor.\n\n` +
-          'Either remove the pitched roof, or change it to a Flat roof before adding a floor above it.'
-        );
+        setDialogState({
+          mode: 'alert',
+          tone: 'warning',
+          title: 'Cannot Stack Above Pitched Roof',
+          message:
+            `"${topFloor.label}" has a ${roofType} roof that would collide with the new floor. Remove the roof or switch it to Flat Slab before adding a level above.`,
+          confirmLabel: 'Understood',
+          onConfirm: () => setDialogState(null),
+        });
         return;
       }
     }
@@ -277,6 +401,28 @@ function App() {
     pushState({ ...design, floors: newFloors });
     // activeFloorId is updated by the useEffect above
   }, [design, pushState]);
+
+  /** Confirm deleting the active floor via in-app StudioDialog. */
+  const requestDeleteFloor = useCallback((floorId) => {
+    const floors = design.floors || [];
+    if (floors.length <= 1) return;
+    const floor = floors.find((f) => f.id === floorId);
+    const label = floor?.label || 'this floor';
+    setDialogState({
+      mode: 'confirm',
+      tone: 'danger',
+      title: `Delete "${label}"?`,
+      message: `All walls, openings, furniture, and roofs on ${label} will be removed. You can undo this change with Ctrl+Z.`,
+      confirmLabel: 'Delete Floor',
+      cancelLabel: 'Cancel',
+      onConfirm: () => {
+        setDialogState(null);
+        handleDeleteFloor(floorId);
+        showToast(`Deleted level "${label}"`, 'info');
+      },
+      onCancel: () => setDialogState(null),
+    });
+  }, [design, handleDeleteFloor, showToast]);
 
   // -----------------------------------------------------------------------
   // DISCRETE handlers — each calls pushState once, no snapshot needed.
@@ -307,6 +453,45 @@ function App() {
     const newWindow = { ...windowData, id: `window-${Date.now()}` };
     pushState(withActiveFloor({ windows: [...windows, newWindow] }));
   }, [withActiveFloor, windows, pushState]);
+
+  /** Update room zone name (stored in floor.rooms metadata) */
+  const handleUpdateRoomName = useCallback((roomId, name) => {
+    const existingRoom = rooms.find((r) => r.id === roomId);
+    const newRooms = existingRoom
+      ? rooms.map((r) => (r.id === roomId ? { ...r, name } : r))
+      : [...rooms, { id: roomId, name }];
+    pushState(withActiveFloor({ rooms: newRooms }));
+  }, [withActiveFloor, rooms, pushState]);
+
+  /** Update door style or dimensions (live=true during range drag, false on commit) */
+  const handleUpdateDoorProps = useCallback((doorId, patch, isLive = false) => {
+    if (isLive && !snapRef.current) snapRef.current = design;
+    const nextDesign = withActiveFloor({
+      doors: doors.map((d) => (d.id === doorId ? { ...d, ...patch } : d)),
+    });
+    if (isLive) {
+      setStateOnly(nextDesign);
+    } else {
+      const snap = snapRef.current;
+      snapRef.current = null;
+      pushState(nextDesign, snap);
+    }
+  }, [design, withActiveFloor, doors, setStateOnly, pushState]);
+
+  /** Update window style or dimensions (live=true during range drag, false on commit) */
+  const handleUpdateWindowProps = useCallback((windowId, patch, isLive = false) => {
+    if (isLive && !snapRef.current) snapRef.current = design;
+    const nextDesign = withActiveFloor({
+      windows: windows.map((w) => (w.id === windowId ? { ...w, ...patch } : w)),
+    });
+    if (isLive) {
+      setStateOnly(nextDesign);
+    } else {
+      const snap = snapRef.current;
+      snapRef.current = null;
+      pushState(nextDesign, snap);
+    }
+  }, [design, withActiveFloor, windows, setStateOnly, pushState]);
 
   /** Update roof settings for a specific room (toggle, type change — discrete) */
   const handleUpdateRoomRoof = useCallback((roomId, roofData) => {
@@ -353,6 +538,24 @@ function App() {
   const handleToggleDoor = useCallback((doorId) => {
     pushState(withActiveFloor({
       doors: doors.map((d) => d.id === doorId ? { ...d, isOpen: !d.isOpen } : d),
+    }));
+  }, [withActiveFloor, doors, pushState]);
+
+  /** Flip door hinge jamb left <-> right */
+  const handleFlipDoorHinge = useCallback((doorId) => {
+    pushState(withActiveFloor({
+      doors: doors.map((d) =>
+        d.id === doorId ? { ...d, hingeSide: d.hingeSide === 'right' ? 'left' : 'right' } : d
+      ),
+    }));
+  }, [withActiveFloor, doors, pushState]);
+
+  /** Flip door swing direction standard <-> reversed */
+  const handleFlipDoorSwing = useCallback((doorId) => {
+    pushState(withActiveFloor({
+      doors: doors.map((d) =>
+        d.id === doorId ? { ...d, swingDir: d.swingDir === -1 ? 1 : -1 } : d
+      ),
     }));
   }, [withActiveFloor, doors, pushState]);
 
@@ -412,29 +615,540 @@ function App() {
     }
   }, [selectedId, withActiveFloor, walls, doors, windows, furniture, stairs, pushState]);
 
+  /** Build a cloned copy of an architectural element cleanly offset inside valid bounds */
+  const buildClonedElement = useCallback((kind, data) => {
+    const uid = `${kind}-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    if (kind === 'furniture') {
+      const loop = closedLoops.find((l) => l.id === data.roomId);
+      let nx = data.x + 0.5;
+      let ny = data.y + 0.5;
+      if (loop) {
+        const tryOffsets = [[0.5, 0.5], [-0.5, 0.5], [0.5, -0.5], [-0.5, -0.5], [0, 0]];
+        let placed = false;
+        for (const [ox, oy] of tryOffsets) {
+          const corners = furnitureCornersAt(data.x + ox, data.y + oy, data.rotation ?? 0, data.scale ?? 1, data.type);
+          if (corners.every((c) => pointInPolygon(c, loop.points))) {
+            nx = data.x + ox;
+            ny = data.y + oy;
+            placed = true;
+            break;
+          }
+        }
+        if (!placed && loop.bounds) {
+          nx = loop.bounds.centerX;
+          ny = loop.bounds.centerY;
+        }
+      }
+      return { ...data, id: uid, x: nx, y: ny };
+    }
+    if (kind === 'stair') {
+      return { ...data, id: uid, x: data.x + 0.6, y: data.y + 0.6 };
+    }
+    if (kind === 'wall') {
+      return {
+        ...data,
+        id: uid,
+        start: { x: data.start.x + 0.6, y: data.start.y + 0.6 },
+        end: { x: data.end.x + 0.6, y: data.end.y + 0.6 },
+        material: data.material ? { ...data.material } : undefined,
+      };
+    }
+    if (kind === 'door' || kind === 'window') {
+      const hostWall = walls.find((w) => w.id === data.wallId);
+      let pos = data.position ?? 0.5;
+      if (hostWall) {
+        const wLen = Math.hypot(hostWall.end.x - hostWall.start.x, hostWall.end.y - hostWall.start.y) || 1;
+        const step = ((data.width ?? 0.9) + 0.15) / wLen;
+        const halfW = ((data.width ?? 0.9) / 2) / wLen;
+        pos = pos + step <= 1 - halfW ? pos + step : Math.max(halfW, pos - step);
+      }
+      return { ...data, id: uid, position: pos };
+    }
+    return null;
+  }, [closedLoops, walls]);
+
+  const handleCopySelected = useCallback(() => {
+    if (!selectedId) return;
+    const f = furniture.find((x) => x.id === selectedId);
+    if (f) { clipboardRef.current = { kind: 'furniture', data: f }; showToast('Copied fixture (Ctrl+V to paste)', 'info', 1800); return; }
+    const s = stairs.find((x) => x.id === selectedId);
+    if (s) { clipboardRef.current = { kind: 'stair', data: s }; showToast('Copied staircase (Ctrl+V to paste)', 'info', 1800); return; }
+    const w = walls.find((x) => x.id === selectedId);
+    if (w) { clipboardRef.current = { kind: 'wall', data: w }; showToast('Copied wall segment (Ctrl+V to paste)', 'info', 1800); return; }
+    const d = doors.find((x) => x.id === selectedId);
+    if (d) { clipboardRef.current = { kind: 'door', data: d }; showToast('Copied door (Ctrl+V to paste)', 'info', 1800); return; }
+    const win = windows.find((x) => x.id === selectedId);
+    if (win) { clipboardRef.current = { kind: 'window', data: win }; showToast('Copied window (Ctrl+V to paste)', 'info', 1800); return; }
+  }, [selectedId, furniture, stairs, walls, doors, windows, showToast]);
+
+  const pasteEntry = useCallback((entry) => {
+    if (!entry) return;
+    const cloned = buildClonedElement(entry.kind, entry.data);
+    if (!cloned) return;
+    if (entry.kind === 'furniture') pushState(withActiveFloor({ furniture: [...furniture, cloned] }));
+    else if (entry.kind === 'stair') pushState(withActiveFloor({ stairs: [...stairs, cloned] }));
+    else if (entry.kind === 'wall') pushState(withActiveFloor({ walls: [...walls, cloned] }));
+    else if (entry.kind === 'door') pushState(withActiveFloor({ doors: [...doors, cloned] }));
+    else if (entry.kind === 'window') pushState(withActiveFloor({ windows: [...windows, cloned] }));
+    setSelectedId(cloned.id);
+    clipboardRef.current = { kind: entry.kind, data: cloned };
+  }, [buildClonedElement, withActiveFloor, furniture, stairs, walls, doors, windows, pushState]);
+
+  const handleDuplicateSelected = useCallback(() => {
+    if (!selectedId) return;
+    const f = furniture.find((x) => x.id === selectedId);
+    if (f) { pasteEntry({ kind: 'furniture', data: f }); return; }
+    const s = stairs.find((x) => x.id === selectedId);
+    if (s) { pasteEntry({ kind: 'stair', data: s }); return; }
+    const w = walls.find((x) => x.id === selectedId);
+    if (w) { pasteEntry({ kind: 'wall', data: w }); return; }
+    const d = doors.find((x) => x.id === selectedId);
+    if (d) { pasteEntry({ kind: 'door', data: d }); return; }
+    const win = windows.find((x) => x.id === selectedId);
+    if (win) { pasteEntry({ kind: 'window', data: win }); return; }
+  }, [selectedId, furniture, stairs, walls, doors, windows, pasteEntry]);
+
   /** Clear the entire design and history */
   const handleClear = useCallback(() => {
-    // eslint-disable-next-line no-restricted-globals
-    if (!confirm('Clear the entire design and reset to blank? This cannot be undone.')) return;
-    reset(INITIAL_DESIGN);
-    setActiveFloorId('floor-0');
-    setSelectedId(null);
-    setMode('wall');
-    setShowAllFloors(false);
-    setProjectMeta({});
-    setProjectName('Untitled Project');
-    savedDesignRef.current = null;
-    setHintDismissed(false);
-    setIsGuideOpen(false);
-  }, [reset]);
+    setDialogState({
+      mode: 'confirm',
+      tone: 'danger',
+      title: 'Clear Entire Project?',
+      message: 'This resets all floors, walls, openings, and undo history back to a blank ground floor.',
+      confirmLabel: 'Clear Everything',
+      cancelLabel: 'Keep Design',
+      onConfirm: () => {
+        setDialogState(null);
+        reset(INITIAL_DESIGN);
+        setActiveFloorId('floor-0');
+        setSelectedId(null);
+        setMode('wall');
+        setShowAllFloors(false);
+        setProjectMeta({ projectId: ensureProjectKey({}) });
+        setProjectName('Untitled Project');
+        savedDesignRef.current = null;
+        clearAutosave();
+        setAutosaveDraft(null);
+        setHintDismissed(false);
+        setIsGuideOpen(false);
+        showToast('Workspace reset to blank floor', 'info');
+      },
+      onCancel: () => setDialogState(null),
+    });
+  }, [reset, showToast]);
 
   /** Navigate back to the landing page */
   const handleGoHome = useCallback(() => {
+    setWalkMode(false);
+    setAutosaveDraft(readAutosave());
+    setLocalProjects(readLocalProjects());
     setCurrentView('home');
     setSelectedId(null);
     setMode('wall');
     setIsGuideOpen(false);
   }, []);
+
+  // ---- Supabase auth state listener + initial project sync ----
+  useEffect(() => {
+    if (!supabase) return undefined;
+    let mounted = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (mounted) setAuthUser(data?.session?.user || null);
+    });
+    const { data: subscription } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (mounted) setAuthUser(session?.user || null);
+    });
+    return () => {
+      mounted = false;
+      subscription?.subscription?.unsubscribe();
+    };
+  }, [supabase]);
+
+  // Ref for accessing latest active Studio design inside auth-login sync effect cleanly
+  const latestWorkRef = useRef({ design, projectMeta, projectName, activeFloorId });
+  latestWorkRef.current = { design, projectMeta, projectName, activeFloorId };
+
+  useEffect(() => {
+    if (!supabase || !authUser?.id) {
+      setCloudProjects([]);
+      setSyncStatus('local');
+      return undefined;
+    }
+
+    let cancelled = false;
+    setProjectsLoading(true);
+    fetchCloudProjects(supabase, authUser.id).then(async ({ projects, error }) => {
+      if (cancelled) return;
+      if (error) {
+        setProjectsLoading(false);
+        setSyncStatus('error');
+        return;
+      }
+
+      let nextCloud = projects;
+      const existingKeys = new Set(projects.map((p) => p.projectKey));
+      const { design: curDesign, projectMeta: curMeta, projectName: curName, activeFloorId: curFloor } =
+        latestWorkRef.current;
+
+      // Sync active work started before login so half-done progress is preserved in cloud
+      if (designHasContent(curDesign)) {
+        const up = await upsertCloudProject(supabase, authUser.id, {
+          design: curDesign,
+          projectMeta: curMeta,
+          projectName: curName,
+          activeFloorId: curFloor,
+        });
+        if (!cancelled && up.project) {
+          nextCloud = [up.project, ...nextCloud.filter((p) => p.projectKey !== up.project.projectKey)];
+          existingKeys.add(up.project.projectKey);
+        }
+      }
+
+      // Promote any guest local-only projects created before sign-in
+      const locals = readLocalProjects();
+      for (const lp of locals) {
+        if (lp?.projectKey && !existingKeys.has(lp.projectKey) && lp.projectData) {
+          try {
+            const hydrated = hydrateProjectRecord(lp);
+            const up = await upsertCloudProject(supabase, authUser.id, hydrated);
+            if (!cancelled && up.project) {
+              nextCloud = [up.project, ...nextCloud.filter((p) => p.projectKey !== up.project.projectKey)];
+              existingKeys.add(up.project.projectKey);
+            }
+          } catch {
+            // Skip malformed local entry
+          }
+        }
+      }
+
+      if (!cancelled) {
+        setCloudProjects(nextCloud);
+        setProjectsLoading(false);
+        setSyncStatus('synced');
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [supabase, authUser?.id]);
+
+  /** Open public read-only `?share=<slug>` URL on initial load if present */
+  useEffect(() => {
+    if (!supabase || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const shareSlug = params.get('share');
+    if (!shareSlug) return;
+    fetchSharedProject(supabase, shareSlug).then(({ project, error }) => {
+      if (error || !project) {
+        showToast('Shared blueprint link could not be found or is no longer public.', 'error');
+        return;
+      }
+      try {
+        const hydrated = hydrateProjectRecord(project);
+        reset(hydrated.design);
+        setActiveFloorId(hydrated.activeFloorId);
+        setProjectName(hydrated.projectName);
+        setProjectMeta(hydrated.projectMeta);
+        setMode('select');
+        setIsSharedView(true);
+        savedDesignRef.current = hydrated.design;
+        setCanvas2dCenterTrigger((n) => n + 1);
+        setCurrentView('studio');
+        showToast(`Viewing shared read-only project "${hydrated.projectName}"`, 'info', 4200);
+      } catch {
+        showToast('Shared project data could not be loaded.', 'error');
+      }
+    });
+  }, [supabase, reset, showToast]);
+
+  /** Debounced local + cloud multi-project auto-save while editing in Studio */
+  useEffect(() => {
+    if (isSharedView || currentView !== 'studio' || !designHasContent(design)) return undefined;
+
+    if (authUser && supabase) setSyncStatus('saving');
+
+    const flushSave = async () => {
+      const payload = { design, projectMeta, projectName, activeFloorId };
+      saveAutosave(payload);
+      const localEntry = upsertLocalProject(payload);
+      if (localEntry) setLocalProjects(readLocalProjects());
+
+      if (authUser?.id && supabase) {
+        const { project: synced, error } = await upsertCloudProject(supabase, authUser.id, payload);
+        if (error) {
+          setSyncStatus('error');
+        } else if (synced) {
+          setSyncStatus('synced');
+          setCloudProjects((prev) => [synced, ...prev.filter((p) => p.projectKey !== synced.projectKey)]);
+        }
+      }
+    };
+
+    const timer = setTimeout(flushSave, 1100);
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        clearTimeout(timer);
+        flushSave();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [isSharedView, currentView, design, projectMeta, projectName, activeFloorId, authUser, supabase]);
+
+  /** Resume any saved Cloud or Local project back into Studio */
+  const handleOpenSavedProject = useCallback((entry) => {
+    try {
+      const hydrated = hydrateProjectRecord(entry);
+      reset(hydrated.design);
+      setActiveFloorId(hydrated.activeFloorId);
+      setSelectedId(null);
+      setMode('wall');
+      setWalkMode(false);
+      setShowAllFloors(false);
+      setIsGuideOpen(false);
+      setActiveTemplateGuide(null);
+      setProjectName(hydrated.projectName);
+      setProjectMeta(hydrated.projectMeta);
+      savedDesignRef.current = hydrated.design;
+      setCanvas2dCenterTrigger((n) => n + 1);
+      setCurrentView('studio');
+      showToast(`Opened "${hydrated.projectName}"`, 'success');
+    } catch (err) {
+      showToast(err.message || 'Could not open saved project', 'error');
+    }
+  }, [reset, showToast]);
+
+  const handleNewBlankProject = useCallback(() => {
+    reset(INITIAL_DESIGN);
+    setActiveFloorId('floor-0');
+    setSelectedId(null);
+    setMode('wall');
+    setWalkMode(false);
+    setShowAllFloors(false);
+    setIsGuideOpen(false);
+    setActiveTemplateGuide(null);
+    setProjectMeta({ projectId: ensureProjectKey({}) });
+    setProjectName('Untitled Project');
+    savedDesignRef.current = null;
+    setCurrentView('studio');
+  }, [reset]);
+
+  const handleSaveCurrentToLibrary = useCallback(async () => {
+    if (!designHasContent(design)) {
+      showToast('Draw walls or add elements before saving to library', 'info');
+      return;
+    }
+    const payload = { design, projectMeta, projectName, activeFloorId };
+    saveAutosave(payload);
+    upsertLocalProject(payload);
+    setLocalProjects(readLocalProjects());
+
+    if (authUser?.id && supabase) {
+      setSyncStatus('saving');
+      const { project: synced, error } = await upsertCloudProject(supabase, authUser.id, payload);
+      if (error) {
+        setSyncStatus('error');
+        showToast('Saved locally; cloud sync failed', 'error');
+      } else if (synced) {
+        setSyncStatus('synced');
+        setCloudProjects((prev) => [synced, ...prev.filter((p) => p.projectKey !== synced.projectKey)]);
+        savedDesignRef.current = design;
+        showToast(`Saved "${synced.projectName}" to Cloud`, 'success');
+      }
+    } else {
+      savedDesignRef.current = design;
+      showToast(`Saved "${projectName}" to Local Library`, 'success');
+    }
+  }, [design, projectMeta, projectName, activeFloorId, authUser, supabase, showToast]);
+
+  const handleRenameSavedProject = useCallback(async (proj, newName) => {
+    setLocalProjects(renameLocalProject(proj.projectKey, newName));
+    if (proj.projectKey === projectMeta.projectId) {
+      setProjectName(newName);
+      setProjectMeta((prev) => ({ ...prev, projectName: newName }));
+    }
+    if (authUser?.id && supabase && proj.source === 'cloud') {
+      const { error } = await renameCloudProject(supabase, authUser.id, proj.projectKey, newName, proj.projectData);
+      if (!error) {
+        setCloudProjects((prev) =>
+          prev.map((p) => (p.projectKey === proj.projectKey ? { ...p, projectName: newName } : p))
+        );
+      }
+    }
+    showToast(`Renamed to "${newName}"`, 'info', 2200);
+  }, [projectMeta.projectId, authUser, supabase, showToast]);
+
+  const handleDuplicateSavedProject = useCallback(async (proj) => {
+    try {
+      const hydrated = hydrateProjectRecord(proj);
+      const copyKey = ensureProjectKey({});
+      const copyName = `${hydrated.projectName} (Copy)`;
+      const copyPayload = {
+        design: hydrated.design,
+        projectMeta: { ...hydrated.projectMeta, projectId: copyKey, projectName: copyName },
+        projectName: copyName,
+        activeFloorId: hydrated.activeFloorId,
+      };
+      upsertLocalProject(copyPayload);
+      setLocalProjects(readLocalProjects());
+      if (authUser?.id && supabase) {
+        const { project: synced } = await upsertCloudProject(supabase, authUser.id, copyPayload);
+        if (synced) setCloudProjects((prev) => [synced, ...prev]);
+      }
+      showToast(`Duplicated "${copyName}"`, 'success');
+    } catch {
+      showToast('Failed to duplicate project', 'error');
+    }
+  }, [authUser, supabase, showToast]);
+
+  const handleDeleteSavedProject = useCallback(async (proj) => {
+    setLocalProjects(deleteLocalProject(proj.projectKey));
+    if (authUser?.id && supabase && proj.source === 'cloud') {
+      await deleteCloudProject(supabase, authUser.id, proj.projectKey);
+      setCloudProjects((prev) => prev.filter((p) => p.projectKey !== proj.projectKey));
+    }
+    showToast(`Deleted "${proj.projectName}"`, 'info');
+  }, [authUser, supabase, showToast]);
+
+  const handleSignOut = useCallback(async () => {
+    await signOutUser();
+    setAuthUser(null);
+    setCloudProjects([]);
+    setSyncStatus('local');
+    showToast('Signed out cleanly (local drafts kept on this browser)', 'info');
+  }, [showToast]);
+
+  /** Fork a read-only `?share=` project into the user's own editable workspace */
+  const handleForkSharedProject = useCallback(() => {
+    const newKey = ensureProjectKey({});
+    const copyName = `${projectName} (Copy)`;
+    setIsSharedView(false);
+    setProjectName(copyName);
+    setProjectMeta((prev) => ({ ...prev, projectId: newKey, projectName: copyName }));
+    if (typeof window !== 'undefined' && window.history?.replaceState) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+    showToast(`Created editable copy "${copyName}"`, 'success');
+  }, [projectName, showToast]);
+
+  /** Publish/copy or revoke public read-only `?share=<slug>` URL for a cloud project */
+  const handleToggleShareProject = useCallback(async (proj) => {
+    if (!authUser?.id || !supabase) {
+      showToast('Sign in to Supabase Cloud to create share links', 'info');
+      setShowAuthModal(true);
+      return;
+    }
+    const copyToClipboard = async (url) => {
+      try {
+        await navigator.clipboard?.writeText(url);
+        showToast('Public client link copied to clipboard!', 'success');
+      } catch {
+        setDialogState({
+          mode: 'alert',
+          tone: 'info',
+          title: 'Client Share Link Ready',
+          message: url,
+          confirmLabel: 'Done',
+          onConfirm: () => setDialogState(null),
+        });
+      }
+    };
+
+    if (proj.isPublic && proj.shareSlug) {
+      const url = buildShareUrl(proj.shareSlug);
+      setDialogState({
+        mode: 'confirm',
+        tone: 'info',
+        title: `Sharing "${proj.projectName}"`,
+        message: `Public read-only URL:\n${url}\n\nClick "Disable Public Link" to revoke external access.`,
+        confirmLabel: 'Disable Public Link',
+        cancelLabel: 'Copy & Keep Active',
+        onConfirm: async () => {
+          setDialogState(null);
+          const { project: updated, error } = await setCloudProjectShare(supabase, authUser.id, proj.projectKey, false, proj.shareSlug);
+          if (!error && updated) {
+            setCloudProjects((prev) => prev.map((p) => (p.projectKey === updated.projectKey ? updated : p)));
+            showToast('Public share link disabled', 'info');
+          }
+        },
+        onCancel: () => {
+          setDialogState(null);
+          copyToClipboard(url);
+        },
+      });
+      return;
+    }
+
+    const { shareSlug, project: updated, error } = await setCloudProjectShare(
+      supabase, authUser.id, proj.projectKey, true, proj.shareSlug
+    );
+    if (error || !shareSlug) {
+      showToast('Could not generate public share link (check supabase schema update).', 'error');
+      return;
+    }
+    if (updated) {
+      setCloudProjects((prev) => prev.map((p) => (p.projectKey === updated.projectKey ? updated : p)));
+    }
+    await copyToClipboard(buildShareUrl(shareSlug));
+  }, [authUser, supabase, showToast]);
+
+  const handleShareCurrentProject = useCallback(async () => {
+    if (!authUser?.id || !supabase) {
+      showToast('Sign in with Google or Email to publish a client share link', 'info');
+      setShowAuthModal(true);
+      return;
+    }
+    if (!designHasContent(design)) {
+      showToast('Draw a layout first before creating a share link', 'info');
+      return;
+    }
+    const existingCloud = cloudProjects.find((p) => p.projectKey === projectMeta.projectId);
+    let targetProj = existingCloud;
+    if (!targetProj) {
+      const { project: synced, error } = await upsertCloudProject(supabase, authUser.id, {
+        design, projectMeta, projectName, activeFloorId,
+      });
+      if (error || !synced) {
+        showToast('Could not upload project before sharing', 'error');
+        return;
+      }
+      targetProj = synced;
+      setCloudProjects((prev) => [synced, ...prev.filter((p) => p.projectKey !== synced.projectKey)]);
+    }
+    await handleToggleShareProject(targetProj);
+  }, [authUser, supabase, design, cloudProjects, projectMeta, projectName, activeFloorId, handleToggleShareProject, showToast]);
+
+  /** Resume locally auto-saved draft from LandingPage */
+  const handleResumeDraft = useCallback(() => {
+    const draft = readAutosave() || autosaveDraft;
+    if (!draft) {
+      setAutosaveDraft(null);
+      return;
+    }
+    reset(draft.design);
+    setActiveFloorId(draft.activeFloorId || draft.design.floors?.[0]?.id || 'floor-0');
+    setSelectedId(null);
+    setMode('wall');
+    setShowAllFloors(false);
+    setIsGuideOpen(false);
+    setActiveTemplateGuide(null);
+    setProjectName(draft.projectName || 'Untitled Project');
+    setProjectMeta(draft.projectMeta || {});
+    savedDesignRef.current = null;
+    setCanvas2dCenterTrigger((n) => n + 1);
+    setCurrentView('studio');
+    showToast(`Resumed auto-saved draft "${draft.projectName}"`, 'success');
+  }, [autosaveDraft, reset, showToast]);
+
+  const handleDiscardDraft = useCallback(() => {
+    clearAutosave();
+    setAutosaveDraft(null);
+    showToast('Cleared local auto-save draft', 'info', 2200);
+  }, [showToast]);
 
   /** Load a starter template from the landing page (or directly from TEMPLATE_CATALOG). */
   const handleLoadTemplate = useCallback((tpl) => {
@@ -446,8 +1160,14 @@ function App() {
       const { project } = normaliseProject(raw);
       loadedDesign = projectToDesign(project);
     } catch (err) {
-      // eslint-disable-next-line no-restricted-globals
-      alert(`Failed to load template "${tpl.title}": ${err.message}`);
+      setDialogState({
+        mode: 'alert',
+        tone: 'danger',
+        title: 'Template Load Error',
+        message: `Failed to load template "${tpl.title}": ${err.message}`,
+        confirmLabel: 'OK',
+        onConfirm: () => setDialogState(null),
+      });
       return;
     }
 
@@ -457,7 +1177,7 @@ function App() {
     setSelectedId(null);
     setMode('wall');
     setShowAllFloors(false);
-    setProjectMeta({});
+    setProjectMeta({ projectId: ensureProjectKey({}) });
     setProjectName(tpl.title);
     savedDesignRef.current = null;
     setHintDismissed(false);
@@ -477,6 +1197,10 @@ function App() {
     setIsGuideOpen((prev) => !prev);
   }, []);
 
+  /**
+   * Called by AiConvertModal when the user confirms & generates a 3D project.
+   * Replaces the current design atomically as ONE undoable history entry.
+   */
   const handleAiGenerateProject = useCallback(({ design: newDesign, projectName: newName }) => {
     // Normalise through the project pipeline to fill in any missing fields
     let loadedDesign;
@@ -503,7 +1227,7 @@ function App() {
     // Update metadata
     const pName = newName || 'AI Floor Plan';
     setProjectName(pName);
-    setProjectMeta({ projectName: pName });
+    setProjectMeta({ projectId: ensureProjectKey({}), projectName: pName });
     setActiveFloorId(loadedDesign.floors?.[0]?.id || 'floor-0');
     setSelectedId(null);
     setMode('wall');
@@ -515,7 +1239,9 @@ function App() {
     setShowAiModal(false);
     setCurrentView('studio');
 
-  }, [pushState]);
+    // Show success toast
+    showToast('3D structure generated from 2D floor plan', 'success', 4000);
+  }, [pushState, showToast]);
 
   /** Update the project name */
   const handleProjectNameChange = useCallback((name) => {
@@ -525,10 +1251,6 @@ function App() {
 
   // -----------------------------------------------------------------------
   // SAVE / LOAD — project file I/O
-  //
-  // NOTE: window.confirm() and window.alert() are used as temporary
-  // placeholders in this iteration. They should be replaced with proper
-  // in-app modal / toast UI in a later polish pass.
   // -----------------------------------------------------------------------
 
   /** Save the current design as a versioned .json project file. */
@@ -537,74 +1259,159 @@ function App() {
     const project = designToProject(design, meta);
     saveProjectToFile(project);
     savedDesignRef.current = design; // mark clean
-    // Saving must NOT change design state or create a history entry.
-  }, [design, projectMeta, projectName]);
+    showToast(`Saved "${projectName}.envisioner.json"`, 'success');
+  }, [design, projectMeta, projectName, showToast]);
 
   /**
    * Export the current design as a binary GLB file.
    * Does NOT modify design state, call pushState, setStateOnly, or reset.
-   * Does NOT create a history entry.
-   * Shows a native alert on failure (temporary — to be replaced by an in-app toast/modal).
    */
-  const handleExportGlb = useCallback(() => {
-    exportGlb(design, projectMeta)
-      .then(() => {
-        // Success — file download has been initiated.
-        // A brief status message could be surfaced here in a future toast pass.
-      })
-      .catch((err) => {
-        // eslint-disable-next-line no-restricted-globals
-        alert(`GLB export failed: ${err.message}`);
+  const handleExportGlb = useCallback(async () => {
+    try {
+      const { exportGlb } = await import('./utils/exportGlb');
+      await exportGlb(design, projectMeta);
+      showToast('Exported GLTF 2.0 (.glb) 3D scene', 'success');
+    } catch (err) {
+      setDialogState({
+        mode: 'alert',
+        tone: 'danger',
+        title: 'GLB Export Failed',
+        message: err.message || 'Unable to serialize 3D scene to GLB.',
+        confirmLabel: 'Close',
+        onConfirm: () => setDialogState(null),
       });
-  }, [design, projectMeta]);
+    }
+  }, [design, projectMeta, showToast]);
+
+  const getExportBaseSlug = useCallback(() => {
+    const slug = (projectName || 'untitled-project')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    return slug || 'envisioner-project';
+  }, [projectName]);
+
+  const handleExportBlueprintSvg = useCallback(() => {
+    if (!activeFloor) return;
+    const svg = buildBlueprintSvg(activeFloor, { projectName, theme });
+    const levelSlug = (activeFloor.label || 'floor').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const filename = `${getExportBaseSlug()}-${levelSlug}.svg`;
+    downloadTextFile(svg, filename, 'image/svg+xml;charset=utf-8');
+    showToast(`Exported 2D vector sheet "${filename}"`, 'success');
+  }, [activeFloor, projectName, theme, getExportBaseSlug, showToast]);
+
+  const handleExportBlueprintPng = useCallback(() => {
+    if (!activeFloor) return;
+    const svg = buildBlueprintSvg(activeFloor, { projectName, theme });
+    const levelSlug = (activeFloor.label || 'floor').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const filename = `${getExportBaseSlug()}-${levelSlug}.png`;
+    exportSvgAsPng(svg, filename)
+      .then(() => showToast(`Exported 2D blueprint "${filename}"`, 'success'))
+      .catch((err) => showToast(err.message || 'PNG blueprint export failed', 'error'));
+  }, [activeFloor, projectName, theme, getExportBaseSlug, showToast]);
+
+  const handleExport3dSnapshot = useCallback(() => {
+    if (viewportMode === '2d' || !view3dSnapshotRef.current) {
+      showToast('Switch to Split or 3D view to capture a 3D snapshot', 'info');
+      return;
+    }
+    const dataUrl = view3dSnapshotRef.current();
+    if (!dataUrl) {
+      showToast('3D viewport snapshot unavailable', 'error');
+      return;
+    }
+    const filename = `${getExportBaseSlug()}-3d-view.png`;
+    downloadDataUrl(dataUrl, filename);
+    showToast(`Saved 3D snapshot "${filename}"`, 'success');
+  }, [viewportMode, getExportBaseSlug, showToast]);
+
+  const handleExportScheduleCsv = useCallback((precomputedSchedule = null) => {
+    const schedule = precomputedSchedule && precomputedSchedule.floors
+      ? precomputedSchedule
+      : computeProjectSchedule(design);
+    const csv = scheduleToCsv(schedule, projectName);
+    const filename = `${getExportBaseSlug()}-schedule.csv`;
+    downloadTextFile(csv, filename, 'text/csv;charset=utf-8');
+    showToast(`Exported quantity schedule "${filename}"`, 'success');
+  }, [design, projectName, getExportBaseSlug, showToast]);
+
+  /** Apply a loaded normalised project to Studio state cleanly. */
+  const applyLoadedProject = useCallback((project, warnings) => {
+    const loadedDesign = projectToDesign(project);
+    reset(loadedDesign);
+
+    setActiveFloorId(project.floors[0]?.id || 'floor-0');
+    setSelectedId(null);
+    setMode('wall');
+    setShowAllFloors(false);
+    setIsGuideOpen(false);
+    setProjectName(project.projectName || 'Untitled Project');
+    setProjectMeta({
+      projectId: project.projectId,
+      projectName: project.projectName,
+      units: project.units,
+      settings: project.settings,
+      createdAt: project.metadata?.createdAt,
+    });
+    savedDesignRef.current = loadedDesign;
+    setCanvas2dCenterTrigger((n) => n + 1);
+    setCurrentView('studio');
+
+    if (warnings.length > 0) {
+      setDialogState({
+        mode: 'alert',
+        tone: 'info',
+        title: `Loaded with ${warnings.length} Notice(s)`,
+        message: warnings.map((w, i) => `${i + 1}. ${w}`).join('\n'),
+        confirmLabel: 'Continue',
+        onConfirm: () => setDialogState(null),
+      });
+    } else {
+      showToast(`Loaded "${project.projectName || 'Untitled Project'}"`, 'success');
+    }
+  }, [reset, showToast]);
 
   /** Load a .json project file, replacing the current design atomically. */
   const handleLoadProject = useCallback(() => {
     loadProjectFromFile()
       .then(({ project, warnings }) => {
         const name = project.projectName || 'Untitled Project';
-        // eslint-disable-next-line no-restricted-globals
-        const confirmed = confirm(
-          `Replace the current design with "${name}"?\n\nThis will clear undo/redo history.`
+        const hasExistingWork = (design?.floors || []).some(
+          (f) => (f.walls?.length || 0) > 0 || (f.furniture?.length || 0) > 0 || (f.stairs?.length || 0) > 0
         );
-        if (!confirmed) return;
 
-        // Extract internal design shape and replace state atomically
-        const loadedDesign = projectToDesign(project);
-        reset(loadedDesign);
-
-        // Reset ALL interaction state to sane defaults
-        setActiveFloorId(project.floors[0]?.id || 'floor-0');
-        setSelectedId(null);
-        setMode('wall');
-        setShowAllFloors(false);
-
-        // Store project metadata for round-tripping
-        setProjectMeta({
-          projectId:   project.projectId,
-          projectName: project.projectName,
-          units:       project.units,
-          settings:    project.settings,
-          createdAt:   project.metadata?.createdAt,
-        });
-
-        // Show warnings if any auto-fixes were applied
-        if (warnings.length > 0) {
-          // eslint-disable-next-line no-restricted-globals
-          alert(
-            `Project loaded successfully with ${warnings.length} note(s):\n\n` +
-            warnings.map((w, i) => `${i + 1}. ${w}`).join('\n')
-          );
+        if (!hasExistingWork) {
+          applyLoadedProject(project, warnings);
+          return;
         }
+
+        setDialogState({
+          mode: 'confirm',
+          tone: 'warning',
+          title: `Open "${name}"?`,
+          message: 'Loading this project replaces your current workspace and resets undo/redo history.',
+          confirmLabel: 'Load Project',
+          cancelLabel: 'Cancel',
+          onConfirm: () => {
+            setDialogState(null);
+            applyLoadedProject(project, warnings);
+          },
+          onCancel: () => setDialogState(null),
+        });
       })
       .catch((err) => {
-        // Parse/validation errors leave current state completely untouched.
         if (err.message !== 'File selection cancelled.') {
-          // eslint-disable-next-line no-restricted-globals
-          alert(err.message);
+          setDialogState({
+            mode: 'alert',
+            tone: 'danger',
+            title: 'Invalid Project File',
+            message: err.message,
+            confirmLabel: 'Close',
+            onConfirm: () => setDialogState(null),
+          });
         }
       });
-  }, [reset]);
+  }, [design, applyLoadedProject]);
 
   /** Select (or deselect) a wall, door, window, room, or furniture */
   const handleSelect = useCallback((id) => { setSelectedId(id); }, []);
@@ -1030,36 +1837,97 @@ function App() {
   // -----------------------------------------------------------------------
   useEffect(() => {
     function handleKeyDown(e) {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key === 'z') {
+      const inInput =
+        e.target.tagName === 'INPUT' ||
+        e.target.tagName === 'TEXTAREA' ||
+        e.target.tagName === 'SELECT';
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (currentView === 'studio') handleSaveProject();
+        return;
+      }
+      if (!inInput && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'c') {
+        if (currentView === 'studio') { e.preventDefault(); handleCopySelected(); }
+        return;
+      }
+      if (!inInput && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'v') {
+        if (currentView === 'studio' && clipboardRef.current) { e.preventDefault(); pasteEntry(clipboardRef.current); }
+        return;
+      }
+      if (!inInput && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'd') {
+        if (currentView === 'studio') { e.preventDefault(); handleDuplicateSelected(); }
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
         e.preventDefault(); undo(); return;
       }
       if (
-        ((e.ctrlKey || e.metaKey) && e.key === 'y') ||
-        ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'z' || e.key === 'Z'))
+        ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'z')
       ) {
         e.preventDefault(); redo(); return;
       }
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 't') {
+        if (inInput) return;
+        e.preventDefault();
+        setTheme((prev) => {
+          const next = prev === 'light' ? 'dark' : 'light';
+          showToast(
+            next === 'light' ? 'Switched to Atelier Vellum (Day)' : 'Switched to Carbon Jade (Night)',
+            'info',
+            2200
+          );
+          return next;
+        });
+        return;
+      }
+
+      if (inInput || currentView !== 'studio' || showAiModal || showScheduleModal || dialogState) return;
+
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
         e.preventDefault();
         handleDeleteSelected();
         return;
       }
-      // R — rotate selected furniture or stair 15° clockwise
-      if (e.key === 'r' || e.key === 'R') {
-        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
-        if (selectedId && furniture.some((f) => f.id === selectedId)) {
+      if (e.key === 'Escape') {
+        if (walkMode) {
+          setWalkMode(false);
+          return;
+        }
+        setSelectedId(null);
+        return;
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (walkMode) return;
+        const key = e.key.toLowerCase();
+        if (key === 'r') {
+          if (selectedId && furniture.some((f) => f.id === selectedId)) {
+            e.preventDefault();
+            handleRotateFurniture(selectedId);
+          } else if (selectedId && stairs.some((s) => s.id === selectedId)) {
+            e.preventDefault();
+            handleRotateStair(selectedId);
+          }
+          return;
+        }
+        const MODE_KEYS = { s: 'select', w: 'wall', d: 'door', n: 'window', t: 'stairs', f: 'furniture', m: 'measure' };
+        if (MODE_KEYS[key]) {
           e.preventDefault();
-          handleRotateFurniture(selectedId);
-        } else if (selectedId && stairs.some((s) => s.id === selectedId)) {
-          e.preventDefault();
-          handleRotateStair(selectedId);
+          setMode(MODE_KEYS[key]);
         }
       }
     }
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [undo, redo, handleDeleteSelected, handleRotateFurniture, handleRotateStair, selectedId, furniture, stairs]);
+  }, [
+    currentView, walkMode, showAiModal, showScheduleModal, dialogState,
+    undo, redo, handleSaveProject,
+    handleCopySelected, pasteEntry, handleDuplicateSelected,
+    handleDeleteSelected, handleRotateFurniture, handleRotateStair,
+    selectedId, furniture, stairs, showToast,
+  ]);
 
   // -----------------------------------------------------------------------
   // Precompute floor base Ys for 3D stacking (for View3D)
@@ -1091,18 +1959,83 @@ function App() {
   }, [activeFloorId, walls, furniture, stairs, closedLoops, belowFloorLoops, activeFloorIndex, floors]);
 
   // -----------------------------------------------------------------------
-  // Render
+  // Live Floor Telemetry & Render
   // -----------------------------------------------------------------------
-  // ---- Content-presence check (for onboarding hint) ----
   const hasContent = walls.length > 0 || furniture.length > 0 || stairs.length > 0;
+  const totalAreaSqm = useMemo(
+    () => closedLoops.reduce((sum, l) => sum + (l.area || 0), 0),
+    [closedLoops]
+  );
+  const validationIssuesCount =
+    invalidStairIds.size + overlappingFurnIds.size + unsupportedWallIds.size;
+  const validationSummaryParts = [];
+  if (invalidStairIds.size > 0) validationSummaryParts.push(`${invalidStairIds.size} invalid stair(s)`);
+  if (overlappingFurnIds.size > 0) validationSummaryParts.push(`${overlappingFurnIds.size} overlapping item(s)`);
+  if (unsupportedWallIds.size > 0) validationSummaryParts.push(`${unsupportedWallIds.size} unsupported wall(s)`);
+
+  const floorMetrics = {
+    walls: walls.length,
+    rooms: closedLoops.length,
+    areaSqm: totalAreaSqm,
+    issueCount: validationIssuesCount,
+    issueSummary: validationSummaryParts.join(' · '),
+  };
 
   // ---- Landing page view ----
   if (currentView === 'home') {
     return (
-      <LandingPage
-        onLaunchStudio={() => setCurrentView('studio')}
-        onLoadTemplate={handleLoadTemplate}
-      />
+      <>
+        <LandingPage
+          onLaunchStudio={() => setCurrentView('studio')}
+          onLoadTemplate={handleLoadTemplate}
+          onOpenAiConvert={() => {
+            setCurrentView('studio');
+            setShowAiModal(true);
+          }}
+          onLoadProject={handleLoadProject}
+          autosaveDraft={autosaveDraft}
+          onResumeDraft={handleResumeDraft}
+          onDiscardDraft={handleDiscardDraft}
+          userProfile={userProfile}
+          savedProjects={savedProjects}
+          onOpenProjects={() => setShowProjectsModal(true)}
+          onResumeSavedProject={handleOpenSavedProject}
+          onOpenAuth={() => setShowAuthModal(true)}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+        />
+        <Suspense fallback={null}>
+          {showAuthModal && (
+            <AuthModal
+              onClose={() => setShowAuthModal(false)}
+              onSuccess={(user) => {
+                setAuthUser(user);
+                showToast('Signed in! Your projects sync automatically.', 'success');
+              }}
+            />
+          )}
+          {showProjectsModal && (
+            <ProjectsModal
+              projects={savedProjects}
+              activeProjectKey={projectMeta?.projectId || null}
+              userProfile={userProfile}
+              loading={projectsLoading}
+              hasCurrentWork={hasContent}
+              onOpenProject={handleOpenSavedProject}
+              onNewProject={handleNewBlankProject}
+              onSaveCurrentCopy={handleSaveCurrentToLibrary}
+              onRenameProject={handleRenameSavedProject}
+              onDuplicateProject={handleDuplicateSavedProject}
+              onDeleteProject={handleDeleteSavedProject}
+              onToggleShareProject={handleToggleShareProject}
+              onOpenAuth={() => setShowAuthModal(true)}
+              onSignOut={handleSignOut}
+              onClose={() => setShowProjectsModal(false)}
+            />
+          )}
+        </Suspense>
+        <StudioDialog {...(dialogState || { open: false })} open={Boolean(dialogState)} />
+      </>
     );
   }
 
@@ -1115,281 +2048,343 @@ function App() {
         onSaveProject={handleSaveProject}
         onLoadProject={handleLoadProject}
         onExportGlb={handleExportGlb}
+        onExportBlueprintSvg={handleExportBlueprintSvg}
+        onExportBlueprintPng={handleExportBlueprintPng}
+        onExport3dSnapshot={handleExport3dSnapshot}
+        onExportScheduleCsv={() => handleExportScheduleCsv(null)}
+        onOpenSchedule={() => setShowScheduleModal(true)}
         onClear={handleClear}
         onUndo={undo}
         onRedo={redo}
         canUndo={canUndo}
         canRedo={canRedo}
-        selectedId={selectedId}
-        onDeleteSelected={handleDeleteSelected}
         isDirty={isDirty}
+        hasTemplateGuide={activeTemplateGuide !== null}
         guideActive={isGuideOpen && activeTemplateGuide !== null}
         onToggleGuide={handleToggleGuide}
         onAiConvert={() => setShowAiModal(true)}
+        viewportMode={viewportMode}
+        onSelectViewportPreset={handleSelectViewportPreset}
+        userProfile={userProfile}
+        syncStatus={syncStatus}
+        savedProjectsCount={savedProjects.length}
+        onOpenProjects={() => setShowProjectsModal(true)}
+        onOpenAuth={() => setShowAuthModal(true)}
+        onShareCurrentProject={handleShareCurrentProject}
+        isSharedView={isSharedView}
+        onForkSharedProject={handleForkSharedProject}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
       />
 
-      <Toolbar mode={mode} onModeChange={setMode} />
+      <div className="studio-workspace">
+        {/* Left Vertical Drafting Tool Rail */}
+        <Toolbar
+          mode={mode}
+          onModeChange={setMode}
+          selectedId={selectedId}
+          onDeleteSelected={handleDeleteSelected}
+          onFitView={() => setCanvas2dCenterTrigger((n) => n + 1)}
+        />
 
-      {/* Floor selector bar */}
-      <FloorBar
-        floors={floors}
-        activeFloorId={activeFloorId}
-        showAllFloors={showAllFloors}
-        onSelectFloor={setActiveFloorId}
-        onAddFloor={handleAddFloor}
-        onDeleteFloor={handleDeleteFloor}
-        onToggleShowAll={() => setShowAllFloors((prev) => !prev)}
-      />
+        {/* Center Drafting & Spatial Stage */}
+        <div className="studio-center-column">
+          <FloorBar
+            floors={floors}
+            floorBaseYs={floorBaseYs}
+            activeFloorId={activeFloorId}
+            showAllFloors={showAllFloors}
+            onSelectFloor={setActiveFloorId}
+            onAddFloor={handleAddFloor}
+            onDeleteFloor={requestDeleteFloor}
+            onToggleShowAll={() => setShowAllFloors((prev) => !prev)}
+            metrics={floorMetrics}
+          />
 
-      <StatusBar
-        mode={mode}
-        hasContent={hasContent}
-        hintDismissed={hintDismissed}
-        onDismissHint={() => setHintDismissed(true)}
-      />
+          <main className="main-content">
+            <div className="viewport-split" ref={splitContainerRef}>
+              {/* LEFT — 2D canvas (always shows active floor only) */}
+              <div
+                className={`panel panel-left vp-pane ${viewportMode === '3d' ? 'vp-pane-hidden' : ''}`}
+                style={
+                  viewportMode === 'split'
+                    ? { width: `${splitPct}%`, flex: 'none' }
+                    : viewportMode === '2d'
+                    ? { width: '100%', flex: '1 1 0%' }
+                    : { display: 'none' }
+                }
+              >
+                <Canvas2D
+                  walls={walls}
+                  doors={doors}
+                  windows={windows}
+                  rooms={rooms}
+                  closedLoops={closedLoops}
+                  materials={materials}
+                  furniture={furniture}
+                  stairs={stairs}
+                  selectedDoorStyle={selectedDoorStyle}
+                  selectedWindowStyle={selectedWindowStyle}
+                  selectedFurnitureType={selectedFurnitureType}
+                  selectedStairType={selectedStairType}
+                  snapRotation={snapRotation}
+                  mode={mode}
+                  selectedId={selectedId}
+                  invalidStairIds={invalidStairIds}
+                  overlappingFurnIds={overlappingFurnIds}
+                  unsupportedWallIds={unsupportedWallIds}
+                  belowFloorWalls={belowFloorWalls}
+                  belowFloorLoops={belowFloorLoops}
+                  isGroundFloor={activeFloorIndex <= 0}
+                  onAddWall={handleAddWall}
+                  onAddDoor={handleAddDoor}
+                  onAddWindow={handleAddWindow}
+                  onAddFurniture={handleAddFurniture}
+                  onSelect={handleSelect}
+                  onDoorMoveStart={handleDoorMoveStart}
+                  onMoveDoor={handleMoveDoor}
+                  onCommitMoveDoor={handleCommitMoveDoor}
+                  onWindowMoveStart={handleWindowMoveStart}
+                  onMoveWindow={handleMoveWindow}
+                  onCommitMoveWindow={handleCommitMoveWindow}
+                  onEndpointStart={handleEndpointStart}
+                  onMoveWallEndpoint={handleMoveWallEndpoint}
+                  onCommitWallEndpoint={handleCommitWallEndpoint}
+                  onFurnMoveStart={handleFurnMoveStart}
+                  onMoveFurniture={handleMoveFurniture}
+                  onCommitMoveFurniture={handleCommitMoveFurniture}
+                  onFurnRotateStart={handleFurnRotateStart}
+                  onSetFurnitureRotation={handleSetFurnitureRotation}
+                  onCommitFurnitureRotation={handleCommitFurnitureRotation}
+                  onAddStair={handleAddStair}
+                  onStairMoveStart={handleStairMoveStart}
+                  onMoveStair={handleMoveStair}
+                  onCommitMoveStair={handleCommitMoveStair}
+                  onStairRotateStart={handleStairRotateStart}
+                  onSetStairRotation={handleSetStairRotation}
+                  onCommitStairRotation={handleCommitStairRotation}
+                  onToggleDoor={handleToggleDoor}
+                  centerTrigger={canvas2dCenterTrigger}
+                  gridStep={gridStep}
+                  onChangeGridStep={setGridStep}
+                  showAnnotations={showAnnotations}
+                  onToggleAnnotations={() => setShowAnnotations((v) => !v)}
+                  hasContent={hasContent}
+                  hintDismissed={hintDismissed}
+                  onDismissHint={() => setHintDismissed(true)}
+                  theme={theme}
+                />
+              </div>
 
-      <main className="main-content">
-        <div className="viewport-split" ref={splitContainerRef}>
-          {/* Floating Viewport Presets Switcher */}
-          <div className="vp-preset-bar" role="toolbar" aria-label="Viewport Layout">
-            <button
-              type="button"
-              className={`vp-preset-btn ${viewportMode === '2d' ? 'vp-preset-active' : ''}`}
-              onClick={() => handleSelectViewportPreset('2d')}
-              title="2D Drafting View Only"
-            >
-              2D Only
-            </button>
-            <button
-              type="button"
-              className={`vp-preset-btn ${viewportMode === 'split' ? 'vp-preset-active' : ''}`}
-              onClick={() => handleSelectViewportPreset('split')}
-              title="Split View (2D + 3D)"
-            >
-              Split
-            </button>
-            <button
-              type="button"
-              className={`vp-preset-btn ${viewportMode === '3d' ? 'vp-preset-active' : ''}`}
-              onClick={() => handleSelectViewportPreset('3d')}
-              title="3D Inspection View Only"
-            >
-              3D Only
-            </button>
-          </div>
+              {/* Draggable vertical divider */}
+              {viewportMode === 'split' && (
+                <div
+                  className={`vp-divider ${isDraggingSplit ? 'dragging' : ''}`}
+                  onMouseDown={handleSplitMouseDown}
+                  title="Drag horizontally to resize 2D and 3D views"
+                />
+              )}
 
-          {/* LEFT — 2D canvas (always shows active floor only) */}
-          <div
-            className={`panel panel-left vp-pane ${viewportMode === '3d' ? 'vp-pane-hidden' : ''}`}
-            style={
-              viewportMode === 'split'
-                ? { width: `${splitPct}%`, flex: 'none' }
-                : viewportMode === '2d'
-                ? { width: '100%', flex: '1 1 0%' }
-                : { display: 'none' }
-            }
-          >
-            <Canvas2D
-              walls={walls}
-              doors={doors}
-              windows={windows}
-              closedLoops={closedLoops}
-              materials={materials}
-              furniture={furniture}
-              stairs={stairs}
-              selectedFurnitureType={selectedFurnitureType}
-              selectedStairType={selectedStairType}
-              snapRotation={snapRotation}
-              mode={mode}
-              selectedId={selectedId}
-              invalidStairIds={invalidStairIds}
-              overlappingFurnIds={overlappingFurnIds}
-              unsupportedWallIds={unsupportedWallIds}
-              // Below-floor reference data
-              belowFloorWalls={belowFloorWalls}
-              belowFloorLoops={belowFloorLoops}
-              isGroundFloor={activeFloorIndex <= 0}
-              onAddWall={handleAddWall}
-              onAddDoor={handleAddDoor}
-              onAddWindow={handleAddWindow}
-              onAddFurniture={handleAddFurniture}
-              onSelect={handleSelect}
-              // Door move — live/commit
-              onDoorMoveStart={handleDoorMoveStart}
-              onMoveDoor={handleMoveDoor}
-              onCommitMoveDoor={handleCommitMoveDoor}
-              // Window move — live/commit
-              onWindowMoveStart={handleWindowMoveStart}
-              onMoveWindow={handleMoveWindow}
-              onCommitMoveWindow={handleCommitMoveWindow}
-              // Wall endpoint drag — live/commit
-              onEndpointStart={handleEndpointStart}
-              onMoveWallEndpoint={handleMoveWallEndpoint}
-              onCommitWallEndpoint={handleCommitWallEndpoint}
-              // Furniture move — live/commit
-              onFurnMoveStart={handleFurnMoveStart}
-              onMoveFurniture={handleMoveFurniture}
-              onCommitMoveFurniture={handleCommitMoveFurniture}
-              // Furniture rotate handle (2D) — live/commit
-              onFurnRotateStart={handleFurnRotateStart}
-              onSetFurnitureRotation={handleSetFurnitureRotation}
-              onCommitFurnitureRotation={handleCommitFurnitureRotation}
-              
-              onAddStair={handleAddStair}
-              onStairMoveStart={handleStairMoveStart}
-              onMoveStair={handleMoveStair}
-              onCommitMoveStair={handleCommitMoveStair}
-              onStairRotateStart={handleStairRotateStart}
-              onSetStairRotation={handleSetStairRotation}
-              onCommitStairRotation={handleCommitStairRotation}
+              {/* RIGHT — live 3D viewport */}
+              <div
+                className={`panel panel-right vp-pane ${viewportMode === '2d' ? 'vp-pane-hidden' : ''}`}
+                style={
+                  viewportMode === 'split'
+                    ? { width: `calc(${100 - splitPct}% - 5px)`, flex: '1 1 0%' }
+                    : viewportMode === '3d'
+                    ? { width: '100%', flex: '1 1 0%' }
+                    : { display: 'none' }
+                }
+              >
+                <Suspense fallback={<div className="viewport-loading-fallback">Loading 3D engine...</div>}>
+                  <View3D
+                    walls={walls}
+                    doors={doors}
+                    windows={windows}
+                    rooms={rooms}
+                    closedLoops={closedLoops}
+                    materials={materials}
+                    furniture={furniture}
+                    stairs={stairs}
+                    invalidStairIds={invalidStairIds}
+                    overlappingFurnIds={overlappingFurnIds}
+                    unsupportedWallIds={unsupportedWallIds}
+                    allFloors={floors}
+                    activeFloorId={activeFloorId}
+                    floorBaseYs={floorBaseYs}
+                    showAllFloors={showAllFloors}
+                    selectedId={selectedId}
+                    mode={mode}
+                    snapRotation={snapRotation}
+                    onSelect={handleSelect}
+                    onToggleDoor={handleToggleDoor}
+                    onFurnRotateStart={handleFurnRotateStart}
+                    onSetFurnitureRotation={handleSetFurnitureRotation}
+                    onCommitFurnitureRotation={handleCommitFurnitureRotation}
+                    snapshotRef={view3dSnapshotRef}
+                    onTakeSnapshot={handleExport3dSnapshot}
+                    walkMode={walkMode}
+                    onWalkModeChange={setWalkMode}
+                    theme={theme}
+                  />
+                </Suspense>
+              </div>
 
-              // Misc
-              onToggleDoor={handleToggleDoor}
-              centerTrigger={canvas2dCenterTrigger}
-            />
-          </div>
+              {isDraggingSplit && <div className="vp-drag-overlay" />}
+            </div>
 
-          {/* Draggable vertical divider */}
-          {viewportMode === 'split' && (
-            <div
-              className={`vp-divider ${isDraggingSplit ? 'dragging' : ''}`}
-              onMouseDown={handleSplitMouseDown}
-              title="Drag horizontally to resize 2D and 3D views"
-            />
-          )}
+            {isGuideOpen && activeTemplateGuide && (
+              <TemplateGuideDrawer
+                template={activeTemplateGuide}
+                onClose={handleCloseGuide}
+              />
+            )}
+          </main>
 
-          {/* RIGHT — live 3D viewport */}
-          <div
-            className={`panel panel-right vp-pane ${viewportMode === '2d' ? 'vp-pane-hidden' : ''}`}
-            style={
-              viewportMode === 'split'
-                ? { width: `calc(${100 - splitPct}% - 5px)`, flex: '1 1 0%' }
-                : viewportMode === '3d'
-                ? { width: '100%', flex: '1 1 0%' }
-                : { display: 'none' }
-            }
-          >
-            <View3D
-              // Active floor (for single-floor editing)
-              walls={walls}
-              doors={doors}
-              windows={windows}
-              rooms={rooms}
-              closedLoops={closedLoops}
-              materials={materials}
-              furniture={furniture}
-              stairs={stairs}
-              invalidStairIds={invalidStairIds}
-              overlappingFurnIds={overlappingFurnIds}
-              unsupportedWallIds={unsupportedWallIds}
-              // Multi-floor
-              allFloors={floors}
-              activeFloorId={activeFloorId}
-              floorBaseYs={floorBaseYs}
-              showAllFloors={showAllFloors}
-              // UI state
-              selectedId={selectedId}
-              mode={mode}
-              snapRotation={snapRotation}
-              onSelect={handleSelect}
-              onToggleDoor={handleToggleDoor}
-              // Furniture rotate handle (3D) — live/commit
-              onFurnRotateStart={handleFurnRotateStart}
-              onSetFurnitureRotation={handleSetFurnitureRotation}
-              onCommitFurnitureRotation={handleCommitFurnitureRotation}
-            />
-          </div>
+          <DebugPanel data={design} isOpen={debugOpen} onClose={() => setDebugOpen(false)} />
 
-          {/* Drag overlay to ensure smooth tracking over canvas/WebGL */}
-          {isDraggingSplit && <div className="vp-drag-overlay" />}
+          <StatusBar
+            mode={mode}
+            debugOpen={debugOpen}
+            onToggleDebug={() => setDebugOpen((v) => !v)}
+          />
         </div>
 
-        {/* SIDEBAR */}
+        {/* Right Property Inspector Sidebar */}
         <Sidebar
           selectedId={selectedId}
           walls={walls}
+          doors={doors}
+          windows={windows}
           closedLoops={closedLoops}
           rooms={rooms}
           materials={materials}
           furniture={furniture}
+          selectedDoorStyle={selectedDoorStyle}
+          selectedWindowStyle={selectedWindowStyle}
           selectedFurnitureType={selectedFurnitureType}
           snapRotation={snapRotation}
           mode={mode}
-          // Discrete callbacks (no snapshot needed)
+          onUpdateRoomName={handleUpdateRoomName}
           onUpdateRoomRoof={handleUpdateRoomRoof}
           onApplyWallMaterialToAll={handleApplyWallMaterialToAll}
           onApplyRoofMaterialToAll={handleApplyRoofMaterialToAll}
-          selectedFurnitureType={selectedFurnitureType}
+          onSelectDoorStyle={setSelectedDoorStyle}
+          onSelectWindowStyle={setSelectedWindowStyle}
+          onUpdateDoorProps={handleUpdateDoorProps}
+          onUpdateWindowProps={handleUpdateWindowProps}
           onSelectFurnitureType={handleSelectFurnitureType}
-          
           selectedStairType={selectedStairType}
           onSelectStairType={handleSelectStairType}
-
-          // Wall material — live/commit
+          onToggleDoor={handleToggleDoor}
+          onFlipDoorHinge={handleFlipDoorHinge}
+          onFlipDoorSwing={handleFlipDoorSwing}
           onWallMatStart={handleWallMatStart}
           onUpdateWallMaterial={handleUpdateWallMaterial}
           onCommitWallMaterial={handleCommitWallMaterial}
-          // Wall dimensions — live/commit
           onWallDimStart={handleWallDimStart}
           onUpdateWallDimensions={handleUpdateWallDimensions}
           onCommitWallDimensions={handleCommitWallDimensions}
-          // Roof material — live/commit
           onRoofMatStart={handleRoofMatStart}
           onUpdateRoomRoofMaterial={handleUpdateRoomRoofMaterial}
           onCommitRoofMaterial={handleCommitRoofMaterial}
-          // Roof height — live/commit
           onRoofHeightStart={handleRoofHeightStart}
           onUpdateRoomRoofHeight={handleUpdateRoomRoofHeight}
           onCommitRoofHeight={handleCommitRoofHeight}
-          // Floor color — live/commit
           onFloorColorStart={handleFloorColorStart}
           onUpdateRoomFloor={handleUpdateRoomFloor}
           onCommitRoomFloor={handleCommitRoomFloor}
-          // Global materials — live/commit
           onGlobalMatStart={handleGlobalMatStart}
           onUpdateMaterials={handleUpdateMaterials}
           onCommitMaterials={handleCommitMaterials}
-          // Furniture — live/commit
           onFurnColorStart={handleFurnColorStart}
           onUpdateFurnitureColor={handleUpdateFurnitureColor}
           onCommitFurnitureColor={handleCommitFurnitureColor}
           onFurnScaleStart={handleFurnScaleStart}
           onUpdateFurnitureScale={handleUpdateFurnitureScale}
           onCommitFurnitureScale={handleCommitFurnitureScale}
-
-          // Stair continuous
           onStairColorStart={handleStairColorStart}
           onUpdateStairColor={handleUpdateStairColor}
           onCommitStairColor={handleCommitStairColor}
-          
           onStairDimStart={handleStairDimStart}
           onUpdateStairDimensions={handleUpdateStairDimensions}
           onCommitStairDimensions={handleCommitStairDimensions}
           onStairTurnChange={handleStairTurnChange}
-          
           activeFloorIndex={activeFloorIndex}
           totalFloors={(design?.floors || []).length}
           floorHeight={activeFloorHeight}
           stairs={stairs}
-
-          // Misc
           onToggleSnapRotation={() => setSnapRotation((prev) => !prev)}
           isOpen={sidebarOpen}
           onToggleOpen={() => setSidebarOpen((prev) => !prev)}
         />
+      </div>
 
-        {/* Floating debug JSON panel */}
-        <DebugPanel data={design} />
-
-        {/* Template Guide Drawer — shown when isGuideOpen=true and a template was loaded */}
-        {isGuideOpen && activeTemplateGuide && (
-          <TemplateGuideDrawer
-            template={activeTemplateGuide}
-            onClose={handleCloseGuide}
+      <Suspense fallback={null}>
+        {/* AI Convert Modal */}
+        {showAiModal && (
+          <AiConvertModal
+            onClose={() => setShowAiModal(false)}
+            onGenerateProject={handleAiGenerateProject}
+            theme={theme}
           />
         )}
-        {showAiModal && <AiConvertModal onClose={() => setShowAiModal(false)} onGenerateProject={handleAiGenerateProject} />}
-      </main>
+
+        {/* Room & Material Quantity Schedule Modal */}
+        {showScheduleModal && (
+          <ScheduleModal
+            design={design}
+            projectName={projectName}
+            onExportCsv={(sched) => handleExportScheduleCsv(sched)}
+            onClose={() => setShowScheduleModal(false)}
+          />
+        )}
+
+        {/* Auth Sign In / Create Account Modal */}
+        {showAuthModal && (
+          <AuthModal
+            onClose={() => setShowAuthModal(false)}
+            onSuccess={(user) => {
+              setAuthUser(user);
+              showToast('Signed in! Your work syncs automatically to the cloud.', 'success');
+            }}
+          />
+        )}
+
+        {/* Saved Cloud & Local Projects Library Modal */}
+        {showProjectsModal && (
+          <ProjectsModal
+            projects={savedProjects}
+            activeProjectKey={projectMeta?.projectId || null}
+            userProfile={userProfile}
+            loading={projectsLoading}
+            hasCurrentWork={hasContent}
+            onOpenProject={handleOpenSavedProject}
+            onNewProject={handleNewBlankProject}
+            onSaveCurrentCopy={handleSaveCurrentToLibrary}
+            onRenameProject={handleRenameSavedProject}
+            onDuplicateProject={handleDuplicateSavedProject}
+            onDeleteProject={handleDeleteSavedProject}
+            onToggleShareProject={handleToggleShareProject}
+            onOpenAuth={() => setShowAuthModal(true)}
+            onSignOut={handleSignOut}
+            onClose={() => setShowProjectsModal(false)}
+          />
+        )}
+      </Suspense>
+
+      {/* In-App Confirmation / Alert Dialog */}
+      <StudioDialog {...(dialogState || { open: false })} open={Boolean(dialogState)} />
+
+      {/* Studio Toast Notification */}
+      {toast && (
+        <div className={`ai-toast ai-toast--${toast.tone || 'info'}`} role="status" aria-live="polite">
+          {toast.tone === 'success' && <CheckCircle2 size={15} aria-hidden="true" />}
+          {toast.tone === 'error' && <AlertTriangle size={15} aria-hidden="true" />}
+          {toast.tone === 'info' && <Info size={15} aria-hidden="true" />}
+          <span>{toast.message}</span>
+        </div>
+      )}
     </div>
   );
 }

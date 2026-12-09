@@ -1,144 +1,149 @@
 import React, { useState } from 'react';
-import { X, ChevronDown, ChevronRight, Layers, Grid, ArrowUpFromLine, DoorOpen, Sofa, Box, Lightbulb } from 'lucide-react';
+import {
+  ArrowUpFromLine,
+  BookOpen,
+  Box,
+  ChevronDown,
+  ChevronRight,
+  DoorOpen,
+  Grid,
+  Info,
+  Layers,
+  Sofa,
+  X,
+} from 'lucide-react';
 
 // ---------------------------------------------------------------------------
-// Step definitions — shared architectural explanation content
+// Step definitions — architectural guide content
 // ---------------------------------------------------------------------------
 const STEPS = [
   {
     id: 'walls',
-    icon: <Grid size={15} />,
+    icon: <Grid size={14} />,
     title: 'Outer Wall Enclosure',
     summary: 'Closed polygon from connected walls',
     content: (
       <>
         <p>
-          Four or more walls are drawn on the 2D canvas and <strong>snap at their endpoints</strong> to form
-          a closed polygon. Envisioner detects closed loops automatically using a graph traversal
-          algorithm — the moment the last wall endpoint touches the first wall's start point, a
-          <em> room polygon</em> is born and the floor slab is rendered in 3D.
+          Walls drawn on the 2D canvas <strong>snap at their endpoints</strong> to form
+          a closed polygon. Envisioner traverses the wall graph automatically — the moment
+          endpoints enclose a loop, a <em>room slab</em> extrudes into the 3D scene.
         </p>
         <p className="guide-tip">
-          💡 Try selecting any outer wall and adjusting its <strong>Height</strong> or
-          <strong> Thickness</strong> in the sidebar.
+          <Info size={12} aria-hidden="true" />
+          <span>
+            Select any wall to refine its <strong>Height</strong>, <strong>Thickness</strong>, or surface material in the Inspector.
+          </span>
         </p>
       </>
     ),
   },
   {
     id: 'zones',
-    icon: <Layers size={15} />,
+    icon: <Layers size={14} />,
     title: 'Interior Spatial Zoning',
     summary: 'T-junction divider walls',
     content: (
       <>
         <p>
-          Interior partition walls start on the outer perimeter and terminate at a T-junction,
-          splitting the room polygon into distinct spatial zones — bedroom, kitchen, bathroom, dining.
-          Envisioner re-runs the closed-loop detection after every wall addition.
+          Interior partition walls split the outer loop into sub-rooms using T-junction graph resolution, updating floor polygons dynamically on every edit.
         </p>
         <p className="guide-tip">
-          💡 Interior dividers do not need to form their own closed loop — they inherit the
-          containing room's slab and can host doors independently.
+          <Info size={12} aria-hidden="true" />
+          <span>
+            Partition walls inherit floor slabs cleanly and host independent doors.
+          </span>
         </p>
       </>
     ),
   },
   {
     id: 'stairs',
-    icon: <ArrowUpFromLine size={15} />,
+    icon: <ArrowUpFromLine size={14} />,
     title: 'Vertical Circulation (Stairs)',
-    summary: 'Floor-to-floor L-Shape / U-Shape stair volumes',
+    summary: 'Floor-to-floor L-Shape / U-Shape volumes',
     content: (
       <>
         <p>
-          Stairs connect <strong>Floor 0 → Floor 1</strong> using a parametric volumetric model.
-          Each stair knows its source and destination floor IDs. The stairwell opening
-          (the ceiling cutout on the upper floor) is computed from the stair's exact footprint polygon
-          using the same SAT geometry engine — ensuring the slab is punched precisely where the stair rises.
+          Stairs bridge stacked levels parametrically. Upper-floor slab cutouts are automatically punctured directly over each stair&apos;s SAT footprint polygon.
         </p>
         <p className="guide-tip">
-          💡 Select a stair and use the sidebar to change its <strong>Width</strong>, <strong>Run</strong>,
-          or <strong>Turn Direction</strong>. Switch to "All Floors" view to see the stairwell cutout.
+          <Info size={12} aria-hidden="true" />
+          <span>
+            Switch to <strong>3D: All Levels</strong> in the top Levels bar to inspect stacked stairwell openings.
+          </span>
         </p>
       </>
     ),
   },
   {
     id: 'openings',
-    icon: <DoorOpen size={15} />,
+    icon: <DoorOpen size={14} />,
     title: 'Fenestration (Doors & Windows)',
-    summary: 'CSG cutouts hosted on wall vectors',
+    summary: 'CSG cutouts hosted along wall vectors',
     content: (
       <>
         <p>
-          Doors and windows are hosted along a wall's vector as a fractional <em>position</em> (0–1)
-          from the wall's start to end point. In 3D, the engine performs
-          <strong> CSG (Constructive Solid Geometry)</strong> — subtracting the opening volume
-          from the wall mesh to create a geometrically accurate cutout with proper frame geometry.
+          Doors and windows bind to host wall segments as fractional offsets (0–1) and perform true volumetric <strong>CSG subtractions</strong> in 3D with mitered frames and glazing.
         </p>
         <p className="guide-tip">
-          💡 Switch to Door mode (<strong>D</strong> key) and click any wall to place a door.
-          Drag the door glyph in 2D view to reposition it along the wall.
+          <Info size={12} aria-hidden="true" />
+          <span>
+            Press <kbd>D</kbd> for Doors or <kbd>N</kbd> for Windows, then click any wall segment to place.
+          </span>
         </p>
       </>
     ),
   },
   {
     id: 'furniture',
-    icon: <Sofa size={15} />,
+    icon: <Sofa size={14} />,
     title: 'Spatial Furnishing & Wall Clamping',
-    summary: 'SAT collision detection with wall boundary enforcement',
+    summary: 'SAT collision checks with boundary clamping',
     content: (
       <>
         <p>
-          Furniture items use <strong>SAT (Separating Axis Theorem)</strong> to detect overlaps with
-          other furniture and walls. When dragging a piece near a wall interior face,
-          the system automatically <em>clamps</em> the item's footprint so it stops
-          flush with the wall surface — mimicking how furniture sits against walls in real spaces.
+          Furniture volumes validate overlaps using the <strong>Separating Axis Theorem (SAT)</strong> and clamp smoothly flush against interior wall surfaces while dragging.
         </p>
         <p className="guide-tip">
-          💡 Press <strong>F</strong> to enter Furniture mode, select an item type,
-          then click inside a room to place it. Press <strong>R</strong> to rotate 15°.
+          <Info size={12} aria-hidden="true" />
+          <span>
+            Press <kbd>F</kbd> to place furniture inside rooms, and press <kbd>R</kbd> in Select mode to rotate 15°.
+          </span>
         </p>
       </>
     ),
   },
   {
     id: 'roof',
-    icon: <Box size={15} />,
+    icon: <Box size={14} />,
     title: 'Roof Architecture & GLB Export',
-    summary: 'Parametric gable/flat roof + universal 3D export',
+    summary: 'Flat / pitched hip roofs + GLTF 2.0 binary',
     content: (
       <>
         <p>
-          Select any closed room in the sidebar, toggle <strong>Roof On</strong>, and choose
-          <strong> Flat</strong> or <strong>Gable</strong>. Gable roofs are calculated from
-          the room's bounding axis — the ridge runs along the longest span and the hip triangles
-          are constructed at the correct pitch angle from the roof height parameter.
-        </p>
-        <p>
-          When you click <strong>[Export .GLB]</strong>, the entire multi-floor design
-          (walls, slabs, roofs, furniture, stairs) is serialized into a
-          standards-compliant <strong>GLTF 2.0 Binary</strong> file readable by any
-          AR/VR viewer, Blender, or WebXR runtime.
+          Select any closed floor slab, enable a roof in the <strong>Structure</strong> tab, and switch between Flat slabs and pitched roofs with adjustable ridge height.
         </p>
         <p className="guide-tip">
-          💡 Select a room → Sidebar → Roof section → Enable roof → Choose Gable → adjust Height.
-          Then export GLB and open in any GLTF viewer to inspect the full 3D model.
+          <Info size={12} aria-hidden="true" />
+          <span>
+            Click <strong>Export .GLB</strong> anytime to download a standards-compliant multi-floor 3D binary scene.
+          </span>
         </p>
       </>
     ),
   },
 ];
 
-// ---------------------------------------------------------------------------
-// AccordionStep — single collapsible step
-// ---------------------------------------------------------------------------
 function AccordionStep({ step, index, isOpen, onToggle }) {
   return (
     <div className={`guide-step ${isOpen ? 'guide-step-open' : ''}`}>
-      <button className="guide-step-header" onClick={onToggle} aria-expanded={isOpen}>
+      <button
+        type="button"
+        className="guide-step-header"
+        onClick={onToggle}
+        aria-expanded={isOpen}
+      >
         <span className="guide-step-num">{String(index + 1).padStart(2, '0')}</span>
         <span className="guide-step-icon">{step.icon}</span>
         <span className="guide-step-title-wrap">
@@ -149,18 +154,11 @@ function AccordionStep({ step, index, isOpen, onToggle }) {
           {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         </span>
       </button>
-      {isOpen && (
-        <div className="guide-step-body">
-          {step.content}
-        </div>
-      )}
+      {isOpen && <div className="guide-step-body">{step.content}</div>}
     </div>
   );
 }
 
-// ---------------------------------------------------------------------------
-// TemplateGuideDrawer — slide-in from the right
-// ---------------------------------------------------------------------------
 export default function TemplateGuideDrawer({ template, onClose }) {
   const [openStep, setOpenStep] = useState(0);
 
@@ -171,20 +169,28 @@ export default function TemplateGuideDrawer({ template, onClose }) {
   }
 
   return (
-    <div className="guide-drawer glass" role="complementary" aria-label="Template architectural guide">
-      {/* Header */}
+    <aside
+      className="guide-drawer"
+      role="complementary"
+      aria-label="Template architectural guide"
+    >
       <div className="guide-drawer-header">
         <div className="guide-drawer-title-row">
-          <Lightbulb size={16} className="guide-drawer-icon" />
-          <span className="guide-drawer-title">How It's Built</span>
+          <BookOpen size={14} className="guide-drawer-icon" aria-hidden="true" />
+          <span className="guide-drawer-title">Blueprint Architecture</span>
         </div>
         <div className="guide-drawer-sub">{template.title}</div>
-        <button className="guide-drawer-close" onClick={onClose} title="Close guide">
-          <X size={15} />
+        <button
+          type="button"
+          className="guide-drawer-close"
+          onClick={onClose}
+          title="Close guide"
+          aria-label="Close guide"
+        >
+          <X size={14} />
         </button>
       </div>
 
-      {/* Stats overview pill row */}
       <div className="guide-stats-row">
         <div className="guide-stat-pill">
           <span className="guide-stat-val">{template.floors}</span>
@@ -206,7 +212,6 @@ export default function TemplateGuideDrawer({ template, onClose }) {
         </div>
       </div>
 
-      {/* Accordion steps */}
       <div className="guide-steps-list">
         {STEPS.map((step, i) => (
           <AccordionStep
@@ -219,11 +224,10 @@ export default function TemplateGuideDrawer({ template, onClose }) {
         ))}
       </div>
 
-      {/* Footer tip */}
       <div className="guide-footer">
-        <Lightbulb size={12} />
-        <span>Select any wall or stair to adjust its properties in the Sidebar.</span>
+        <Info size={12} aria-hidden="true" />
+        <span>Select any wall, slab, or stair in 2D/3D to inspect parameters.</span>
       </div>
-    </div>
+    </aside>
   );
 }

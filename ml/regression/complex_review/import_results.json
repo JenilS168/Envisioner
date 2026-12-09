@@ -1,0 +1,66 @@
+{
+  "compact": {
+    "before": {
+      "walls": 35,
+      "rooms": 0,
+      "openings": 15,
+      "furniture": 0,
+      "dangling": 13
+    },
+    "after": {
+      "walls": 24,
+      "rooms": 6,
+      "openings": 17,
+      "furniture": 0,
+      "dangling": 4
+    }
+  },
+  "stairs": {
+    "before": {
+      "walls": 53,
+      "rooms": 2,
+      "openings": 23,
+      "furniture": 0,
+      "dangling": 16
+    },
+    "after": {
+      "walls": 41,
+      "rooms": 5,
+      "openings": 16,
+      "furniture": 4,
+      "dangling": 10
+    }
+  },
+  "color": {
+    "before": {
+      "walls": 31,
+      "rooms": 3,
+      "openings": 17,
+      "furniture": 0,
+      "dangling": 14
+    },
+    "after": {
+      "walls": 27,
+      "rooms": 4,
+      "openings": 17,
+      "furniture": 0,
+      "dangling": 8
+    }
+  },
+  "garage": {
+    "before": {
+      "walls": 56,
+      "rooms": 3,
+      "openings": 19,
+      "furniture": 0,
+      "dangling": 22
+    },
+    "after": {
+      "walls": 53,
+      "rooms": 6,
+      "openings": 17,
+      "furniture": 3,
+      "dangling": 15
+    }
+  }
+}

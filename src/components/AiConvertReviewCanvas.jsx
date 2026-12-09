@@ -6,27 +6,53 @@
  * Does NOT allow dragging geometry — corrections via the inspector panel only.
  */
 
-import React, { useRef, useEffect, useCallback, useState, useMemo } from 'react';
+import React, { useRef, useEffect, useCallback, useMemo } from 'react';
 
 import { STAIR_CATALOG, getStairOutline } from '../utils/stairs';
 import { furnitureCorners } from '../utils/furniture';
 
-// Color scheme for review canvas
-const COLORS = {
-  wall:     '#6BA3D6',   // blue
-  wallDis:  '#4a5568',   // disabled wall
-  room:     'rgba(72, 187, 120, 0.18)', // translucent green
-  roomBdr:  'rgba(72, 187, 120, 0.5)',
-  door:     '#F6AD55',   // orange
-  window:   '#63E5E0',   // cyan
-  ignored:  '#718096',   // gray
-  selected: '#14B8A6',   // accent teal
-  endpoint: '#90CDF4',
-};
-
-const CANVAS_BG     = '#12141A';
-const GRID_COLOR    = 'rgba(255,255,255,0.04)';
-const LABEL_COLOR   = '#A0AEC0';
+// Theme-aware color schemes for review canvas
+function getPalette(isLight) {
+  return isLight
+    ? {
+        bg:       '#F6F5F0',
+        grid:     'rgba(24, 26, 24, 0.06)',
+        label:    '#4B504A',
+        subLabel: 'rgba(75, 80, 74, 0.72)',
+        wall:     '#1F2937',
+        wallDis:  '#9CA3AF',
+        room:     'rgba(13, 148, 136, 0.12)',
+        roomBdr:  'rgba(13, 148, 136, 0.45)',
+        door:     '#B45309',
+        window:   '#0284C7',
+        ignored:  '#6B7280',
+        selected: '#0D9488',
+        selRoom:  'rgba(13, 148, 136, 0.22)',
+        endpoint: '#181A18',
+        furnStroke: '#6D28D9',
+        furnPend:   '#B45309',
+        furnText:   '#374151',
+      }
+    : {
+        bg:       '#101315',
+        grid:     'rgba(255, 255, 255, 0.04)',
+        label:    '#99A2A1',
+        subLabel: 'rgba(153, 162, 161, 0.65)',
+        wall:     '#7DD3FC',
+        wallDis:  '#4B5563',
+        room:     'rgba(47, 196, 151, 0.13)',
+        roomBdr:  'rgba(47, 196, 151, 0.45)',
+        door:     '#F59E0B',
+        window:   '#38BDF8',
+        ignored:  '#6B7280',
+        selected: '#2FC497',
+        selRoom:  'rgba(47, 196, 151, 0.22)',
+        endpoint: '#E3E7E6',
+        furnStroke: '#C084FC',
+        furnPend:   '#FBBF24',
+        furnText:   '#E5E7EB',
+      };
+}
 
 // ---------------------------------------------------------------------------
 export default function AiConvertReviewCanvas({
@@ -43,7 +69,9 @@ export default function AiConvertReviewCanvas({
   onChangeOpening,   // (id, newType) → 'door' | 'window' | 'ignore'
   onRenameRoom,      // (roomId, name)
   onDeleteRoom,      // (roomId)
+  theme = 'dark',
 }) {
+  const COLORS = useMemo(() => getPalette(theme === 'light'), [theme]);
   const canvasRef  = useRef(null);
   const stateRef   = useRef({
     pan:    { x: 0, y: 0 },
@@ -52,7 +80,6 @@ export default function AiConvertReviewCanvas({
     panStart: null,
     panOrigin: null,
   });
-  const [, forceUpdate] = useState(0);
 
   // Compute world bounds from walls
   const worldBounds = useMemo(() => {
@@ -70,21 +97,7 @@ export default function AiConvertReviewCanvas({
 
   // ---- Coordinate transforms ----
   function worldToCanvas(wx, wy, canvas) {
-    const { pan, zoom } = stateRef.current;
-    const { minX, maxX, minY, maxY } = worldBounds;
-    const scale = Math.min(canvas.width, canvas.height) / Math.max(maxX - minX, maxY - minY, 1);
-    const cx = canvas.width / 2 + (wx - (minX + maxX) / 2) * scale * zoom + pan.x;
-    const cy = canvas.height / 2 + (wy - (minY + maxY) / 2) * scale * zoom + pan.y;
-    return { x: cx, y: cy };
-  }
-
-  function canvasToWorld(cx, cy, canvas) {
-    const { pan, zoom } = stateRef.current;
-    const { minX, maxX, minY, maxY } = worldBounds;
-    const scale = Math.min(canvas.width, canvas.height) / Math.max(maxX - minX, maxY - minY, 1);
-    const wx = (cx - canvas.width / 2 - pan.x) / (scale * zoom) + (minX + maxX) / 2;
-    const wy = ((cy - canvas.height / 2 - pan.y) / (scale * zoom)) + (minY + maxY) / 2;
-    return { x: wx, y: wy };
+    return projectPoint(wx, wy, canvas, worldBounds, stateRef.current);
   }
 
   // Disabled wall set
@@ -109,11 +122,11 @@ export default function AiConvertReviewCanvas({
     const { width: W, height: H } = canvas;
 
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = CANVAS_BG;
+    ctx.fillStyle = COLORS.bg;
     ctx.fillRect(0, 0, W, H);
 
     // Grid
-    _drawGrid(ctx, W, H, worldBounds, stateRef.current);
+    _drawGrid(ctx, canvas, worldBounds, stateRef.current, COLORS.grid);
 
     // Room fills
     for (const room of rooms) {
@@ -125,7 +138,7 @@ export default function AiConvertReviewCanvas({
       ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
       ctx.closePath();
-      ctx.fillStyle   = room.id === selectedId ? 'rgba(20,184,166,0.18)' : COLORS.room;
+      ctx.fillStyle   = room.id === selectedId ? COLORS.selRoom : COLORS.room;
       ctx.strokeStyle = room.id === selectedId ? COLORS.selected : COLORS.roomBdr;
       ctx.lineWidth   = 1;
       ctx.fill();
@@ -140,12 +153,12 @@ export default function AiConvertReviewCanvas({
       ctx.closePath();
       const pending = item.needsReview && item.excluded;
       ctx.setLineDash(pending ? [4, 3] : []);
-      ctx.strokeStyle = pending ? '#e9bb70' : '#d5a5f1';
+      ctx.strokeStyle = pending ? COLORS.furnPend : COLORS.furnStroke;
       ctx.stroke();
       ctx.setLineDash([]);
       const center = worldToCanvas(item.x, item.y, canvas);
-      ctx.fillStyle = '#e7c8f8';
-      ctx.font = '10px sans-serif';
+      ctx.fillStyle = COLORS.furnText;
+      ctx.font = '10px Inter, sans-serif';
       ctx.textAlign = 'center';
       const label = STAIR_CATALOG[item.type] ? 'stairs' : item.type;
       ctx.fillText(pending ? label + '?' : label, center.x, center.y);
@@ -218,13 +231,13 @@ export default function AiConvertReviewCanvas({
       ctx.lineTo(cx + halfW * dx - nx * TICK, cy + halfW * dy - ny * TICK);
       ctx.stroke();
 
-      // Icon label
-      const icon = ignored ? '⊗' : (op.type === 'door' ? '🚪' : '🪟');
-      ctx.font         = '11px Inter, sans-serif';
+      // Tag label
+      const tag = ignored ? 'IGN' : (op.type === 'door' ? 'DR' : 'WIN');
+      ctx.font         = '600 9.5px "JetBrains Mono", monospace';
       ctx.fillStyle    = color;
       ctx.textAlign    = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(icon, cx + nx * 12, cy + ny * 12);
+      ctx.fillText(tag, cx + nx * 13, cy + ny * 13);
     }
 
     // Room labels
@@ -232,18 +245,18 @@ export default function AiConvertReviewCanvas({
       const loop = room._loop;
       if (!loop || !loop.bounds) continue;
       const centre = worldToCanvas(loop.bounds.centerX, loop.bounds.centerY, canvas);
-      ctx.font         = '11px Inter, sans-serif';
-      ctx.fillStyle    = LABEL_COLOR;
+      ctx.font         = '600 11px Inter, sans-serif';
+      ctx.fillStyle    = COLORS.label;
       ctx.textAlign    = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(room.name || 'Room', centre.x, centre.y);
       if (room._loop?.area) {
-        ctx.font      = '9px Inter, sans-serif';
-        ctx.fillStyle = 'rgba(160,174,192,0.6)';
+        ctx.font      = '9.5px "JetBrains Mono", monospace';
+        ctx.fillStyle = COLORS.subLabel;
         ctx.fillText(`${room._loop.area.toFixed(1)} m²`, centre.x, centre.y + 14);
       }
     }
-  }, [walls, rooms, furniture, openings, selectedId, disabledWalls, ignoredOpenings, worldBounds]);
+  }, [walls, rooms, furniture, openings, selectedId, disabledWalls, ignoredOpenings, worldBounds, COLORS]);
 
   // ---- Resize observer ----
   useEffect(() => {
@@ -301,23 +314,38 @@ export default function AiConvertReviewCanvas({
     stateRef.current.isPanning = false;
   }, []);
 
-  const handleWheel = useCallback((e) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.1 : 0.91;
-    stateRef.current.zoom = Math.max(0.1, Math.min(20, stateRef.current.zoom * factor));
-    draw();
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const handleWheel = (event) => {
+      event.preventDefault();
+      const factor = event.deltaY < 0 ? 1.1 : 0.91;
+      stateRef.current.zoom = Math.max(0.1, Math.min(20, stateRef.current.zoom * factor));
+      draw();
+    };
+    canvas.addEventListener('wheel', handleWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', handleWheel);
   }, [draw]);
 
+  function fitPlan() {
+    stateRef.current.pan = { x: 0, y: 0 };
+    stateRef.current.zoom = 1;
+    draw();
+  }
+
   return (
-    <canvas
-      ref={canvasRef}
-      style={{ width: '100%', height: '100%', display: 'block', cursor: 'crosshair' }}
-      onMouseDown={handleMouseDown}
-      onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
-      onMouseLeave={handleMouseUp}
-      onWheel={handleWheel}
-    />
+    <>
+      <canvas
+        ref={canvasRef}
+        style={{ width: '100%', height: '100%', display: 'block', cursor: 'crosshair' }}
+        onMouseDown={handleMouseDown}
+        onMouseMove={handleMouseMove}
+        onMouseUp={handleMouseUp}
+        onMouseLeave={handleMouseUp}
+      />
+      <button type="button" className="btn btn-secondary btn-xs ai-fit-plan" onClick={fitPlan}>
+        Fit plan
+      </button>
+    </>
   );
 }
 
@@ -325,13 +353,21 @@ export default function AiConvertReviewCanvas({
 // Private helpers
 // ---------------------------------------------------------------------------
 
-function _drawGrid(ctx, W, H, worldBounds, state) {
-  const { pan, zoom } = state;
+function projectPoint(x, y, canvas, bounds, { pan, zoom }) {
+  const { minX, maxX, minY, maxY } = bounds;
+  const scale = Math.min(canvas.width / Math.max(1, maxX - minX),
+                         canvas.height / Math.max(1, maxY - minY)) * zoom;
+  return {
+    x: canvas.width / 2 + (x - (minX + maxX) / 2) * scale + pan.x,
+    y: canvas.height / 2 + (y - (minY + maxY) / 2) * scale + pan.y,
+  };
+}
+
+function _drawGrid(ctx, canvas, worldBounds, state, gridColor) {
   const { minX, maxX, minY, maxY } = worldBounds;
-  const scale = Math.min(W, H) / Math.max(maxX - minX, maxY - minY, 1);
   const gridSpacing = 1; // 1 metre
 
-  ctx.strokeStyle = GRID_COLOR;
+  ctx.strokeStyle = gridColor;
   ctx.lineWidth   = 1;
 
   const startX = Math.floor(minX) - 1;
@@ -340,17 +376,17 @@ function _drawGrid(ctx, W, H, worldBounds, state) {
   const endY   = Math.ceil(maxY)  + 1;
 
   for (let wx = startX; wx <= endX; wx += gridSpacing) {
-    const cx = W / 2 + (wx - (minX + maxX) / 2) * scale * zoom + pan.x;
+    const cx = projectPoint(wx, 0, canvas, worldBounds, state).x;
     ctx.beginPath();
     ctx.moveTo(cx, 0);
-    ctx.lineTo(cx, H);
+    ctx.lineTo(cx, canvas.height);
     ctx.stroke();
   }
   for (let wy = startY; wy <= endY; wy += gridSpacing) {
-    const cy = H / 2 + (wy - (minY + maxY) / 2) * scale * zoom + pan.y;
+    const cy = projectPoint(0, wy, canvas, worldBounds, state).y;
     ctx.beginPath();
     ctx.moveTo(0, cy);
-    ctx.lineTo(W, cy);
+    ctx.lineTo(canvas.width, cy);
     ctx.stroke();
   }
 }
@@ -361,13 +397,7 @@ function _hitTest(mx, my, walls, rooms, openings, worldBounds, state, canvas) {
   const HIT_ROOM  = 0;  // use point-in-polygon
 
   function wc(wx, wy) {
-    const { pan, zoom } = state;
-    const { minX, maxX, minY, maxY } = worldBounds;
-    const scale = Math.min(canvas.width, canvas.height) / Math.max(maxX - minX, maxY - minY, 1);
-    return {
-      x: canvas.width / 2 + (wx - (minX + maxX) / 2) * scale * zoom + pan.x,
-      y: canvas.height / 2 + (wy - (minY + maxY) / 2) * scale * zoom + pan.y,
-    };
+    return projectPoint(wx, wy, canvas, worldBounds, state);
   }
 
   // Test openings first (smaller targets)

@@ -54,7 +54,57 @@ def host_lines(wall_mask, icons, raw, gray=None):
         result.append([c,a,c,b] if vertical else [a,c,b,c])
     if gray is not None:
         result.extend(printed_diagonals(gray, wall_mask))
+        result.extend(shaded_perimeter(gray, wall_mask))
     return result
+
+
+def shaded_perimeter(gray, wall_mask):
+    """Trace ink-backed exterior edges of a shaded footprint on white paper."""
+    foreground = (gray < 240).astype(np.uint8)
+    contours, _ = cv2.findContours(foreground, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return []
+    outline = max(contours, key=cv2.contourArea)
+    x, y, width, height = cv2.boundingRect(outline)
+    rows, cols = gray.shape
+    if (x < 3 or y < 3 or x + width > cols - 3 or y + height > rows - 3
+            or cv2.contourArea(outline) < 0.15 * gray.size):
+        return []
+
+    footprint = np.zeros_like(foreground)
+    cv2.drawContours(footprint, [outline], -1, 1, cv2.FILLED)
+    kernel = np.ones((9, 9), np.uint8)
+    inside = cv2.erode(footprint, kernel).astype(bool)
+    if not inside.any() or foreground[inside].mean() < 0.80:
+        return []
+
+    rim = footprint - cv2.erode(footprint, np.ones((3, 3), np.uint8))
+    anchors = cv2.dilate(wall_mask, kernel)
+    if anchors[rim.astype(bool)].mean() < 0.30:
+        return []
+
+    # Approximate the boundary at inference resolution. Require ink along
+    # each candidate so a shaded patio or a page border alone adds no walls.
+    corners = cv2.approxPolyDP(outline, 1.8, True).reshape(-1, 2)
+    dark_ink = cv2.erode(gray, np.ones((5, 5), np.uint8))
+    winding = np.sign(cv2.contourArea(outline, oriented=True))
+    lines = []
+    for a, b in zip(corners, np.roll(corners, -1, axis=0)):
+        length = np.linalg.norm(b - a)
+        if length < 8:
+            continue
+        samples = np.linspace(a, b, round(length) + 1)[2:-2]
+        # Exclude corner ink belonging to a wall on either side.
+        xs, ys = np.rint(samples).astype(int).T
+        dx, dy = (b - a) / length
+        inward = winding * np.array([-dy, dx])
+        ix, iy = np.rint(samples + 5 * inward).astype(int).T
+        floor = gray[iy.clip(0, rows - 1), ix.clip(0, cols - 1)].astype(int)
+        stroke = dark_ink[ys, xs]
+        ink = (stroke < 135) & (floor - stroke > 32)
+        if ink.mean() >= 0.18 and ink[len(ink)//4:3*len(ink)//4].any():
+            lines.append([*a.tolist(), *b.tolist()])
+    return lines
 
 
 def printed_diagonals(gray, wall_mask):

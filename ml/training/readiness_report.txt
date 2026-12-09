@@ -1,0 +1,41 @@
+============================================================
+CHECK 1 — Resume: save → reload → step → verify
+============================================================
+Device: cuda
+  Saved state at epoch=2 step=2 lr=1.000e-05
+  Resumed at epoch=2 step=2 lr=1.000e-05
+  Parameters match after reload ✓
+  After 1 resumed step: step=3 lr=1.000e-05
+  Parameters updated: True
+CHECK 1 PASSED ✓
+
+============================================================
+CHECK 2 — Baseline (frozen pretrained) evaluation on val split
+============================================================
+Val split: 2 samples, indices=[6, 9]
+Manifest source: D:\Envisioner\ml\training\split_manifest.json
+Train/val overlap: set() (NONE — OK)
+  Baseline  val_loss=4.5120  room=4.4627  icon=0.0494  (446ms)
+  (Baseline = frozen pretrained hg_furukawa_original, epoch 430, no fine-tuning)
+
+============================================================
+CHECK 3 — Candidate (overfit_test.pt) evaluation on same val split
+============================================================
+  Candidate val_loss=4.0162  room=3.7950  icon=0.2212
+  (Candidate = overfit_test.pt: 50 epochs on 5 synth samples)
+
+  Interpretation:
+    Baseline on val:  4.5120
+    Candidate on val: 4.0162
+    Delta: -0.4958 (better than baseline)
+
+  CAUTION: Both baseline and candidate are evaluated on 2 synthetic val
+  samples from the pilot. This measures fit to synthetic data only.
+  The candidate was deliberately overfit to 5 training samples.
+  Higher candidate val_loss than baseline is expected and correct —
+  the overfit_test.pt is an IMPLEMENTATION CHECK, not a usable model.
+  Do not interpret these numbers as real-plan performance.
+
+============================================================
+ALL READINESS CHECKS PASSED
+============================================================

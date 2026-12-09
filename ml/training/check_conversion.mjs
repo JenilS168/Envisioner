@@ -1,4 +1,4 @@
-// Replay the seven source panels and the independently marked control through HTTP,
+// Replay the source panels and the independently marked control through HTTP,
 // the review adapter, project serialization and the same GLB exporter as the editor.
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -6,12 +6,33 @@ import { resolve, join } from 'node:path';
 import { createServer } from 'vite';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 
+// Source-panel coordinates, including the two bevels of the family room.
+function checkShadedExterior(segments) {
+  const marked = [[15,244,111,244], [332,61,332,103], [332,59,348,45],
+    [350,45,408,45], [409,45,424,61]];
+  for (const [x,y,X,Y] of marked) {
+    const dx = X-x, dy = Y-y, length = Math.hypot(dx,dy);
+    const samples = Math.ceil(length);
+    let hits = 0;
+    for (let i = 0; i <= samples; i++) {
+      const px = x+i*dx/samples, py = y+i*dy/samples;
+      if (segments.some(({x1,y1,x2,y2}) => {
+        const vx = x2-x1, vy = y2-y1, size = Math.hypot(vx,vy);
+        if (!size || Math.abs(vx*dx+vy*dy) < 0.97*size*length) return false;
+        const t = Math.max(0,Math.min(1,((px-x1)*vx+(py-y1)*vy)/(size*size)));
+        return Math.hypot(px-x1-t*vx,py-y1-t*vy) <= 4;
+      })) hits++;
+    }
+    assert.ok(hits/(samples+1) >= 0.9, `Missing shaded exterior at (${x}, ${y})`);
+  }
+}
+
 const port = Number(process.argv[2] ?? '7437');
 const endpoint = `http://127.0.0.1:${port}`;
 const saved = process.argv.includes('--saved');
 if (!saved) {
   const health = await (await fetch(endpoint+'/health')).json();
-  assert.equal(health.pipeline_version,'plan-symbols-5');
+  assert.equal(health.pipeline_version,'plan-symbols-7');
 }
 const out = resolve('ml/training/external_cache/release');
 await mkdir(out,{recursive:true});
@@ -27,22 +48,26 @@ try {
   const {buildExportScene} = await app.ssrLoadModule('/src/utils/exportGlb.js');
   const calibrations = [[346,55*.3048],[309,25.5*.3048],[115,12*.3048],[219,32*.3048],
     [258,28*.3048],[27,1],[99,(15+1/12)*.3048],[266,32*.3048]];
+  const plans = calibrations.map(([px, meters], index) => index < 7
+    ? { name: 'plan'+(index+1), path: 'ml/regression/style_review/plan'+(index+1)+'.png', px, meters }
+    : { name: 'control', path: 'ml/fixtures/plan_a_colored_residential.jpg', px, meters });
+  // Approximate garage width for the screenshot-derived review project.
+  plans.push({name:'shaded-family',path:'ml/fixtures/shaded_family_plan.png',px:96,meters:6.4});
   const results = [];
-  for (const [index,[px,meters]] of calibrations.entries()) {
-    const name = index < 7 ? 'plan'+(index+1) : 'control';
-    const path = index<7 ? 'ml/regression/style_review/'+name+'.png' : 'ml/fixtures/plan_a_colored_residential.jpg';
+  for (const {name,path,px,meters} of plans) {
     const rawPath = join(out,name+'.raw.json');
     let raw;
     if (saved) {
       raw = JSON.parse(await readFile(rawPath));
     } else {
       const form = new FormData();
-      form.append('image',new Blob([await readFile(path)],{type:index<7?'image/png':'image/jpeg'}),path.split('/').pop());
+      form.append('image',new Blob([await readFile(path)],{type:path.endsWith('.png')?'image/png':'image/jpeg'}),path.split('/').pop());
       const response = await fetch(endpoint+'/convert',{method:'POST',body:form});
       assert.ok(response.ok,`Conversion of ${name} returned ${response.status}`);
       raw = await response.json();
       await writeFile(rawPath,JSON.stringify(raw));
     }
+    if (name === 'shaded-family') checkShadedExterior(raw.segments_original_px);
     const draft = adaptMlResponse(raw,{refLine:{x1:0,y1:0,x2:px,y2:0},refLengthMeters:meters},name);
     const items = [...draft.furniture,...draft.stairs].map(item=>({...item,excluded:item.needsReview}));
     const {design}=assembleReviewedProject(draft.walls,draft.rooms,draft.openings,items,new Set(),true);
