@@ -1,13 +1,8 @@
 /**
  * AiConvertModal.jsx — Multi-step modal for AI Floor Plan → 3D conversion (v3).
  *
- * Providers:
- *  • Local ML   — sends image to local Python service (hg_furukawa_original).
- *                 Requires `python ml/server.py` running on localhost:7437.
- *  • Basic      — browser-only Hough pipeline (no server required).
- *
- * Provider identity is preserved in diagData and shown in Review + Diagnostics.
- * Switching provider before processing is explicit — no silent fallback.
+ * Uses the trained Envisioner ML service (`hg_furukawa_original` + post-processing)
+ * hosted locally (`python ml/server.py`) or via `VITE_ML_API_URL`.
  */
 
 import React, {
@@ -21,31 +16,12 @@ import {
 } from 'lucide-react';
 
 import {
-  loadImageFile,
-  analyseColorMode,
-  extractStructuralMask,
-  removeSmallNoise,
-  morphologicalClose,
-  skeletonize,
-} from '../utils/imageProcessing';
-import {
-  detectLineSegments,
-  consolidateDoubleLines,
-  mergeCollinearSegments,
-  snapSegmentsToAxes,
-} from '../utils/lineDetection';
-import {
   calculatePixelsPerMeter,
-  makeCoordTransform,
-  convertSegmentsToWorld,
-  createWallsFromSegments,
-  detectRooms,
-  detectOpenings,
   assembleReviewedProject,
 } from '../utils/planToEnvisioner';
 import { STAIR_CATALOG } from '../utils/stairs';
 import { adaptMlResponse }  from '../utils/mlAdapter';
-import { ML_ENDPOINTS, ML_IS_REMOTE, ML_SERVICE_BASE, PROVIDERS } from '../utils/mlConfig';
+import { ML_ENDPOINTS, ML_IS_REMOTE, ML_SERVICE_BASE } from '../utils/mlConfig';
 import AiConvertReviewCanvas from './AiConvertReviewCanvas';
 import AiDiagnosticsPanel from './AiDiagnosticsPanel';
 
@@ -66,10 +42,6 @@ export default function AiConvertModal({ onClose, onGenerateProject, theme = 'da
   const [imageMeta, setImageMeta]     = useState(null);   // { width, height } original
   const [uploadError, setUploadError] = useState('');
 
-  // Provider selection — default to browser Basic on hosted frontends without a remote ML URL
-  const [provider, setProvider]       = useState(
-    !IS_HOSTED_ORIGIN || ML_IS_REMOTE ? PROVIDERS.LOCAL_ML : PROVIDERS.BASIC
-  );
   // ML service health: null=unchecked, true=ready, false=unavailable
   const [mlHealth, setMlHealth]       = useState(null);
   const [mlHealthMsg, setMlHealthMsg] = useState('');
@@ -106,12 +78,11 @@ export default function AiConvertModal({ onClose, onGenerateProject, theme = 'da
   // xform for opening detection and diagnostics (stored after processing)
   const xformRef = useRef(null);
 
-  // bump this to re-trigger the health check without changing provider
+  // bump this to re-trigger the health check
   const [mlHealthRetry, setMlHealthRetry] = useState(0);
 
-  // ---- ML health check (runs when provider switches to LOCAL_ML or user retries) ----
+  // ---- ML health check (runs on mount or when user retries) ----
   useEffect(() => {
-    if (provider !== PROVIDERS.LOCAL_ML) { setMlHealth(null); return; }
     let cancelled = false;
     setMlHealth(null);
     setMlHealthMsg(
@@ -134,12 +105,12 @@ export default function AiConvertModal({ onClose, onGenerateProject, theme = 'da
         setMlHealth(false);
         setMlHealthMsg(
           IS_HOSTED_ORIGIN && !ML_IS_REMOTE
-            ? 'No cloud ML URL configured — switch to Browser Basic (runs in-browser)'
-            : `ML service unavailable at ${ML_SERVICE_BASE}. Start ml/server.py or use Browser Basic.`
+            ? 'No cloud ML URL configured (set VITE_ML_API_URL).'
+            : `ML service unavailable at ${ML_SERVICE_BASE}.`
         );
       });
     return () => { cancelled = true; };
-  }, [provider, mlHealthRetry]);
+  }, [mlHealthRetry]);
 
   // ---- Escape key ----
   useEffect(() => {
@@ -293,7 +264,7 @@ export default function AiConvertModal({ onClose, onGenerateProject, theme = 'da
   }, [refLine, refLength]);
 
   // --------------------------------------------------------------------------
-  // Step 3 — Processing pipeline (routes to ML or Basic based on provider)
+  // Step 3 — Processing pipeline (trained hg_furukawa_original ML model)
   // --------------------------------------------------------------------------
   async function runProcessing() {
     if (!imageFile) return;
@@ -301,7 +272,6 @@ export default function AiConvertModal({ onClose, onGenerateProject, theme = 'da
     setProcessError('');
     setDiagData(null);
     cancelledRef.current = false;
-    const t0 = Date.now();
 
     // Capture generation token so late async results from a superseded run
     // cannot overwrite state from a newer run.
@@ -316,18 +286,11 @@ export default function AiConvertModal({ onClose, onGenerateProject, theme = 'da
     }
 
     try {
-      if (provider === PROVIDERS.LOCAL_ML) {
-        await runMlProcessing({ myGen, runId, ppmOriginal, t0 });
-      } else {
-        await runBasicProcessing({ myGen, runId, ppmOriginal, t0 });
-      }
+      await runMlProcessing({ myGen, runId });
     } catch (err) {
       console.error('[AI Convert] Processing error:', err);
       setProcessError(
-        `Processing failed: ${err.message || 'Unknown error'}. ` +
-        (provider === PROVIDERS.LOCAL_ML
-          ? `Check ML service (${ML_SERVICE_BASE}) or switch to Browser Basic.`
-          : 'Check the diagnostics panel for details.')
+        `Processing failed: ${err.message || 'Unknown error'}. Check ML service (${ML_SERVICE_BASE}) and try again.`
       );
     } finally {
       setProcessing(false);
@@ -335,9 +298,9 @@ export default function AiConvertModal({ onClose, onGenerateProject, theme = 'da
   }
 
   // --------------------------------------------------------------------------
-  // Local ML path
+  // ML inference path (hg_furukawa_original)
   // --------------------------------------------------------------------------
-  async function runMlProcessing({ myGen, runId, ppmOriginal, t0 }) {
+  async function runMlProcessing({ myGen, runId }) {
     setProcessStage('Sending image to ML service...'); setProcessProgress(10);
     await _yield();
     if (cancelledRef.current) return;
@@ -392,242 +355,6 @@ export default function AiConvertModal({ onClose, onGenerateProject, theme = 'da
     setStep(3);
   }
 
-  // --------------------------------------------------------------------------
-  // Basic (browser heuristic) path — preserved exactly, provider labelled
-  // --------------------------------------------------------------------------
-  async function runBasicProcessing({ myGen, runId, ppmOriginal, t0 }) {
-    try {
-      // Stage 1: Load + resize image
-      setProcessStage('Loading image...'); setProcessProgress(5);
-      await _yield();
-      if (cancelledRef.current) return;
-
-      const loaded = await loadImageFile(imageFile, 1600);
-      const { imageData, width: procW, height: procH, scale: imgScale } = loaded;
-
-      if (cancelledRef.current) return;
-
-      // Build the single coordinate transform for this run
-      const xform = makeCoordTransform(ppmOriginal, procW, procH, imgScale);
-      xformRef.current = xform;
-
-      // Stage 2: Colour analysis + structural mask
-      setProcessStage('Analysing colours...'); setProcessProgress(12);
-      await _yield();
-
-      const colorInfo = analyseColorMode(imageData);
-      const rawMask   = extractStructuralMask(imageData, colorInfo.mode);
-
-      // Stage 3: Noise removal
-      setProcessStage('Removing noise...'); setProcessProgress(25);
-      await _yield();
-      if (cancelledRef.current) return;
-
-      // minSizePx: at least 1% of the smaller image dimension (scales with resolution)
-      const minBlob   = Math.max(8, Math.round(Math.min(procW, procH) * 0.004));
-      const maskClean = removeSmallNoise(rawMask, procW, procH, minBlob);
-
-      // Stage 4: Morphological close (fill small gaps in wall lines)
-      setProcessStage('Filling gaps...'); setProcessProgress(35);
-      await _yield();
-      const maskClosed = morphologicalClose(maskClean, procW, procH, 1);
-
-      // Stage 5: Skeletonize
-      setProcessStage('Thinning structures...'); setProcessProgress(48);
-      await _yield();
-      if (cancelledRef.current) return;
-      const skeleton = skeletonize(maskClosed, procW, procH);
-
-      // Stage 6: Hough line detection
-      setProcessStage('Detecting line segments...'); setProcessProgress(58);
-      await _yield();
-      if (cancelledRef.current) return;
-
-      // Vote threshold: proportional to ppm in processing space (longer walls → more votes)
-      // A wall of 0.5m at ppm_proc pixels should exceed threshold.
-      const ppmProc = xform.ppm;
-      const voteThreshold    = Math.max(20, Math.round(ppmProc * 0.3));
-      const minSegmentLength = Math.max(10, Math.round(ppmProc * 0.15));
-      const maxGap           = Math.max(5,  Math.round(ppmProc * 0.04));
-
-      const rawSegments = detectLineSegments(skeleton, procW, procH, {
-        thetaResolution:  1,
-        rhoResolution:    1,
-        voteThreshold,
-        minSegmentLength,
-        maxGap,
-        scanBand: 2,
-      });
-
-      // Stage 7: Double-line consolidation (replace wall-edges with centrelines)
-      setProcessStage('Consolidating walls...'); setProcessProgress(68);
-      await _yield();
-      if (cancelledRef.current) return;
-
-      // Thickness range in pixels (processing space)
-      const minThickPx = Math.max(4,  Math.round(ppmProc * 0.05)); // ~5cm
-      const maxThickPx = Math.min(60, Math.round(ppmProc * 0.45)); // ~45cm
-
-      const consolidated = consolidateDoubleLines(rawSegments, {
-        minThicknessPx: minThickPx,
-        maxThicknessPx: maxThickPx,
-        angleTolDeg:    4,
-        overlapFrac:    0.35,
-      });
-
-      // Stage 8: Merge collinear segments
-      setProcessStage('Merging segments...'); setProcessProgress(76);
-      await _yield();
-
-      const distTol  = Math.max(4, Math.round(ppmProc * 0.03));
-      const gapTol   = Math.max(8, Math.round(ppmProc * 0.06));
-
-      let merged = mergeCollinearSegments(consolidated, {
-        angleTolerance:    3,
-        distanceTolerance: distTol,
-        gapTolerance:      gapTol,
-      });
-      merged = snapSegmentsToAxes(merged, 8);
-
-      // Stage 9: Convert to world space + create walls
-      setProcessStage('Building wall graph...'); setProcessProgress(84);
-      await _yield();
-      if (cancelledRef.current) return;
-
-      const worldSegs = convertSegmentsToWorld(merged, xform);
-      const walls     = createWallsFromSegments(worldSegs, {
-        thickness: 0.2,
-        height:    2.8,
-        color:     '#D9D4CB',
-        material:  'plaster',
-        snapTol:   0.12,
-        minLength: 0.2,
-      });
-
-      // Count dangling endpoints for diagnostics
-      const epCount = new Map();
-      for (const w of walls) {
-        [[w.start.x, w.start.y], [w.end.x, w.end.y]].forEach(([x, y]) => {
-          const k = `${x},${y}`;
-          epCount.set(k, (epCount.get(k) || 0) + 1);
-        });
-      }
-      const dangling = [...epCount.values()].filter((v) => v === 1).length;
-
-      // Stage 10: Room detection
-      setProcessStage('Detecting rooms...'); setProcessProgress(90);
-      await _yield();
-      if (cancelledRef.current) return;
-
-      const { rooms, loops } = detectRooms(walls, { minArea: 0.6 });
-      const roomsWithLoops = rooms.map((r) => ({
-        ...r,
-        _loop: loops.find((l) => l.id === r.id),
-      }));
-
-      // Stage 11: Opening detection
-      setProcessStage('Detecting openings...'); setProcessProgress(96);
-      await _yield();
-
-      const openings = detectOpenings(walls, loops, skeleton, procW, procH, xform);
-
-      // Done
-      setProcessStage('Complete'); setProcessProgress(100);
-      await _yield();
-
-      // Guard: if this run was superseded by a newer one, discard results silently.
-      if (runGenRef.current !== myGen) return;
-
-      // Per-stage orientation counts (H = within 10° of horizontal, V = within 10° of vertical)
-      function orientationCounts(segs) {
-        let h = 0, v = 0, d = 0;
-        for (const s of segs) {
-          const angle = s.houghAngle ?? (Math.atan2(s.y2 - s.y1, s.x2 - s.x1) * 180 / Math.PI);
-          const norm  = ((angle % 180) + 180) % 180;
-          if (norm <= 10 || norm >= 170) h++;
-          else if (Math.abs(norm - 90) <= 10) v++;
-          else d++;
-        }
-        return { h, v, d };
-      }
-      const rawOrient    = orientationCounts(rawSegments);
-      const mergedOrient = orientationCounts(merged);
-
-      // Coordinate bounds of merged segments (processing pixels)
-      const mergedBounds = merged.length ? {
-        x: [Math.min(...merged.map((s) => Math.min(s.x1, s.x2))), Math.max(...merged.map((s) => Math.max(s.x1, s.x2)))],
-        y: [Math.min(...merged.map((s) => Math.min(s.y1, s.y2))), Math.max(...merged.map((s) => Math.max(s.y1, s.y2)))],
-      } : null;
-
-      // Build diagnostics payload
-      const diag = {
-        // Run identity — answers "what image, what pipeline, when"
-        runId,
-        provider:          'Basic (Browser Heuristics)',
-        providerDetail:    'imageProcessing.js + lineDetection.js + planToEnvisioner.js',
-        inputFile:         imageFile.name,
-        inputDimensions:   imageMeta ? `${imageMeta.width} × ${imageMeta.height} px` : '?',
-        processingDims:    `${procW} × ${procH} px (scale ${loaded.scale.toFixed(3)})`,
-        calibration: {
-          pixelsPerMeterOriginal: ppmOriginal.toFixed(2),
-          pixelsPerMeterProc:     xform.ppm.toFixed(2),
-          coordOrigin:            'image centre → world metres',
-          yAxis:                  'image Y-down → editor Y-down',
-        },
-        timestamp:         new Date().toISOString(),
-
-        // Image data for stage thumbnails
-        originalImageData: imageData,
-        mask:              rawMask,
-        maskCleaned:       maskClean,
-        skeleton,
-        rawSegments,
-        mergedSegments:    merged,
-        wallSegmentsWorld: worldSegs,
-        xform,
-        procWidth:  procW,
-        procHeight: procH,
-        wasRedPlan: colorInfo.mode === 'red',
-
-        counts: {
-          colorMode:        colorInfo.mode,
-          rawSegments:      rawSegments.length,
-          rawH:             rawOrient.h,
-          rawV:             rawOrient.v,
-          rawD:             rawOrient.d,
-          afterConsolidate: consolidated.length,
-          mergedSegments:   merged.length,
-          mergedH:          mergedOrient.h,
-          mergedV:          mergedOrient.v,
-          mergedD:          mergedOrient.d,
-          mergedBounds,
-          walls:            walls.length,
-          dangling,
-          rooms:            rooms.length,
-          openings:         openings.length,
-          duration:         Date.now() - t0,
-        },
-      };
-      setDiagData(diag);
-
-      // Commit to review state
-      setReviewWalls(walls.map((w) => ({ ...w })));
-      setReviewFurniture([]);
-      deletedRoomIds.current.clear();
-      setReviewRooms(roomsWithLoops.map((r) => ({ ...r })));
-      setReviewOpenings(openings.map((o) => ({ ...o })));
-
-      setStep(3);
-    } catch (err) {
-      console.error('[AI Convert] Processing error:', err);
-      setProcessError(
-        `Processing failed: ${err.message || 'Unknown error'}. Check the diagnostics panel for details.`
-      );
-    } finally {
-      setProcessing(false);
-    }
-  }
-
   async function _yield() { return new Promise((r) => setTimeout(r, 0)); }
 
   // --------------------------------------------------------------------------
@@ -670,8 +397,8 @@ export default function AiConvertModal({ onClose, onGenerateProject, theme = 'da
     if (step === 0) return !!imageFile;
     if (step === 1) {
       if (!refLine || !(parseFloat(refLength) > 0) || computedPixelsPerMeter?.error) return false;
-      // Block processing if Local ML is chosen but the service isn't ready
-      if (provider === PROVIDERS.LOCAL_ML && mlHealth !== true) return false;
+      // Block processing when the trained ML service isn't ready
+      if (mlHealth !== true) return false;
       return true;
     }
     if (step === 2) return !processing;
@@ -759,8 +486,6 @@ export default function AiConvertModal({ onClose, onGenerateProject, theme = 'da
                 imageMeta={imageMeta}
                 error={uploadError}
                 onFileSelect={handleFileSelect}
-                provider={provider}
-                onSetProvider={setProvider}
                 mlHealth={mlHealth}
                 mlHealthMsg={mlHealthMsg}
                 onRetryHealth={() => setMlHealthRetry((n) => n + 1)}
@@ -874,7 +599,7 @@ export default function AiConvertModal({ onClose, onGenerateProject, theme = 'da
 // ---------------------------------------------------------------------------
 
 function UploadStep({ imageFile, imagePreview, imageMeta, error, onFileSelect,
-  provider, onSetProvider, mlHealth, mlHealthMsg, onRetryHealth }) {
+  mlHealth, mlHealthMsg, onRetryHealth }) {
   const inputRef = useRef(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const lowRes = imageMeta && (imageMeta.width < 600 || imageMeta.height < 600);
@@ -885,13 +610,13 @@ function UploadStep({ imageFile, imagePreview, imageMeta, error, onFileSelect,
         Upload a 2D architectural floor plan image. Colour plans (red walls) and monochrome scans both work.
       </p>
 
-      {/* Provider selector */}
+      {/* Trained ML model status bar */}
       <div className="ai-provider-bar">
-        <span className="ai-provider-label">Provider:</span>
-        <button
-          className={`ai-provider-btn ${provider === PROVIDERS.LOCAL_ML ? 'active' : ''}`}
-          onClick={() => onSetProvider(PROVIDERS.LOCAL_ML)}
-          title={ML_IS_REMOTE ? `Hosted AI inference (${ML_SERVICE_BASE})` : 'Run the CubiCasa5K ML model locally (requires python ml/server.py)'}
+        <span className="ai-provider-label">AI Model:</span>
+        <span
+          className="ai-provider-btn active"
+          style={{ cursor: 'default' }}
+          title={ML_IS_REMOTE ? `Hosted AI inference (${ML_SERVICE_BASE})` : 'Trained hg_furukawa_original model via ml/server.py'}
         >
           {mlHealth === true
             ? <Wifi size={12} style={{ color: 'var(--accent-primary)' }} />
@@ -899,35 +624,16 @@ function UploadStep({ imageFile, imagePreview, imageMeta, error, onFileSelect,
               ? <WifiOff size={12} style={{ color: 'var(--accent-warning)' }} />
               : <Wifi size={12} style={{ opacity: 0.4 }} />
           }
-          {' '}{ML_IS_REMOTE ? 'Cloud ML' : 'Local ML'}
-        </button>
-        <button
-          className={`ai-provider-btn ${provider === PROVIDERS.BASIC ? 'active' : ''}`}
-          onClick={() => onSetProvider(PROVIDERS.BASIC)}
-          title="Browser-only Hough pipeline — no server required"
-        >
-          Basic / Experimental
-        </button>
-        {provider === PROVIDERS.LOCAL_ML && (
-          <span className={`ai-provider-status ${mlHealth === true ? 'ready' : mlHealth === false ? 'error' : 'checking'}`}>
-            {mlHealth === false && (
-              <>
-                <button className="ai-provider-retry" onClick={onRetryHealth} title="Retry health check">
-                  <RotateCw size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-accent-soft btn-xs"
-                  onClick={() => onSetProvider(PROVIDERS.BASIC)}
-                  style={{ marginLeft: '6px', marginRight: '6px', padding: '2px 8px', fontSize: '0.7rem' }}
-                >
-                  Use Browser Basic
-                </button>
-              </>
-            )}
-            {mlHealthMsg || ''}
-          </span>
-        )}
+          {' '}{ML_IS_REMOTE ? 'Cloud ML (hg_furukawa_original)' : 'Local ML (hg_furukawa_original)'}
+        </span>
+        <span className={`ai-provider-status ${mlHealth === true ? 'ready' : mlHealth === false ? 'error' : 'checking'}`}>
+          {mlHealth === false && (
+            <button className="ai-provider-retry" onClick={onRetryHealth} title="Retry health check" style={{ marginRight: '6px' }}>
+              <RotateCw size={12} />
+            </button>
+          )}
+          {mlHealthMsg || ''}
+        </span>
       </div>
 
       {!imagePreview ? (
@@ -1056,17 +762,9 @@ function ScaleStep({
 
 function ProcessStep({ stage, progress, error, processing }) {
   const stages = [
-    'Loading image...',
-    'Analysing colours...',
-    'Removing noise...',
-    'Filling gaps...',
-    'Thinning structures...',
-    'Detecting line segments...',
-    'Consolidating walls...',
-    'Merging segments...',
-    'Building wall graph...',
-    'Detecting rooms...',
-    'Detecting openings...',
+    'Sending image to ML service...',
+    'Running ML inference...',
+    'Adapting ML results...',
     'Complete',
   ];
 

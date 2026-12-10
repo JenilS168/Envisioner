@@ -32,8 +32,7 @@ export const ML_ENDPOINTS = {
   convert: `${ML_SERVICE_BASE}/convert`,
 };
 
-/** Provider identifiers — used in diagData.provider and UI labels. */
+/** Provider identifier — used in diagData.provider and UI labels. */
 export const PROVIDERS = {
-  BASIC:    'Basic / Experimental',
-  LOCAL_ML: 'Local ML (hg_furukawa_original)',
+  LOCAL_ML: 'Envisioner ML (hg_furukawa_original)',
 };
