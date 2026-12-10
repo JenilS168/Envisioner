@@ -5,7 +5,17 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { isSupabaseConfigured, formatUserProfile, normalizeSupabaseUrl } from '../utils/supabaseClient';
+import {
+  buildEmailConfirmRedirectUrl,
+  captureAuthRedirectContext,
+  clearPendingBrowserVerification,
+  createVerificationSessionId,
+  formatUserProfile,
+  hasMatchingBrowserVerification,
+  isSupabaseConfigured,
+  normalizeSupabaseUrl,
+  registerPendingBrowserVerification,
+} from '../utils/supabaseClient';
 import {
   LOCAL_PROJECTS_STORAGE_KEY,
   ensureProjectKey,
@@ -94,6 +104,61 @@ describe('supabaseClient.js', () => {
     });
     expect(emailProfile.name).toBe('architect');
     expect(emailProfile.initials).toBe('A');
+  });
+
+  it('creates unique verification IDs and builds confirm_session redirect URLs cleanly', () => {
+    const id1 = createVerificationSessionId();
+    const id2 = createVerificationSessionId();
+    expect(id1.length).toBeGreaterThanOrEqual(12);
+    expect(id1).not.toBe(id2);
+
+    expect(buildEmailConfirmRedirectUrl(id1, 'https://envisioner-nine.vercel.app/')).toBe(
+      `https://envisioner-nine.vercel.app/?confirm_session=${encodeURIComponent(id1)}`
+    );
+    expect(buildEmailConfirmRedirectUrl('', 'https://envisioner-nine.vercel.app/')).toBe(
+      'https://envisioner-nine.vercel.app'
+    );
+  });
+
+  it('distinguishes cross-device signup confirmations from Google OAuth, password recovery, and expired links', () => {
+    const mobileSignup = captureAuthRedirectContext(
+      '?confirm_session=sess-abc-123',
+      '#access_token=jwt123&type=signup'
+    );
+    expect(mobileSignup.confirmSession).toBe('sess-abc-123');
+    expect(mobileSignup.callbackType).toBe('signup');
+    expect(mobileSignup.isSignupConfirmation).toBe(true);
+    expect(mobileSignup.errorDescription).toBe('');
+
+    const fallbackSignup = captureAuthRedirectContext('', '#access_token=jwt123&type=signup');
+    expect(fallbackSignup.isSignupConfirmation).toBe(true);
+
+    const googleOauth = captureAuthRedirectContext('', '#access_token=jwt123&token_type=bearer');
+    expect(googleOauth.isSignupConfirmation).toBe(false);
+
+    const recovery = captureAuthRedirectContext('', '#access_token=jwt123&type=recovery');
+    expect(recovery.callbackType).toBe('recovery');
+    expect(recovery.isSignupConfirmation).toBe(false);
+
+    const expired = captureAuthRedirectContext(
+      '',
+      '#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired'
+    );
+    expect(expired.errorDescription).toContain('invalid or has expired');
+    expect(expired.isSignupConfirmation).toBe(false);
+  });
+
+  it('distinguishes same-browser confirmation tabs from separate devices without storing secrets', () => {
+    const laptopStorage = makeMemoryStorage();
+    const mobileStorage = makeMemoryStorage();
+
+    registerPendingBrowserVerification('tok-123', laptopStorage);
+    expect(hasMatchingBrowserVerification('tok-123', laptopStorage)).toBe(true);
+    expect(hasMatchingBrowserVerification('tok-123', mobileStorage)).toBe(false);
+    expect(hasMatchingBrowserVerification('other-tok', laptopStorage)).toBe(false);
+
+    clearPendingBrowserVerification('tok-123', laptopStorage);
+    expect(hasMatchingBrowserVerification('tok-123', laptopStorage)).toBe(false);
   });
 });
 

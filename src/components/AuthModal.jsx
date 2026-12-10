@@ -1,11 +1,18 @@
-import React, { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, Cloud, LogIn, Mail, UserPlus, X } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertCircle, CheckCircle2, Cloud, LogIn, Mail, RefreshCw, ShieldCheck, UserPlus, X } from 'lucide-react';
 import {
+  clearPendingBrowserVerification,
+  createVerificationSessionId,
+  getExistingSessionUser,
   isSupabaseConfigured,
+  registerPendingBrowserVerification,
+  resendSignupConfirmation,
   sendPasswordResetEmail,
   signInWithEmail,
   signInWithGoogle,
+  signOutUser,
   signUpWithEmail,
+  subscribeEmailConfirmed,
   updateUserPassword,
 } from '../utils/supabaseClient';
 
@@ -33,11 +40,19 @@ function GoogleLogoSvg() {
 }
 
 /**
- * AuthModal — Google OAuth & Email/Password sign-in for cloud project persistence.
+ * AuthModal — Google OAuth, Email/Password sign-in, and cross-device email confirmation.
  */
-export default function AuthModal({ onClose, onSuccess, initialMode = 'signin' }) {
+export default function AuthModal({
+  onClose,
+  onSuccess,
+  onSignedOutLocal,
+  confirmedEmail = '',
+  isSameBrowserConfirm = false,
+  initialMode = 'signin',
+}) {
   const configured = isSupabaseConfigured();
-  const [tab, setTab] = useState(initialMode); // 'signin' | 'signup' | 'reset' | 'update_password'
+  // 'signin' | 'signup' | 'reset' | 'update_password' | 'verify_pending' | 'email_confirmed'
+  const [tab, setTab] = useState(initialMode);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -46,19 +61,201 @@ export default function AuthModal({ onClose, onSuccess, initialMode = 'signin' }
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
 
+  // In-memory credentials held solely while awaiting cross-device email verification
+  const [pendingVerify, setPendingVerify] = useState(null);
+  const [verifyHint, setVerifyHint] = useState('');
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const pendingVerifyRef = useRef(null);
+  const attemptInFlightRef = useRef(false);
+  const verifiedDoneRef = useRef(false);
+
+  const clearPendingVerification = useCallback(() => {
+    if (pendingVerifyRef.current?.verifyId) {
+      clearPendingBrowserVerification(pendingVerifyRef.current.verifyId);
+    }
+    pendingVerifyRef.current = null;
+    verifiedDoneRef.current = false;
+    setPendingVerify(null);
+    setVerifyHint('');
+  }, []);
+
+  const handleClose = useCallback(() => {
+    clearPendingVerification();
+    setPassword('');
+    setConfirmPassword('');
+    onClose?.();
+  }, [clearPendingVerification, onClose]);
+
   useEffect(() => {
     setTab(initialMode || 'signin');
     setErrorMsg('');
     setInfoMsg('');
-  }, [initialMode]);
+    if (initialMode !== 'verify_pending') {
+      clearPendingVerification();
+    }
+  }, [initialMode, clearPendingVerification]);
 
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key === 'Escape') onClose?.();
+      if (e.key === 'Escape') handleClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [handleClose]);
+
+  // Clear in-memory pending credentials cleanly on unmount
+  useEffect(() => () => {
+    if (pendingVerifyRef.current?.verifyId) {
+      clearPendingBrowserVerification(pendingVerifyRef.current.verifyId);
+    }
+    pendingVerifyRef.current = null;
+  }, []);
+
+  // Resend button cooldown timer
+  useEffect(() => {
+    if (resendCooldown <= 0) return undefined;
+    const t = setTimeout(() => setResendCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [resendCooldown]);
+
+  const attemptVerifiedSignIn = useCallback(async (source = 'poll') => {
+    const pending = pendingVerifyRef.current;
+    if (!pending || attemptInFlightRef.current || verifiedDoneRef.current) {
+      return { status: 'skip' };
+    }
+    attemptInFlightRef.current = true;
+    if (source === 'manual') {
+      setBusy(true);
+      setErrorMsg('');
+    }
+    try {
+      // Fast path when another tab in this same browser already received the session
+      const existingUser = await getExistingSessionUser();
+      if (existingUser) {
+        verifiedDoneRef.current = true;
+        clearPendingVerification();
+        setPassword('');
+        onSuccess?.(existingUser);
+        onClose?.();
+        return { status: 'signed_in' };
+      }
+
+      const { data, error } = await signInWithEmail(pending.email, pending.password);
+      if (data?.user && data?.session) {
+        verifiedDoneRef.current = true;
+        clearPendingVerification();
+        setPassword('');
+        onSuccess?.(data.user);
+        onClose?.();
+        return { status: 'signed_in' };
+      }
+      const msg = String(error?.message || '');
+      if (/invalid login credentials/i.test(msg)) {
+        clearPendingVerification();
+        setTab('signin');
+        setErrorMsg('An account with this email already exists. Please sign in with your password.');
+        return { status: 'invalid_credentials' };
+      }
+      if (error?.status === 429 || /rate limit|too many/i.test(msg)) {
+        setVerifyHint('Waiting paused briefly due to rate limits — click "I\'ve Confirmed" after opening your email link.');
+        return { status: 'rate_limited' };
+      }
+      if (source === 'manual') {
+        setVerifyHint('Not confirmed yet — tap the link in your email inbox, then try again.');
+      }
+      return { status: 'waiting' };
+    } finally {
+      attemptInFlightRef.current = false;
+      if (source === 'manual') setBusy(false);
+    }
+  }, [clearPendingVerification, onClose, onSuccess]);
+
+  // Cross-device confirmation: Realtime broadcast + tab focus + gentle fallback poll
+  useEffect(() => {
+    if (tab !== 'verify_pending' || !pendingVerify?.verifyId) return undefined;
+
+    let active = true;
+    let pollCount = 0;
+    let paused = false;
+
+    const triggerCheck = async (source) => {
+      if (!active || paused) return;
+      const res = await attemptVerifiedSignIn(source);
+      if (res.status === 'rate_limited' || res.status === 'signed_in' || res.status === 'invalid_credentials') {
+        paused = true;
+      }
+    };
+
+    const unsubscribeRealtime = subscribeEmailConfirmed(pendingVerify.verifyId, () => {
+      triggerCheck('realtime');
+    });
+
+    const onFocus = () => { triggerCheck('focus'); };
+    const onVisChange = () => {
+      if (document.visibilityState === 'visible') triggerCheck('focus');
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisChange);
+
+    const timer = setInterval(() => {
+      pollCount += 1;
+      if (pollCount > 36) {
+        clearInterval(timer);
+        if (active) {
+          setVerifyHint('Auto-check timed out — once you confirm on your phone, click "I\'ve Confirmed — Sign In Now".');
+        }
+        return;
+      }
+      triggerCheck('poll');
+    }, 5000);
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisChange);
+      unsubscribeRealtime();
+    };
+  }, [tab, pendingVerify, attemptVerifiedSignIn]);
+
+  function beginPendingVerification(trimmedEmail, rawPassword, verifyId) {
+    registerPendingBrowserVerification(verifyId);
+    const nextPending = { email: trimmedEmail, password: rawPassword, verifyId };
+    pendingVerifyRef.current = nextPending;
+    verifiedDoneRef.current = false;
+    setPendingVerify(nextPending);
+    setVerifyHint('');
+    setResendCooldown(30);
+    setTab('verify_pending');
+  }
+
+  async function handleResendEmail() {
+    if (!pendingVerify || resendCooldown > 0 || busy) return;
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      const { error } = await resendSignupConfirmation(pendingVerify.email, pendingVerify.verifyId);
+      if (error) {
+        setErrorMsg(error.message || 'Could not resend confirmation email.');
+      } else {
+        setResendCooldown(30);
+        setVerifyHint('Fresh confirmation email sent! Open the link on any device.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleMobileSignOutLocal() {
+    setBusy(true);
+    try {
+      await signOutUser({ scope: 'local' });
+      onSignedOutLocal?.();
+      handleClose();
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handleGoogle() {
     setErrorMsg('');
@@ -134,14 +331,30 @@ export default function AuthModal({ onClose, onSuccess, initialMode = 'signin' }
           onClose?.();
         }
       } else {
-        const { data, error } = await signUpWithEmail(email, password, fullName);
+        const cleanEmail = email.trim();
+        const verifyId = createVerificationSessionId();
+        const { data, error } = await signUpWithEmail(cleanEmail, password, fullName, verifyId);
         if (error) {
           setErrorMsg(error.message || 'Account creation failed.');
         } else if (data?.session) {
+          setPassword('');
           onSuccess?.(data.user);
           onClose?.();
+        } else if (data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+          // Existing account: check whether unconfirmed or already confirmed
+          const check = await signInWithEmail(cleanEmail, password);
+          if (check.data?.user && check.data?.session) {
+            setPassword('');
+            onSuccess?.(check.data.user);
+            onClose?.();
+          } else if (/not confirmed|confirm/i.test(String(check.error?.message || ''))) {
+            beginPendingVerification(cleanEmail, password, verifyId);
+          } else {
+            setTab('signin');
+            setErrorMsg('An account with this email already exists. Please sign in or reset your password.');
+          }
         } else {
-          setInfoMsg('Account created! Check your email inbox to confirm your address, then sign in.');
+          beginPendingVerification(cleanEmail, password, verifyId);
         }
       }
     } finally {
@@ -149,8 +362,29 @@ export default function AuthModal({ onClose, onSuccess, initialMode = 'signin' }
     }
   }
 
+  const isStandaloneFlow =
+    tab === 'update_password' || tab === 'verify_pending' || tab === 'email_confirmed';
+
+  const headerTitle =
+    tab === 'update_password'
+      ? 'Create New Password'
+      : tab === 'verify_pending'
+      ? 'Confirm Your Email'
+      : tab === 'email_confirmed'
+      ? 'Email Address Confirmed'
+      : 'Sign In to Envisioner Cloud';
+
+  const headerSubtitle =
+    tab === 'update_password'
+      ? 'Choose a new password for your Envisioner Cloud account'
+      : tab === 'verify_pending'
+      ? 'Open the link on your phone or laptop — we will sign you in here automatically'
+      : tab === 'email_confirmed'
+      ? 'Your Envisioner Cloud email address has been verified'
+      : 'Save & resume your projects automatically across sessions';
+
   return (
-    <div className="hdr-modal-backdrop" onClick={onClose} role="presentation">
+    <div className="hdr-modal-backdrop" onClick={handleClose} role="presentation">
       <div
         className="hdr-modal auth-modal"
         role="dialog"
@@ -161,16 +395,10 @@ export default function AuthModal({ onClose, onSuccess, initialMode = 'signin' }
         <div className="hdr-modal-header">
           <Cloud size={18} style={{ color: 'var(--accent-primary)' }} />
           <div style={{ flex: 1 }}>
-            <h3 id="auth-modal-title">
-              {tab === 'update_password' ? 'Create New Password' : 'Sign In to Envisioner Cloud'}
-            </h3>
-            <div className="schedule-subtitle">
-              {tab === 'update_password'
-                ? 'Choose a new password for your Envisioner Cloud account'
-                : 'Save & resume your projects automatically across sessions'}
-            </div>
+            <h3 id="auth-modal-title">{headerTitle}</h3>
+            <div className="schedule-subtitle">{headerSubtitle}</div>
           </div>
-          <button type="button" className="hdr-modal-close" onClick={onClose} aria-label="Close sign in">
+          <button type="button" className="hdr-modal-close" onClick={handleClose} aria-label="Close sign in">
             <X size={15} />
           </button>
         </div>
@@ -184,7 +412,113 @@ export default function AuthModal({ onClose, onSuccess, initialMode = 'signin' }
           </div>
         )}
 
-        {tab !== 'update_password' && (
+        {tab === 'verify_pending' && pendingVerify && (
+          <div className="auth-verify-card">
+            <div className="auth-alert auth-alert--success" role="status">
+              <Mail size={15} style={{ flexShrink: 0, marginTop: '1px' }} aria-hidden="true" />
+              <span>
+                Confirmation link sent to <strong>{pendingVerify.email}</strong>. Open it on any device (including your mobile phone) — keep this window open and it will log you in automatically.
+              </span>
+            </div>
+
+            <div className="auth-verify-status">
+              <span className="auth-verify-dot" aria-hidden="true" />
+              <span>{verifyHint || 'Waiting for email confirmation...'}</span>
+            </div>
+
+            {errorMsg && (
+              <div className="auth-alert auth-alert--error" role="alert">
+                <AlertCircle size={14} aria-hidden="true" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="btn btn-accent auth-submit-btn"
+              onClick={() => attemptVerifiedSignIn('manual')}
+              disabled={busy}
+            >
+              <CheckCircle2 size={14} aria-hidden="true" />
+              <span>{busy ? 'Checking...' : "I've Confirmed — Sign In Now"}</span>
+            </button>
+
+            <div className="auth-verify-actions">
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                onClick={handleResendEmail}
+                disabled={busy || resendCooldown > 0}
+              >
+                <RefreshCw size={12} aria-hidden="true" />
+                <span>{resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend Email'}</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                onClick={() => {
+                  clearPendingVerification();
+                  setErrorMsg('');
+                  setTab('signup');
+                }}
+              >
+                Use another email
+              </button>
+            </div>
+          </div>
+        )}
+
+        {tab === 'email_confirmed' && (
+          <div className="auth-verify-card">
+            <div className="auth-alert auth-alert--success" role="status">
+              <ShieldCheck size={16} style={{ flexShrink: 0, marginTop: '1px' }} aria-hidden="true" />
+              <span>
+                {confirmedEmail
+                  ? <><strong>{confirmedEmail}</strong> is now verified!</>
+                  : 'Your email address is now verified!'}
+                {isSameBrowserConfirm
+                  ? ' Your original Envisioner tab is now signed in — you can close this tab now.'
+                  : ' If you started signing up on your laptop or another tab, that window is signing in automatically — you can safely close this page now.'}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              className="btn btn-accent auth-submit-btn"
+              onClick={handleClose}
+              disabled={busy}
+            >
+              <CheckCircle2 size={14} aria-hidden="true" />
+              <span>{isSameBrowserConfirm ? 'Continue in This Tab' : 'Continue to Envisioner on This Device'}</span>
+            </button>
+
+            {isSameBrowserConfirm ? (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ width: '100%', justifyContent: 'center' }}
+                onClick={() => {
+                  window.close();
+                  handleClose();
+                }}
+              >
+                <span>Close This Tab</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ width: '100%', justifyContent: 'center' }}
+                onClick={handleMobileSignOutLocal}
+                disabled={busy}
+              >
+                <span>Done — Sign Out This Device Only</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {!isStandaloneFlow && (
           <>
             <button
               type="button"
@@ -225,7 +559,8 @@ export default function AuthModal({ onClose, onSuccess, initialMode = 'signin' }
           </>
         )}
 
-        <form className="auth-form" onSubmit={handleSubmit}>
+        {tab !== 'verify_pending' && tab !== 'email_confirmed' && (
+          <form className="auth-form" onSubmit={handleSubmit}>
           {tab === 'signup' && (
             <div className="form-group">
               <label className="form-label" htmlFor="auth-fullname">Full Name</label>
@@ -352,6 +687,7 @@ export default function AuthModal({ onClose, onSuccess, initialMode = 'signin' }
             </button>
           )}
         </form>
+        )}
       </div>
     </div>
   );

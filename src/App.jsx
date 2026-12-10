@@ -37,8 +37,12 @@ import {
 } from './utils/project';
 import { readAutosave, saveAutosave, clearAutosave, designHasContent } from './utils/autosave';
 import {
-  getSupabaseClient,
+  broadcastEmailConfirmed,
+  clearInitialAuthRedirectContext,
   formatUserProfile,
+  getInitialAuthRedirectContext,
+  getSupabaseClient,
+  hasMatchingBrowserVerification,
   signOutUser,
 } from './utils/supabaseClient';
 import {
@@ -167,6 +171,15 @@ function App() {
   const [showScheduleModal, setShowScheduleModal] = useState(false);
   const [showAuthModal, setShowAuthModal]         = useState(false);
   const [authModalMode, setAuthModalMode]         = useState('signin');
+  const [confirmIsSameBrowser, setConfirmIsSameBrowser] = useState(false);
+  const showAuthModalRef                          = useRef(false);
+  const authModalModeRef                          = useRef('signin');
+  useEffect(() => {
+    showAuthModalRef.current = showAuthModal;
+    authModalModeRef.current = authModalMode;
+  }, [showAuthModal, authModalMode]);
+  const initialAuthRedirectRef                    = useRef(getInitialAuthRedirectContext());
+  const handledSignupRedirectRef                  = useRef(false);
   const [showProjectsModal, setShowProjectsModal] = useState(false);
   const [debugOpen, setDebugOpen]                 = useState(false);
   const [toast, setToast]             = useState(null); // { message, tone }
@@ -753,22 +766,72 @@ function App() {
   useEffect(() => {
     if (!supabase) return undefined;
     let mounted = true;
+
+    const cleanAuthRedirectUrl = () => {
+      if (typeof window === 'undefined') return;
+      const sp = new URLSearchParams(window.location.search);
+      const authParams = ['code', 'confirm_session', 'type', 'token_hash', 'error', 'error_description'];
+      const hadAuthParam = authParams.some((k) => sp.has(k));
+      if (hadAuthParam || window.location.hash.includes('access_token=') || window.location.hash.includes('error=')) {
+        for (const k of authParams) sp.delete(k);
+        const cleanQs = sp.toString();
+        const cleanUrl = `${window.location.pathname}${cleanQs ? `?${cleanQs}` : ''}`;
+        window.history.replaceState({}, '', cleanUrl);
+      }
+    };
+
+    const completeSignupConfirmationRedirect = () => {
+      if (!mounted || handledSignupRedirectRef.current) return;
+      handledSignupRedirectRef.current = true;
+      const ctx = initialAuthRedirectRef.current;
+      const sameBrowser = hasMatchingBrowserVerification(ctx.confirmSession);
+      cleanAuthRedirectUrl();
+      clearInitialAuthRedirectContext();
+      initialAuthRedirectRef.current = getInitialAuthRedirectContext();
+      broadcastEmailConfirmed(ctx.confirmSession || '');
+      setConfirmIsSameBrowser(sameBrowser);
+      setAuthModalMode('email_confirmed');
+      setShowAuthModal(true);
+    };
+
+    if (initialAuthRedirectRef.current.errorDescription) {
+      const errMsg = initialAuthRedirectRef.current.errorDescription;
+      cleanAuthRedirectUrl();
+      clearInitialAuthRedirectContext();
+      initialAuthRedirectRef.current = getInitialAuthRedirectContext();
+      showToast(errMsg, 'error', 6000);
+    }
+
     supabase.auth.getSession().then(({ data }) => {
-      if (mounted) setAuthUser(data?.session?.user || null);
+      if (!mounted) return;
+      const sessionUser = data?.session?.user || null;
+      setAuthUser(sessionUser);
+      if (sessionUser && initialAuthRedirectRef.current.isSignupConfirmation) {
+        completeSignupConfirmationRedirect();
+      }
     });
+
     const { data: subscription } = supabase.auth.onAuthStateChange((event, session) => {
       if (!mounted) return;
       setAuthUser(session?.user || null);
       if (event === 'PASSWORD_RECOVERY') {
+        cleanAuthRedirectUrl();
         setAuthModalMode('update_password');
         setShowAuthModal(true);
-      } else if (event === 'SIGNED_IN' && typeof window !== 'undefined') {
-        const sp = new URLSearchParams(window.location.search);
-        if (sp.has('code') || window.location.hash.includes('access_token=')) {
-          sp.delete('code');
-          const cleanQs = sp.toString();
-          const cleanUrl = `${window.location.pathname}${cleanQs ? `?${cleanQs}` : ''}`;
-          window.history.replaceState({}, '', cleanUrl);
+      } else if (event === 'SIGNED_IN') {
+        if (initialAuthRedirectRef.current.isSignupConfirmation && session?.user) {
+          completeSignupConfirmationRedirect();
+        } else {
+          cleanAuthRedirectUrl();
+          if (
+            showAuthModalRef.current &&
+            authModalModeRef.current !== 'update_password' &&
+            authModalModeRef.current !== 'email_confirmed'
+          ) {
+            setShowAuthModal(false);
+            setAuthModalMode('signin');
+            showToast('Signed in! Your work syncs automatically to the cloud.', 'success');
+          }
         }
       }
     });
@@ -776,7 +839,7 @@ function App() {
       mounted = false;
       subscription?.subscription?.unsubscribe();
     };
-  }, [supabase]);
+  }, [supabase, showToast]);
 
   // Ref for accessing latest active Studio design inside auth-login sync effect cleanly
   const latestWorkRef = useRef({ design, projectMeta, projectName, activeFloorId });
@@ -2022,7 +2085,17 @@ function App() {
           {showAuthModal && (
             <AuthModal
               initialMode={authModalMode}
-              onClose={() => { setShowAuthModal(false); setAuthModalMode('signin'); }}
+              confirmedEmail={authUser?.email || ''}
+              isSameBrowserConfirm={confirmIsSameBrowser}
+              onClose={() => {
+                setShowAuthModal(false);
+                setAuthModalMode('signin');
+                setConfirmIsSameBrowser(false);
+              }}
+              onSignedOutLocal={() => {
+                setAuthUser(null);
+                showToast('Email confirmed! Signed out of this device.', 'success');
+              }}
               onSuccess={(user) => {
                 setAuthUser(user);
                 showToast(
@@ -2032,6 +2105,7 @@ function App() {
                   'success'
                 );
                 setAuthModalMode('signin');
+                setConfirmIsSameBrowser(false);
               }}
             />
           )}
@@ -2365,7 +2439,17 @@ function App() {
         {showAuthModal && (
           <AuthModal
             initialMode={authModalMode}
-            onClose={() => { setShowAuthModal(false); setAuthModalMode('signin'); }}
+            confirmedEmail={authUser?.email || ''}
+            isSameBrowserConfirm={confirmIsSameBrowser}
+            onClose={() => {
+              setShowAuthModal(false);
+              setAuthModalMode('signin');
+              setConfirmIsSameBrowser(false);
+            }}
+            onSignedOutLocal={() => {
+              setAuthUser(null);
+              showToast('Email confirmed! Signed out of this device.', 'success');
+            }}
             onSuccess={(user) => {
               setAuthUser(user);
               showToast(
@@ -2375,6 +2459,7 @@ function App() {
                 'success'
               );
               setAuthModalMode('signin');
+              setConfirmIsSameBrowser(false);
             }}
           />
         )}
