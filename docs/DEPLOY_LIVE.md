@@ -1,54 +1,49 @@
 # Publishing Envisioner Live Online
 
-Follow these steps in order to publish **Envisioner** to a public HTTPS URL with Google Sign-In, Cloud Save, Client Share Links (`?share=...`), and optional hosted AI Floor-Plan Conversion.
+Follow these steps in order to publish **Envisioner** to a public HTTPS URL with Google Sign-In, Email Auth + Password Reset, Client Share Links (`?share=...`), and live Cloud ML Floor-Plan Conversion.
 
 ---
 
-## Step 1 — Update Supabase Database & Auth Redirects
+## Step 1 — Fix Email Confirmation, Forgot Password & Google Sign-In Redirects
 
-1. Open your **Supabase Dashboard -> SQL Editor**.
-2. Paste and run the full script in [`supabase/schema.sql`](../supabase/schema.sql).
-   - This safely adds `is_public`, `share_slug`, and the public read-only share policy without disturbing existing saved projects.
-3. Open **Supabase Dashboard -> Authentication -> URL Configuration**:
-   - **Site URL**: set to your live site URL (once deployed in Step 2), e.g. `https://envisioner-studio.vercel.app`.
-   - **Redirect URLs**: add both:
-     - `http://localhost:5173/**`
-     - `https://your-live-domain.vercel.app/**`
+If Supabase email links redirect back to `localhost`, your Supabase **URL Configuration** still points to `localhost`. Update it once:
 
----
+1. Open your **Supabase Dashboard -> Authentication -> URL Configuration**.
+2. Set **Site URL** to your live Vercel URL (e.g., `https://envisioner-xxx.vercel.app` — **not** `localhost`).
+3. Under **Redirect URLs**, click **Add URL** and add BOTH:
+   - `https://envisioner-xxx.vercel.app/**`
+   - `http://localhost:5173/**`
+4. Click **Save**.
 
-## Step 2 — Deploy the Frontend (Vercel or Netlify)
-
-### Option A: Vercel (Recommended)
-1. Push this repository to GitHub (`.env.local` and `ml_env/` are already excluded in `.gitignore`).
-2. Go to [vercel.com](https://vercel.com) -> **Add New -> Project** and import your repo.
-   - [`vercel.json`](../vercel.json) configures Vite (`npm run build` -> `dist`) and SPA routing automatically.
-3. Under **Environment Variables**, add:
-   - `VITE_SUPABASE_URL` = your Supabase Project URL
-   - `VITE_SUPABASE_ANON_KEY` = your Supabase `anon` public key
-   - *(Optional, after Step 4)* `VITE_ML_API_URL` = your deployed ML server URL
-4. Click **Deploy**.
-
-### Option B: Netlify
-1. Import the repo in Netlify (reads [`netlify.toml`](../netlify.toml) automatically).
-2. Add the same `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` environment variables in **Site Configuration -> Environment Variables** and deploy.
+Also ensure you ran [`supabase/schema.sql`](../supabase/schema.sql) in **Supabase -> SQL Editor** so `is_public` and `share_slug` exist, and confirm your **Google Cloud OAuth -> Authorized JavaScript origins** includes `https://envisioner-xxx.vercel.app`.
 
 ---
 
-## Step 3 — Allow Live Domain in Google OAuth (If Using Google Sign-In)
+## Step 2 — Deploy Frontend on Vercel
 
-1. Go to **Google Cloud Console -> APIs & Services -> Credentials -> Your OAuth 2.0 Client ID**.
-2. Under **Authorized JavaScript origins**, add your live frontend URL (e.g. `https://envisioner-studio.vercel.app`).
-3. Confirm **Authorized redirect URIs** contains your Supabase callback (`https://<your-project-ref>.supabase.co/auth/v1/callback`).
+1. Push to `https://github.com/JenilS168/Envisioner.git` (`main`).
+2. Import the repository in **Vercel** (reads [`vercel.json`](../vercel.json) & [`package.json`](../package.json) automatically).
+3. In **Project Settings -> Environment Variables**, add:
+   - `VITE_SUPABASE_URL`
+   - `VITE_SUPABASE_ANON_KEY`
+   - *(Added in Step 3 below)* `VITE_ML_API_URL`
 
 ---
 
-## Step 4 (Optional) — Host the Python AI Converter (`ml/server.py`) Online
+## Step 3 — Host the Python ML Model (`ml/server.py`) Online (Free 16 GB RAM on Hugging Face Spaces)
 
-Even without a remote server, **Browser Basic** mode inside **AI Import** works directly in visitors' browsers. To enable **Cloud ML** (`hg_furukawa_original` PyTorch model) for online visitors:
+Vercel only hosts the React frontend — PyTorch (`torch`) + the `66.58 MB` Hourglass checkpoint need ~1–1.5 GB RAM in a Python Docker container (too large for Render's 512 MB free tier, but **completely free** on **Hugging Face Spaces Docker** with **16 GB RAM**).
 
-1. Deploy the [`ml/`](../ml) folder as a Docker container using [`ml/Dockerfile`](../ml/Dockerfile) (works on **Railway**, **Render**, **Fly.io**, or **Google Cloud Run** — allocate >= 2 GB RAM for CPU inference).
-2. Set container environment variables:
-   - `ENVISIONER_ALLOWED_ORIGINS=https://your-live-domain.vercel.app,http://localhost:5173`
-   - `HOST=0.0.0.0`
-3. Copy your deployed ML service HTTPS URL (for example `https://envisioner-ml.up.railway.app`) and add it to Vercel / Netlify as `VITE_ML_API_URL`, then trigger one redeploy of the frontend.
+1. Create a free account at **[huggingface.co](https://huggingface.co)** -> click **+ New Space**.
+2. Set:
+   - **Space name**: `envisioner-ml`
+   - **License**: `mit`
+   - **Select the Space SDK**: **Docker** -> **Blank**
+   - **Space hardware**: **CPU basic · 2 vCPU · 16 GB (Free)**
+3. Create a file named **`README.md`** in the Space (above any text, add HF's YAML block with `app_port: 7860`), and upload/push the runtime files from your [`ml/`](../ml) folder (`Dockerfile`, `requirements-cpu.txt`, `.dockerignore`, `*.py`, `symbols/`, `models/`).
+   - Once `Running`, copy your Space direct URL: `https://<your-hf-username>-envisioner-ml.hf.space`.
+4. Go to **Vercel -> Project Settings -> Environment Variables**, add:
+   - `VITE_ML_API_URL` = `https://<your-hf-username>-envisioner-ml.hf.space`
+5. Click **Deployments -> Redeploy** in Vercel. Your **AI Import** will now use **Cloud ML** live for all users!
+
+*(Meanwhile, **Browser Basic** inside **AI Import** already works inside the browser with zero backend required.)*

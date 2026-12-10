@@ -123,6 +123,17 @@ export async function sendPasswordResetEmail(email) {
 }
 
 /**
+ * Updates the signed-in user's password after following a recovery link.
+ */
+export async function updateUserPassword(newPassword) {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { data: null, error: new Error('Supabase is not configured yet.') };
+  }
+  return client.auth.updateUser({ password: String(newPassword || '') });
+}
+
+/**
  * Signs out the active user session.
  */
 export async function signOutUser() {

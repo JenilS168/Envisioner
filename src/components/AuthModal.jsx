@@ -6,6 +6,7 @@ import {
   signInWithEmail,
   signInWithGoogle,
   signUpWithEmail,
+  updateUserPassword,
 } from '../utils/supabaseClient';
 
 function GoogleLogoSvg() {
@@ -34,15 +35,22 @@ function GoogleLogoSvg() {
 /**
  * AuthModal — Google OAuth & Email/Password sign-in for cloud project persistence.
  */
-export default function AuthModal({ onClose, onSuccess }) {
+export default function AuthModal({ onClose, onSuccess, initialMode = 'signin' }) {
   const configured = isSupabaseConfigured();
-  const [tab, setTab] = useState('signin'); // 'signin' | 'signup'
+  const [tab, setTab] = useState(initialMode); // 'signin' | 'signup' | 'reset' | 'update_password'
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
+
+  useEffect(() => {
+    setTab(initialMode || 'signin');
+    setErrorMsg('');
+    setInfoMsg('');
+  }, [initialMode]);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -67,6 +75,30 @@ export default function AuthModal({ onClose, onSuccess }) {
     e.preventDefault();
     setErrorMsg('');
     setInfoMsg('');
+    if (tab === 'update_password') {
+      if (password.length < 6) {
+        setErrorMsg('New password must be at least 6 characters.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setErrorMsg('Passwords do not match.');
+        return;
+      }
+      setBusy(true);
+      try {
+        const { data, error } = await updateUserPassword(password);
+        if (error) {
+          setErrorMsg(error.message || 'Could not update password.');
+        } else {
+          onSuccess?.(data?.user);
+          onClose?.();
+        }
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
     if (tab === 'reset') {
       if (!email.trim()) {
         setErrorMsg('Enter your registered email address to receive a password reset link.');
@@ -129,8 +161,14 @@ export default function AuthModal({ onClose, onSuccess }) {
         <div className="hdr-modal-header">
           <Cloud size={18} style={{ color: 'var(--accent-primary)' }} />
           <div style={{ flex: 1 }}>
-            <h3 id="auth-modal-title">Sign In to Envisioner Cloud</h3>
-            <div className="schedule-subtitle">Save &amp; resume your projects automatically across sessions</div>
+            <h3 id="auth-modal-title">
+              {tab === 'update_password' ? 'Create New Password' : 'Sign In to Envisioner Cloud'}
+            </h3>
+            <div className="schedule-subtitle">
+              {tab === 'update_password'
+                ? 'Choose a new password for your Envisioner Cloud account'
+                : 'Save & resume your projects automatically across sessions'}
+            </div>
           </div>
           <button type="button" className="hdr-modal-close" onClick={onClose} aria-label="Close sign in">
             <X size={15} />
@@ -146,42 +184,46 @@ export default function AuthModal({ onClose, onSuccess }) {
           </div>
         )}
 
-        <button
-          type="button"
-          className="auth-google-btn"
-          onClick={handleGoogle}
-          disabled={!configured || busy}
-        >
-          <GoogleLogoSvg />
-          <span>Continue with Google</span>
-        </button>
+        {tab !== 'update_password' && (
+          <>
+            <button
+              type="button"
+              className="auth-google-btn"
+              onClick={handleGoogle}
+              disabled={!configured || busy}
+            >
+              <GoogleLogoSvg />
+              <span>Continue with Google</span>
+            </button>
 
-        <div className="auth-divider" aria-hidden="true">
-          <span>or with email</span>
-        </div>
+            <div className="auth-divider" aria-hidden="true">
+              <span>or with email</span>
+            </div>
 
-        <div className="auth-tab-row" role="tablist" aria-label="Authentication mode">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'signin'}
-            className={`seg-pill-btn ${tab === 'signin' ? 'active' : ''}`}
-            onClick={() => { setTab('signin'); setErrorMsg(''); setInfoMsg(''); }}
-          >
-            <LogIn size={12} aria-hidden="true" />
-            <span>Sign In</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'signup'}
-            className={`seg-pill-btn ${tab === 'signup' ? 'active' : ''}`}
-            onClick={() => { setTab('signup'); setErrorMsg(''); setInfoMsg(''); }}
-          >
-            <UserPlus size={12} aria-hidden="true" />
-            <span>Create Account</span>
-          </button>
-        </div>
+            <div className="auth-tab-row" role="tablist" aria-label="Authentication mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'signin'}
+                className={`seg-pill-btn ${tab === 'signin' ? 'active' : ''}`}
+                onClick={() => { setTab('signin'); setErrorMsg(''); setInfoMsg(''); }}
+              >
+                <LogIn size={12} aria-hidden="true" />
+                <span>Sign In</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'signup'}
+                className={`seg-pill-btn ${tab === 'signup' ? 'active' : ''}`}
+                onClick={() => { setTab('signup'); setErrorMsg(''); setInfoMsg(''); }}
+              >
+                <UserPlus size={12} aria-hidden="true" />
+                <span>Create Account</span>
+              </button>
+            </div>
+          </>
+        )}
 
         <form className="auth-form" onSubmit={handleSubmit}>
           {tab === 'signup' && (
@@ -200,25 +242,29 @@ export default function AuthModal({ onClose, onSuccess }) {
             </div>
           )}
 
-          <div className="form-group">
-            <label className="form-label" htmlFor="auth-email">Email Address</label>
-            <input
-              id="auth-email"
-              type="email"
-              required
-              className="auth-input"
-              placeholder="architect@studio.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              disabled={!configured || busy}
-              autoComplete="email"
-            />
-          </div>
+          {tab !== 'update_password' && (
+            <div className="form-group">
+              <label className="form-label" htmlFor="auth-email">Email Address</label>
+              <input
+                id="auth-email"
+                type="email"
+                required
+                className="auth-input"
+                placeholder="architect@studio.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                disabled={!configured || busy}
+                autoComplete="email"
+              />
+            </div>
+          )}
 
           {tab !== 'reset' && (
             <div className="form-group">
               <div className="form-label-row">
-                <label className="form-label" htmlFor="auth-password">Password</label>
+                <label className="form-label" htmlFor="auth-password">
+                  {tab === 'update_password' ? 'New Password' : 'Password'}
+                </label>
                 {tab === 'signin' && (
                   <button
                     type="button"
@@ -240,6 +286,24 @@ export default function AuthModal({ onClose, onSuccess }) {
                 onChange={(e) => setPassword(e.target.value)}
                 disabled={!configured || busy}
                 autoComplete={tab === 'signin' ? 'current-password' : 'new-password'}
+              />
+            </div>
+          )}
+
+          {tab === 'update_password' && (
+            <div className="form-group">
+              <label className="form-label" htmlFor="auth-confirm-password">Confirm New Password</label>
+              <input
+                id="auth-confirm-password"
+                type="password"
+                required
+                minLength={6}
+                className="auth-input"
+                placeholder="Re-enter new password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                disabled={!configured || busy}
+                autoComplete="new-password"
               />
             </div>
           )}
@@ -271,6 +335,8 @@ export default function AuthModal({ onClose, onSuccess }) {
                 ? 'Sign In'
                 : tab === 'signup'
                 ? 'Create Account'
+                : tab === 'update_password'
+                ? 'Save New Password'
                 : 'Send Reset Link'}
             </span>
           </button>

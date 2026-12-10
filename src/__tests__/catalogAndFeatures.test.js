@@ -26,7 +26,7 @@ import { computeProjectSchedule, scheduleToCsv } from '../utils/schedule';
 import { buildBlueprintSvg } from '../utils/blueprintExport';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { buildExportScene } from '../utils/exportGlb';
-import { sendPasswordResetEmail } from '../utils/supabaseClient';
+import { sendPasswordResetEmail, updateUserPassword } from '../utils/supabaseClient';
 import { buildShareUrl, setCloudProjectShare, fetchSharedProject } from '../utils/cloudProjects';
 import { normalizeMlBaseUrl, resolveMlBaseUrl } from '../utils/mlConfig';
 
@@ -301,6 +301,9 @@ describe('Auth Reset & Public Client Share Links', () => {
   it('safely handles password reset without throwing and builds/toggles share URLs cleanly', async () => {
     const res = await sendPasswordResetEmail('user@example.com');
     expect(res.error).toBeTruthy();
+
+    const upd = await updateUserPassword('newSecret123');
+    expect(upd.error).toBeTruthy();
 
     expect(buildShareUrl('abc123xyz', 'https://envisioner.app')).toBe('https://envisioner.app/?share=abc123xyz');
 

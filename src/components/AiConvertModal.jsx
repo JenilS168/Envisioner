@@ -908,9 +908,19 @@ function UploadStep({ imageFile, imagePreview, imageMeta, error, onFileSelect,
         {provider === PROVIDERS.LOCAL_ML && (
           <span className={`ai-provider-status ${mlHealth === true ? 'ready' : mlHealth === false ? 'error' : 'checking'}`}>
             {mlHealth === false && (
-              <button className="ai-provider-retry" onClick={onRetryHealth} title="Retry health check">
-                <RotateCw size={12} />
-              </button>
+              <>
+                <button className="ai-provider-retry" onClick={onRetryHealth} title="Retry health check">
+                  <RotateCw size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-accent-soft btn-xs"
+                  onClick={() => onSetProvider(PROVIDERS.BASIC)}
+                  style={{ marginLeft: '6px', marginRight: '6px', padding: '2px 8px', fontSize: '0.7rem' }}
+                >
+                  Use Browser Basic
+                </button>
+              </>
             )}
             {mlHealthMsg || ''}
           </span>

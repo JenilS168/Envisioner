@@ -166,6 +166,7 @@ function App() {
   const [showAiModal, setShowAiModal]             = useState(false);
   const [showScheduleModal, setShowScheduleModal] = useState(false);
   const [showAuthModal, setShowAuthModal]         = useState(false);
+  const [authModalMode, setAuthModalMode]         = useState('signin');
   const [showProjectsModal, setShowProjectsModal] = useState(false);
   const [debugOpen, setDebugOpen]                 = useState(false);
   const [toast, setToast]             = useState(null); // { message, tone }
@@ -755,8 +756,21 @@ function App() {
     supabase.auth.getSession().then(({ data }) => {
       if (mounted) setAuthUser(data?.session?.user || null);
     });
-    const { data: subscription } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (mounted) setAuthUser(session?.user || null);
+    const { data: subscription } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!mounted) return;
+      setAuthUser(session?.user || null);
+      if (event === 'PASSWORD_RECOVERY') {
+        setAuthModalMode('update_password');
+        setShowAuthModal(true);
+      } else if (event === 'SIGNED_IN' && typeof window !== 'undefined') {
+        const sp = new URLSearchParams(window.location.search);
+        if (sp.has('code') || window.location.hash.includes('access_token=')) {
+          sp.delete('code');
+          const cleanQs = sp.toString();
+          const cleanUrl = `${window.location.pathname}${cleanQs ? `?${cleanQs}` : ''}`;
+          window.history.replaceState({}, '', cleanUrl);
+        }
+      }
     });
     return () => {
       mounted = false;
@@ -2000,17 +2014,24 @@ function App() {
           savedProjects={savedProjects}
           onOpenProjects={() => setShowProjectsModal(true)}
           onResumeSavedProject={handleOpenSavedProject}
-          onOpenAuth={() => setShowAuthModal(true)}
+          onOpenAuth={() => { setAuthModalMode('signin'); setShowAuthModal(true); }}
           theme={theme}
           onToggleTheme={handleToggleTheme}
         />
         <Suspense fallback={null}>
           {showAuthModal && (
             <AuthModal
-              onClose={() => setShowAuthModal(false)}
+              initialMode={authModalMode}
+              onClose={() => { setShowAuthModal(false); setAuthModalMode('signin'); }}
               onSuccess={(user) => {
                 setAuthUser(user);
-                showToast('Signed in! Your projects sync automatically.', 'success');
+                showToast(
+                  authModalMode === 'update_password'
+                    ? 'Password updated! You are signed in.'
+                    : 'Signed in! Your projects sync automatically.',
+                  'success'
+                );
+                setAuthModalMode('signin');
               }}
             />
           )}
@@ -2343,10 +2364,17 @@ function App() {
         {/* Auth Sign In / Create Account Modal */}
         {showAuthModal && (
           <AuthModal
-            onClose={() => setShowAuthModal(false)}
+            initialMode={authModalMode}
+            onClose={() => { setShowAuthModal(false); setAuthModalMode('signin'); }}
             onSuccess={(user) => {
               setAuthUser(user);
-              showToast('Signed in! Your work syncs automatically to the cloud.', 'success');
+              showToast(
+                authModalMode === 'update_password'
+                  ? 'Password updated! Your work syncs automatically.'
+                  : 'Signed in! Your work syncs automatically to the cloud.',
+                'success'
+              );
+              setAuthModalMode('signin');
             }}
           />
         )}

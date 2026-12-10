@@ -682,11 +682,13 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self) -> None:
-        if self._reject_origin():
-            return
-        if self.path == "/health":
+        if self.path in ("/", "/health"):
+            if self.path == "/health" and self._reject_origin():
+                return
             self._handle_health()
         else:
+            if self._reject_origin():
+                return
             self._send_json({"error": "Not found"}, 404)
 
     def do_POST(self) -> None:
