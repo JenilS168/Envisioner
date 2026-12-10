@@ -114,7 +114,7 @@ export default function AiConvertModal({ onClose, onGenerateProject, theme = 'da
     if (provider !== PROVIDERS.LOCAL_ML) { setMlHealth(null); return; }
     let cancelled = false;
     setMlHealth(null); setMlHealthMsg('Checking...');
-    fetch(ML_ENDPOINTS.health, { signal: AbortSignal.timeout(4000) })
+    fetch(ML_ENDPOINTS.health, { signal: AbortSignal.timeout(8000) })
       .then((r) => r.json())
       .then((data) => {
         if (cancelled) return;
