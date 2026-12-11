@@ -4,12 +4,16 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     HOST=0.0.0.0 \
     PORT=7860 \
+    OMP_NUM_THREADS=2 \
+    OMP_THREAD_LIMIT=2 \
+    MALLOC_ARENA_MAX=2 \
+    ENVISIONER_BACKEND=onnx \
     ENVISIONER_ALLOWED_ORIGINS="*"
 
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libgomp1 \
+    libgomp1 libtesseract-dev libleptonica-dev pkg-config g++ \
     libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
@@ -17,7 +21,7 @@ COPY requirements-cpu.txt ./requirements-cpu.txt
 RUN pip install --no-cache-dir -r requirements-cpu.txt
 
 COPY . .
-RUN chmod -R a+rX /app
+RUN cd /app/models && sha256sum --check SHA256SUMS && cd phase2 && sha256sum --check SHA256SUMS
 
 EXPOSE 7860
 

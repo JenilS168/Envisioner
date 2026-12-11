@@ -89,23 +89,49 @@ def dining_set(gray, table):
     return [dict(table, cx=x+cx, cy=y+cy, width=tw, height=th), *seats]
 
 
+def template_peaks(view,small,patch,threshold):
+    h,w = patch.shape
+    kernel = np.ones((3,3),np.uint8)
+    if min(h,w)<12:
+        scores = cv2.matchTemplate(view,patch,cv2.TM_CCOEFF_NORMED)
+        for y,x in zip(*np.where((scores>=threshold)&(scores==cv2.dilate(scores,kernel)))):
+            yield float(scores[y,x]),y,x
+        return
+    coarse = cv2.resize(patch,None,fx=.25,fy=.25,interpolation=cv2.INTER_AREA)
+    proposals = cv2.matchTemplate(small,coarse,cv2.TM_CCOEFF_NORMED)
+    best = np.flatnonzero((proposals>=max(.58,threshold-.15))&(proposals==cv2.dilate(proposals,kernel)))
+    if len(best)>8:
+        best = best[np.argpartition(proposals.flat[best],-8)[-8:]]
+    for idx in best:
+        y,x = np.unravel_index(idx,proposals.shape)
+        left,top = max(0,4*x-5),max(0,4*y-5)
+        crop = view[top:4*y+h+6,left:4*x+w+6]
+        if crop.shape[0]<h or crop.shape[1]<w:
+            continue
+        scores = cv2.matchTemplate(crop,patch,cv2.TM_CCOEFF_NORMED)
+        _,score,_,(dx,dy) = cv2.minMaxLoc(scores)
+        if score>=threshold:
+            yield score,top+dy,left+dx
+
+
 def detect_furniture(image):
     gray = np.asarray(image.convert("L"))
     scale = 552 / max(gray.shape)
     size = tuple(max(1,round(axis*scale)) for axis in gray.shape[::-1])
     resized = cv2.resize(gray,size)
     view = ink(resized)
+    if not view.any():
+        return []
+    small = cv2.resize(view,None,fx=.25,fy=.25,interpolation=cv2.INTER_AREA) if min(view.shape)>=4 else view
     matches = []
     for kind,rotation,patch,source in templates():
         h,w = patch.shape
         if h>view.shape[0] or w>view.shape[1]:
             continue
-        scores = cv2.matchTemplate(view,patch,cv2.TM_CCOEFF_NORMED)
         threshold = .67 if source == "legacy" else .74
         if source == "additional":
             threshold = .90
-        peaks = (scores>=threshold) & (scores==cv2.dilate(scores,np.ones((7,7),np.uint8)))
-        for y,x in zip(*np.where(peaks)):
+        for score,y,x in template_peaks(view,small,patch,threshold):
             # A wall or a window can match a template border. Require evidence
             # for interior details (pillows, seat divisions, or the table top).
             iy, ix = max(2,h//6), max(2,w//6)
@@ -116,9 +142,9 @@ def detect_furniture(image):
             interior = cv2.matchTemplate(observed,core,cv2.TM_CCOEFF_NORMED)[0,0]
             if interior < (.80 if source == "additional" else .48):
                 continue
-            if classify(resized[y:y+h,x:x+w]) != kind and (scores[y,x]<.79 or interior<.72):
+            if classify(resized[y:y+h,x:x+w]) != kind and (score<.79 or interior<.72):
                 continue
-            matches.append((float(scores[y,x]),kind,rotation,int(x),int(y),w,h,source))
+            matches.append((score,kind,rotation,int(x),int(y),w,h,source))
     kept = []
     for score,kind,rotation,x,y,w,h,source in sorted(matches,reverse=True):
         if any(max(0,min(x+w,X+W)-max(x,X))*max(0,min(y+h,Y+H)-max(y,Y))

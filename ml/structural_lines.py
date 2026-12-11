@@ -143,6 +143,8 @@ def supported_bridges(segments, wall_mask, icons, gray):
         evidence |= (gray < 145)
     support = cv2.dilate(evidence.astype(np.uint8), np.ones((3, 3), np.uint8))
     bridges = set()
+    # Intersect the outgoing ray with the host instead of snapping obliquely
+    # onto the nearest point of a sloping wall.
     for a, b in edges:
         for end, other in [(a, b), (b, a)]:
             if degrees[end] != 1:
@@ -157,6 +159,13 @@ def supported_bridges(segments, wall_mask, icons, gray):
                 span = np.subtract(d,c)
                 t = np.clip(np.dot(origin-c,span) / np.dot(span,span), 0, 1)
                 target = c + t*span
+                cross = direction[0]*span[1]-direction[1]*span[0]
+                if abs(cross)>1e-6:
+                    offset = np.subtract(c,origin)
+                    along = (offset[0]*span[1]-offset[1]*span[0])/cross
+                    host_t = (offset[0]*direction[1]-offset[1]*direction[0])/cross
+                    if 1.5<=along<=20 and 0<=host_t<=1:
+                        target = origin+along*direction
                 delta = target-origin
                 length = np.linalg.norm(delta)
                 if 1.5 <= length <= 20 and np.dot(delta,direction) >= .89*length:

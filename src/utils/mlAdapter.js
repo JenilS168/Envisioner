@@ -16,6 +16,7 @@
  */
 
 import { FURNITURE_CATALOG } from './furniture';
+import { pointInPolygon } from './geometry';
 import {
   makeCoordTransform,
   convertSegmentsToWorld,
@@ -128,6 +129,17 @@ export function adaptMlResponse(serverResponse, calibration, runId) {
     ...room,
     _loop: loops.find((l) => l.id === room.id),
   }));
+  const roomNames = new Map();
+  for (const label of r.room_labels ?? []) {
+    if (!label.name || !Number.isFinite(label.cx) || !Number.isFinite(label.cy)) continue;
+    const pt = xform.procToWorld(label.cx * imgScale, label.cy * imgScale);
+    const owner = roomsWithLoops.filter(room => room._loop && pointInPolygon(pt, room._loop.points))
+      .sort((a,b) => a.area - b.area)[0];
+    if (!owner) continue;
+    if (!roomNames.has(owner)) roomNames.set(owner, new Set());
+    roomNames.get(owner).add(label.name);
+  }
+  for (const [room, names] of roomNames) room.name = [...names].join(' / ');
 
   // ---- Spatial opening candidates (schema 1.1+) ----
   const rawCandidates = r.opening_candidates ?? [];
@@ -158,7 +170,7 @@ export function adaptMlResponse(serverResponse, calibration, runId) {
   const furniture = (r.furniture_candidates ?? []).flatMap((item, i) => {
     const catalog = FURNITURE_CATALOG[item.type];
     if (!catalog || ![item.cx, item.cy, item.width, item.height, item.rotation].every(Number.isFinite)) return [];
-    const turned = item.rotation % 180 !== 0;
+    const turned = Math.round(item.rotation / 90) % 2 !== 0;
     const width = (turned ? item.height : item.width) / ppmOriginal;
     const depth = (turned ? item.width : item.height) / ppmOriginal;
     // Very small marks and room-sized outlines can resemble beds in image space.
@@ -181,7 +193,7 @@ export function adaptMlResponse(serverResponse, calibration, runId) {
   const stairs = (r.stair_candidates ?? []).flatMap((item, i) => {
     if (![item.cx,item.cy,item.width,item.run,item.rotation,item.stepCount].every(Number.isFinite)) return [];
     const type = item.type ?? 'straight';
-    if (!['straight', 'l_shape', 'u_shape'].includes(type)) return [];
+    if (!['straight', 'l_shape', 'u_shape', 'spiral'].includes(type)) return [];
     const [w,h] = item.rotation % 180 ? [item.run,item.width] : [item.width,item.run];
     return [{
       id: `stair-ai-${i+1}`, type, fromFloorId: 'floor-0',

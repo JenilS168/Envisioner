@@ -32,7 +32,7 @@ const endpoint = `http://127.0.0.1:${port}`;
 const saved = process.argv.includes('--saved');
 if (!saved) {
   const health = await (await fetch(endpoint+'/health')).json();
-  assert.equal(health.pipeline_version,'plan-symbols-7');
+  assert.equal(health.pipeline_version,'plan-symbols-8');
 }
 const out = resolve('ml/training/external_cache/release');
 await mkdir(out,{recursive:true});

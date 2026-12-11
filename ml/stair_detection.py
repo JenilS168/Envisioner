@@ -104,8 +104,44 @@ def straight_flights(gray):
     return result
 
 
+def spiral_flights(gray):
+    from scipy.signal import find_peaks
+    ink = (gray<150).astype(np.uint8)
+    contours = cv2.findContours(ink,cv2.RETR_LIST,cv2.CHAIN_APPROX_SIMPLE)[0]
+    angles = np.arange(360)*np.pi/180
+    hits = []
+    for contour in contours:
+        x,y,w,h = cv2.boundingRect(contour)
+        if not (22<=min(w,h)<=145 and .9<=w/h<=1.1):
+            continue
+        cx,cy = x+(w-1)/2,y+(h-1)/2
+        r = min(w,h)/2
+        if abs(cv2.contourArea(contour)/(np.pi*r*r)-1)>.12:
+            continue
+        radii = np.linspace(.26*r,.80*r,max(8,round(.54*r)))
+        xs = np.rint(cx+np.cos(angles[:,None])*radii).astype(int)
+        ys = np.rint(cy+np.sin(angles[:,None])*radii).astype(int)
+        signal = ink[ys,xs].mean(axis=1)
+        peaks = find_peaks(np.tile(signal,3),height=.73,prominence=.36,distance=9)[0]
+        peaks = peaks[(peaks>=360)&(peaks<720)]-360
+        if len(peaks)<8 or len(peaks)>24:
+            continue
+        spacing = np.diff(np.r_[peaks,peaks[0]+360])
+        if np.max(spacing)>2.2*np.median(spacing) or np.std(spacing)>.29*np.mean(spacing):
+            continue
+        if any(np.hypot(cx-s["cx"],cy-s["cy"])<r*.3 for s in hits):
+            continue
+        hits.append(dict(type="spiral",cx=cx,cy=cy,width=r/.9,run=2*r,rotation=int(peaks[0]),
+                         stepCount=len(peaks),needs_review=True,evidence="radial_treads",
+                         sourceBox=dict(x=x,y=y,width=w,height=h)))
+    return hits
+
+
 def detect_stairs(image):
-    gray = np.asarray(image.convert("L"))
+    gray_image = image.convert("L")
+    gray_image.thumbnail((1024,1024))
+    scale = max(image.size)/max(gray_image.size)
+    gray = np.asarray(gray_image)
     turns = detect_turns(gray)
     singles = []
     for flight in straight_flights(gray):
@@ -114,4 +150,13 @@ def detect_stairs(image):
                for box in (item["sourceBox"] for item in turns)):
             continue
         singles.append(flight)
-    return singles + turns
+    spirals = spiral_flights(gray)
+    items = [flight for flight in singles+turns if not any(
+        np.hypot(flight["cx"]-s["cx"],flight["cy"]-s["cy"]) < s["run"]/2 for s in spirals)] + spirals
+    for item in items:
+        for key in ("cx","cy","run","width","landingLength","flightGap"):
+            if key in item:
+                item[key] *= scale
+        if "sourceBox" in item:
+            item["sourceBox"] = {k:v*scale for k,v in item["sourceBox"].items()}
+    return items

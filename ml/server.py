@@ -59,6 +59,10 @@ from printed_spans import printed_spans
 from wall_alignment import straighten
 from dense_symbols import filters as dense_filters, overlaps
 from preprocessing import normalize_rgb
+from plan_text import read_plan_text
+from multiscale import refine_masks
+from catalog_symbols import fixtures, catalog_variants, cad_details, orient_cad
+from cad_furniture import infer as infer_cad
 from wallgraph import (
     build_wall_graph,
     extract_opening_candidates,
@@ -79,7 +83,7 @@ NUM_HEATMAPS    = 21
 NUM_ROOMS       = 12
 NUM_ICONS       = 11
 CHECKPOINT_NAME = "model_best_val_loss_var.pkl"
-PIPELINE_VERSION = "plan-symbols-7"
+PIPELINE_VERSION = "plan-symbols-8"
 
 ROOM_CLASSES = [
     "Background", "Outdoor", "Wall", "Kitchen", "Living Room",
@@ -453,7 +457,7 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
     # --- Inference ---
     t0 = time.perf_counter()
     with _inference_lock:
-        with torch.no_grad():
+        with torch.inference_mode():
             output = _model(tensor)   # [1, 44, H_padded, W_padded]
     inference_ms = round((time.perf_counter() - t0) * 1000)
 
@@ -464,32 +468,22 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
     rooms_logits = pred[NUM_HEATMAPS:NUM_HEATMAPS + NUM_ROOMS, :proc_h, :proc_w]
     icons_logits = pred[NUM_HEATMAPS + NUM_ROOMS:, :proc_h, :proc_w]
 
-    room_seg  = rooms_logits.argmax(dim=0).cpu().numpy()      # (proc_h, proc_w)
-    icon_seg  = icons_logits.argmax(dim=0).cpu().numpy()
-    heatmaps_np = heatmaps.cpu().numpy()                       # (21, proc_h, proc_w)
+    room_seg = rooms_logits.argmax(dim=0).byte().cpu().numpy()
+    icon_seg = icons_logits.argmax(dim=0).byte().cpu().numpy()
 
     # Junction count at thr=0.3
-    junction_count = int((heatmaps_np.max(axis=0) > 0.3).sum())
+    junction_count = int((heatmaps.amax(dim=0) > 0.3).sum())
+    del heatmaps, rooms_logits, icons_logits, pred, output, tensor
+    with _inference_lock:
+        tiles = refine_masks(pil_image,room_seg,icon_seg,_model,_device)
+    inference_ms += round((time.perf_counter()-t0)*1000)
+    t0 = time.perf_counter()
 
     # Room class activity
     room_classes_active: list[str] = []
     for i, name in enumerate(ROOM_CLASSES):
         if int((room_seg == i).sum()) > 0:
             room_classes_active.append(name)
-
-    # Style-mismatch warning: classes with low max softmax confidence
-    rooms_soft = torch.softmax(rooms_logits, dim=0).cpu().numpy()  # (12, H, W)
-    inactive_room_names: list[str] = []
-    for i, name in enumerate(ROOM_CLASSES):
-        if name in room_classes_active and name not in ("Background", "Wall"):
-            max_conf = float(rooms_soft[i].max())
-            if max_conf < 0.06:
-                inactive_room_names.append(name)
-    if inactive_room_names:
-        warnings_list.append(
-            f"Style mismatch: room classes {', '.join(inactive_room_names)} "
-            "not activated (max confidence < 0.06)"
-        )
 
     # Opening counts (icon segmentation pixel-level) + spatial candidates
     door_pixels   = int((icon_seg == 2).sum())
@@ -505,7 +499,14 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
     original_gray = np.asarray(pil_image.convert("L"))
     opening_candidates = align_openings(opening_candidates, wall_data["segments"], original_gray, scale)
     opening_candidates = refine_windows(opening_candidates, wall_data["segments"], original_gray, scale)
-    furniture = merge_suggestions(detect_furniture(pil_image), suggestions(pil_image))
+    cad = cad_details(pil_image,suggestions(pil_image),production_model(),infer_cad)
+    furniture = merge_suggestions(detect_furniture(pil_image),cad)
+    orient_cad(furniture,gray,scale)
+    for item in catalog_variants(fixtures(icon_seg,room_seg,1),gray):
+        for field in ("cx","cy","width","height"):
+            item[field] /= scale
+        if not any(overlaps(item,other) for other in furniture):
+            furniture.append(item)
     stairs = detect_stairs(pil_image)
     for stair in stairs:
         width, height = stair["width"], stair["run"]
@@ -520,6 +521,13 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
             if overlaps(footprint,item):
                 item["needs_review"] = True
     extraction_ms = round((time.perf_counter() - t0) * 1000)
+    text_start = time.perf_counter()
+    try:
+        labels, dimensions = read_plan_text(pil_image)
+    except (ImportError, RuntimeError, OSError) as exc:
+        labels, dimensions = [], []
+        warnings_list.append(f"Plan text unavailable: {exc}")
+    text_ms = round((time.perf_counter()-text_start)*1000)
     total_ms = round((time.perf_counter() - t_total_start) * 1000)
 
     result = {
@@ -603,12 +611,16 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
             "note":          "Pixel counts from icon argmax. Use opening_candidates for spatial placement.",
         },
         "warnings": warnings_list,
+        "room_labels": labels,
+        "scale_suggestions": dimensions,
         "limitations": [
             "Opening host-wall assignment is done client-side (nearest wall heuristic).",
             "Room polygon reconstruction uses client-side findClosedLoops on the wall graph.",
             "Wall graph connectivity is validated by graph builder but may still have open ends in complex plans.",
         ],
     }
+    result["input"]["detail_tiles"] = tiles
+    result["timings"]["ocr_ms"] = text_ms
     return result
 
 
@@ -997,7 +1009,13 @@ def _serve_model(server, device):
     global _model
     # --- Load model ---
     try:
-        _model = load_model(_checkpoint_path, device)
+        torch.set_num_threads(max(1,int(os.environ.get("ENVISIONER_CPU_THREADS","2"))))
+        cv2.setNumThreads(1)
+        if device.type=="cpu" and os.environ.get("ENVISIONER_BACKEND")=="onnx":
+            from onnx_cpu import structural_predictor
+            _model = structural_predictor(_checkpoint_path)
+        else:
+            _model = load_model(_checkpoint_path, device)
         classifier()
         dense_filters()
         production_model()

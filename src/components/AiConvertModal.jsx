@@ -47,6 +47,10 @@ export default function AiConvertModal({ onClose, onGenerateProject, theme = 'da
   const [mlHealthMsg, setMlHealthMsg] = useState('');
   // AbortController for the in-flight ML fetch (allows browser-side cancellation)
   const mlAbortRef = useRef(null);
+  const conversionRef = useRef(null);
+  const [printedScales, setPrintedScales] = useState(null);
+  const [scaleStatus, setScaleStatus] = useState('');
+  useEffect(() => () => mlAbortRef.current?.abort(), []);
 
   // Scale step
   const [refLine, setRefLine]         = useState(null);   // image-original pixels
@@ -135,6 +139,10 @@ export default function AiConvertModal({ onClose, onGenerateProject, theme = 'da
       setUploadError('File is too large (max 15 MB).');
       return;
     }
+    mlAbortRef.current?.abort();
+    conversionRef.current = null;
+    setPrintedScales(null);
+    setScaleStatus('');
     setImageFile(file);
     const url = URL.createObjectURL(file);
     const img = new Image();
@@ -300,12 +308,8 @@ export default function AiConvertModal({ onClose, onGenerateProject, theme = 'da
   // --------------------------------------------------------------------------
   // ML inference path (hg_furukawa_original)
   // --------------------------------------------------------------------------
-  async function runMlProcessing({ myGen, runId }) {
-    setProcessStage('Sending image to ML service...'); setProcessProgress(10);
-    await _yield();
-    if (cancelledRef.current) return;
-
-    // Build multipart form with the actual current file
+  function requestConversion() {
+    if (conversionRef.current?.file === imageFile) return conversionRef.current.promise;
     const formData = new FormData();
     formData.append('image', imageFile, imageFile.name);
 
@@ -313,22 +317,40 @@ export default function AiConvertModal({ onClose, onGenerateProject, theme = 'da
     const controller = new AbortController();
     mlAbortRef.current = controller;
 
-    setProcessStage('Running ML inference...'); setProcessProgress(30);
-    let serverJson;
-    try {
-      const resp = await fetch(ML_ENDPOINTS.convert, {
+    const promise = fetch(ML_ENDPOINTS.convert, {
         method: 'POST',
         body:   formData,
         signal: controller.signal,
-      });
+      }).then(async (resp) => {
       if (!resp.ok) {
         const errBody = await resp.json().catch(() => ({}));
         throw new Error(errBody.error ?? `HTTP ${resp.status}`);
       }
-      serverJson = await resp.json();
-    } finally {
-      mlAbortRef.current = null;
+      return resp.json();
+    }).catch(err => {
+      if (mlAbortRef.current === controller) conversionRef.current = null;
+      throw err;
+    });
+    conversionRef.current = { file: imageFile, promise };
+    return promise;
+  }
+
+  async function findDimensions() {
+    setScaleStatus('Reading printed dimensions…');
+    try {
+      const data = await requestConversion();
+      if (conversionRef.current?.file !== imageFile) return;
+      const choices = data.scale_suggestions ?? [];
+      setPrintedScales(choices);
+      setScaleStatus(choices.length ? 'Select a dimension and verify the highlighted line.' : 'No printed span matched. Draw a reference line to calibrate.');
+    } catch (err) {
+      if (err.name !== 'AbortError') setScaleStatus('Could not read dimensions. Draw a reference line or retry.');
     }
+  }
+
+  async function runMlProcessing({ myGen, runId }) {
+    setProcessStage('Running ML inference...'); setProcessProgress(30);
+    const serverJson = await requestConversion();
 
     if (cancelledRef.current || runGenRef.current !== myGen) return;
 
@@ -422,6 +444,7 @@ export default function AiConvertModal({ onClose, onGenerateProject, theme = 'da
     if (step === 2 && processing) {
       cancelledRef.current = true;
       mlAbortRef.current?.abort();
+      conversionRef.current = null;
       mlAbortRef.current = null;
       setProcessing(false);
     }
@@ -498,6 +521,14 @@ export default function AiConvertModal({ onClose, onGenerateProject, theme = 'da
                 refLine={refLine}
                 refLength={refLength}
                 onRefLengthChange={setRefLength}
+                onFindDimensions={findDimensions}
+                printedScales={printedScales}
+                scaleStatus={scaleStatus}
+                onChooseDimension={choice => {
+                  setRefLine(choice.refLine);
+                  setRefLength(String(choice.refLengthMeters));
+                  setScaleError('');
+                }}
                 computedScale={computedPixelsPerMeter}
                 scaleContainerRef={scaleContainerRef}
                 scaleCanvasRef={scaleCanvasRef}
@@ -692,6 +723,7 @@ function UploadStep({ imageFile, imagePreview, imageMeta, error, onFileSelect,
 
 function ScaleStep({
   imagePreview, imageMeta, refLine, refLength, onRefLengthChange,
+  onFindDimensions, printedScales, scaleStatus, onChooseDimension,
   computedScale, scaleContainerRef, scaleCanvasRef,
   onMouseDown, onMouseMove, onMouseUp, error,
 }) {
@@ -725,6 +757,14 @@ function ScaleStep({
       </div>
 
       <div className="ai-scale-controls">
+        <button type="button" className="btn btn-secondary btn-sm" onClick={onFindDimensions}>
+          Find printed dimensions
+        </button>
+        {printedScales?.map((choice, i) => (
+          <button key={i} type="button" className="btn btn-secondary btn-sm" onClick={() => onChooseDimension(choice)}>
+            {choice.text} ({choice.refLengthMeters} m)
+          </button>
+        ))}
         <div className="form-group" style={{ flex: 1 }}>
           <label className="form-label" htmlFor="ai-ref-length">Reference length (metres)</label>
           <input
@@ -747,6 +787,7 @@ function ScaleStep({
         </div>
       </div>
 
+      {scaleStatus && <p role="status">{scaleStatus}</p>}
       {(error || computedScale?.error) && (
         <div className="ai-error-banner">
           <AlertTriangle size={14} /> {error || computedScale?.error}
