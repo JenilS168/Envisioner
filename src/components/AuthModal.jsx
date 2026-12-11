@@ -348,7 +348,14 @@ export default function AuthModal({
             onSuccess?.(check.data.user);
             onClose?.();
           } else if (/not confirmed|confirm/i.test(String(check.error?.message || ''))) {
-            beginPendingVerification(cleanEmail, password, verifyId);
+            // Supabase omits automatic email delivery for existing unconfirmed rows on signUp;
+            // explicitly resend with the active confirm_session link and surface any SMTP error.
+            const { error: resendErr } = await resendSignupConfirmation(cleanEmail, verifyId);
+            if (resendErr) {
+              setErrorMsg(resendErr.message || 'Could not send confirmation email.');
+            } else {
+              beginPendingVerification(cleanEmail, password, verifyId);
+            }
           } else {
             setTab('signin');
             setErrorMsg('An account with this email already exists. Please sign in or reset your password.');
