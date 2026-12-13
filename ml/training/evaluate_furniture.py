@@ -40,7 +40,7 @@ def predictions(rows, previous):
     from furniture_detection import templates
     from furniture_detection import merge_suggestions
     dense_symbols.WEIGHTS = ML_MODELS / ("dense_symbols_v1.npz" if previous else "dense_symbols_v2.npz")
-    for cached in (templates,dense_symbols.filters,dense_symbols.appearances,dense_symbols.detail_bank):
+    for cached in (templates,dense_symbols.filters,dense_symbols.grouped_filters,dense_symbols.appearances,dense_symbols.detail_bank):
         cached.cache_clear()
     def predict(row):
         with Image.open(CACHE/row["path"]) as source:

@@ -145,6 +145,17 @@ export default function AiConvertReviewCanvas({
       ctx.stroke();
     }
 
+    // Leave every footprint and opening visible. At fit-to-plan zoom, only
+    // place text that fits without obscuring another label.
+    const labels = [];
+    function drawLabel(text, x, y) {
+      const half = ctx.measureText(text).width / 2 + 2;
+      if (labels.some(p => Math.abs(y - p.y) < 13 && Math.abs(x - p.x) < half + p.half)) return false;
+      labels.push({ x, y, half });
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, x, y);
+      return true;
+    }
     for (const item of furniture) {
       const footprint = STAIR_CATALOG[item.type] ? getStairOutline(item) : furnitureCorners(item);
       const points = footprint.map(p => worldToCanvas(p.x, p.y, canvas));
@@ -160,8 +171,8 @@ export default function AiConvertReviewCanvas({
       ctx.fillStyle = COLORS.furnText;
       ctx.font = '10px Inter, sans-serif';
       ctx.textAlign = 'center';
-      const label = STAIR_CATALOG[item.type] ? 'stairs' : item.type;
-      ctx.fillText(pending ? label + '?' : label, center.x, center.y);
+      const label = STAIR_CATALOG[item.type] ? 'stairs' : item.type.replaceAll('_', ' ');
+      drawLabel(pending ? label + '?' : label, center.x, center.y);
     }
 
     // Walls
@@ -237,7 +248,7 @@ export default function AiConvertReviewCanvas({
       ctx.fillStyle    = color;
       ctx.textAlign    = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(tag, cx + nx * 13, cy + ny * 13);
+      if (!drawLabel(tag, cx + nx * 13, cy + ny * 13)) drawLabel(tag, cx - nx * 13, cy - ny * 13);
     }
 
     // Room labels
@@ -249,11 +260,11 @@ export default function AiConvertReviewCanvas({
       ctx.fillStyle    = COLORS.label;
       ctx.textAlign    = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(room.name || 'Room', centre.x, centre.y);
+      if (!drawLabel(room.name || 'Room', centre.x, centre.y)) continue;
       if (room._loop?.area) {
         ctx.font      = '9.5px "JetBrains Mono", monospace';
         ctx.fillStyle = COLORS.subLabel;
-        ctx.fillText(`${room._loop.area.toFixed(1)} m²`, centre.x, centre.y + 14);
+        drawLabel(`${room._loop.area.toFixed(1)} m²`, centre.x, centre.y + 14);
       }
     }
   }, [walls, rooms, furniture, openings, selectedId, disabledWalls, ignoredOpenings, worldBounds, COLORS]);

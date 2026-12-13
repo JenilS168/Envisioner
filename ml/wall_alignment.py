@@ -34,9 +34,17 @@ def straighten(segments):
         targets={key:round(median(values)) for key,values in groups.items()}
         for p in points:
             coordinates[p][dimension]=targets[root(p)]
-    # Preserve distinct junctions and short intentional offsets.
-    if len({tuple(v) for v in coordinates.values()})!=len(points):
-        return segments
+    # A collision in one room should not disable alignment across the house.
+    # Restore the colliding vertices together to preserve distinct corners.
+    while True:
+        locations = {}
+        for p,v in coordinates.items():
+            locations.setdefault(tuple(v),[]).append(p)
+        collisions = {p for group in locations.values() if len(group)>1 for p in group}
+        if not collisions:
+            break
+        for p in collisions:
+            coordinates[p] = list(p)
     result=[]
     for s,(a,b) in zip(segments,edges):
         x,y=coordinates[a]

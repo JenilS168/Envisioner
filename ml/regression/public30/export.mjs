@@ -1,4 +1,4 @@
-// Export untouched defaults using the same adapter and 3D scene builder as the UI.
+// Export untouched defaults unless an explicit scale and review selection are supplied.
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
@@ -23,11 +23,13 @@ try {
   const { assembleReviewedProject } = await app.ssrLoadModule('/src/utils/planToEnvisioner.js');
   const { normaliseProject, designToProject, projectToDesign } = await app.ssrLoadModule('/src/utils/project.js');
   const { buildExportScene } = await app.ssrLoadModule('/src/utils/exportGlb.js');
-    for (const key of keys) {
-      const raw = JSON.parse(await readFile(join(cache,key+'.raw.json')));
+    for (const entry of keys) {
+      const { key, source = key, calibration, accepted = [] } = typeof entry === 'string' ? { key: entry } : entry;
+      const raw = JSON.parse(await readFile(join(cache,source+'.raw.json')));
       const side = Math.max(raw.input.original_width,raw.input.original_height);
-      const draft = adaptMlResponse(raw,{refLine:{x1:0,y1:0,x2:side,y2:0},refLengthMeters:16},key);
-      const items = [...draft.furniture,...draft.stairs].map(i => ({...i,excluded:i.needsReview}));
+      const draft = adaptMlResponse(raw,calibration ?? {refLine:{x1:0,y1:0,x2:side,y2:0},refLengthMeters:16},key);
+      const items = [...draft.furniture,...draft.stairs].map(i => ({...i,excluded:i.needsReview && !accepted.includes(i.id)}));
+      for (const id of accepted) assert.ok(items.some(item => item.id === id));
       const { design } = assembleReviewedProject(draft.walls,draft.rooms,draft.openings,items,new Set(),true);
       const project = normaliseProject(designToProject(design,{projectName:key})).project;
       const floor = project.floors[0];

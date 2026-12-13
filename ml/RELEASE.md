@@ -1,5 +1,17 @@
 # Envisioner local model
 
+## Phase 2 local candidate · plan-symbols-9
+
+The original seven checkpoints remain frozen under `models/SHA256SUMS`. The FP32 structural export and supplemental CAD detector have their own manifest in `models/phase2`. Keep both directories together. Use the existing Windows launcher below for automatic device selection. The CPU container selects ONNX for structure and PyTorch for the other detectors. The tested dynamic 8-bit exports failed numerical parity on both control fixtures.
+
+The supplemental head trained for 65 epochs on 662 distinct CAD images, with 103 validation images. It proposes only tables, wardrobes and sinks for manual review. On the 26 test and nine audit images together it matched 12 of 42 tables, four of 23 wardrobes and six of seven sinks without extra detections in those categories. These are exploratory results for this head alone. Class selection used these results and needs an independent evaluation. The head does not cover every catalog object. Existing detectors still supply beds, chairs, sofas and other symbols. See the data and use restrictions below.
+
+The converter checks for a shared sofa back, rejects conflicting structural and fixture regions and flags possible pillow pairs. Uncertain seats and straight staircases without verified ascent remain unchecked. Use **Show on plan** to inspect the source, choose a catalog correction or rotate the item, then check it to include it in 3D. The original drawing and measured scale determine placement. A room label needs a closed polygon and a printed scale needs a supported dimension line.
+
+The container limits decoded images to 16 million pixels to bound memory use. The 15 MB file size and 8000 px edge limits still apply. The CI workflow exercises a fresh 2 GiB container and reads its cgroup peak. A Windows process measurement cannot certify the container or Azure budget. The 30-plan comparison uses cached baseline responses and reference drawings. To replay it with the local server and prepared cache, run `ml_env2\Scripts\python.exe ml\regression\public30\phase2.py 7437` from the repository root. The comparison writes per-plan measurements under `ml/training/external_cache/phase2/plan-symbols-9/public30`.
+
+## Frozen baseline · plan-symbols-7
+
 The `plan-symbols-7` service includes a trained window detector for drawings that show glazing as two parallel strokes. It also includes shaded-plan exterior wall recovery, the structural checkpoint, furniture recognition and stair detection. The launcher loads the weights from `ml/models` and the SHA-256 manifest identifies each file.
 
 ## Window recognition

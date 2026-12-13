@@ -72,7 +72,7 @@ def appearance_agrees(gray, item):
 
 
 def pyramid(image):
-    rgb = np.asarray(image.convert("RGB"))
+    rgb = np.asarray(image if image.mode=="RGB" else image.convert("RGB"))
     longest = max(rgb.shape[:2])
     # Each map covers the whole drawing. The finest map keeps small glyphs
     # from disappearing when a high-resolution page contains many rooms.
@@ -86,11 +86,8 @@ def pyramid(image):
 def detect_dense(image):
     candidates = []
     for features, scale in pyramid(image):
-        for kind, angle, cutoff, kernel in filters():
+        for kind, angle, cutoff, kernel, scores in filter_scores(features):
             h,w = kernel.shape[:2]
-            if h>features.shape[0] or w>features.shape[1]:
-                continue
-            scores = cv2.matchTemplate(features, kernel, cv2.TM_CCORR)
             peaks = (scores>cutoff) & (scores==cv2.dilate(scores,np.ones((3,3),np.uint8)))
             for y,x in zip(*np.where(peaks)):
                 confidence = float(scores[y,x] / cutoff)
@@ -98,6 +95,30 @@ def detect_dense(image):
                                        width=w*CELL/scale, height=h*CELL/scale, rotation=angle,
                                        score=round(confidence,3), evidence="learned_gradient_filter"))
     return sorted(candidates, key=lambda item: item["score"], reverse=True)
+
+
+@lru_cache(maxsize=1)
+def grouped_filters():
+    import torch
+    groups = {}
+    for entry in filters():
+        groups.setdefault(entry[3].shape,[]).append(entry)
+    return [(entries,torch.from_numpy(np.stack([e[3].transpose(2,0,1) for e in entries])))
+            for entries in groups.values()]
+
+
+def filter_scores(features):
+    """Perform the same valid cross-correlations together for equal-size filters."""
+    import torch
+    tensor = torch.from_numpy(np.ascontiguousarray(features.transpose(2,0,1)))[None]
+    with torch.inference_mode():
+        for entries,weights in grouped_filters():
+            h,w = weights.shape[-2:]
+            if h>features.shape[0] or w>features.shape[1]:
+                continue
+            maps = torch.nn.functional.conv2d(tensor,weights)[0].numpy()
+            for entry,scores in zip(entries,maps):
+                yield (*entry,scores)
 
 
 def overlaps(a, b):

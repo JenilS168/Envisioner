@@ -19,12 +19,12 @@ from test_server import _multipart_body
 def run(port):
     cache = score.CACHE
     previous = cache.parent/"window_study/public30/live"
-    out = cache.parent/"phase2/public30"
+    out = cache.parent/"phase2/plan-symbols-9/public30"
     out.mkdir(parents=True,exist_ok=True)
     keys = json.loads((previous.parent/"keys.json").read_bytes())
     endpoint = f"http://127.0.0.1:{port}"
     version = json.load(urlopen(endpoint+"/health"))["pipeline_version"]
-    assert version=="plan-symbols-8"
+    assert version=="plan-symbols-9"
     times = []
     for key in keys:
         path = cache/(key+".png")

@@ -48,9 +48,9 @@ import torch
 from PIL import Image
 
 from hg_furukawa_original_raw import hg_furukawa_original
-from structural_lines import host_lines, supported_bridges, supported_tips
+from structural_lines import host_lines, supported_bridges, supported_tips, printed_partitions
 from furniture_detection import detect_furniture, merge_suggestions
-from cad_furniture import paper_rgb, production_model, suggestions
+from cad_furniture import paper_rgb, production_model, suggestions, supplemental_items, catalog_model
 from stair_detection import detect_stairs
 from symbol_model import classifier
 from opening_alignment import align_openings
@@ -60,9 +60,10 @@ from wall_alignment import straighten
 from dense_symbols import filters as dense_filters, overlaps
 from preprocessing import normalize_rgb
 from plan_text import read_plan_text
+from seating_groups import resolve_seating
 from multiscale import refine_masks
 from catalog_symbols import fixtures, catalog_variants, cad_details, orient_cad
-from cad_furniture import infer as infer_cad
+from cad_furniture import infer as infer_cad, plan_input
 from wallgraph import (
     build_wall_graph,
     extract_opening_candidates,
@@ -83,7 +84,7 @@ NUM_HEATMAPS    = 21
 NUM_ROOMS       = 12
 NUM_ICONS       = 11
 CHECKPOINT_NAME = "model_best_val_loss_var.pkl"
-PIPELINE_VERSION = "plan-symbols-8"
+PIPELINE_VERSION = "plan-symbols-9"
 
 ROOM_CLASSES = [
     "Background", "Outdoor", "Wall", "Kitchen", "Living Room",
@@ -350,6 +351,7 @@ def run_wall_extraction(room_seg: np.ndarray, scale: float, orig_w: int, orig_h:
         bridges = supported_bridges(graph_segs_proc, wall_mask, icon_seg, gray)
         if gray is not None:
             bridges.extend(printed_spans(graph_segs_proc, gray))
+            bridges.extend(printed_partitions(gray,wall_mask,graph_segs_proc))
         kept = supported_tips(graph_segs_proc, gray, icon_seg) if gray is not None else graph_segs_proc
         if bridges or len(kept) != len(graph_segs_proc):
             segments = [s[:4] for s in kept] + bridges
@@ -499,9 +501,12 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
     original_gray = np.asarray(pil_image.convert("L"))
     opening_candidates = align_openings(opening_candidates, wall_data["segments"], original_gray, scale)
     opening_candidates = refine_windows(opening_candidates, wall_data["segments"], original_gray, scale)
-    cad = cad_details(pil_image,suggestions(pil_image),production_model(),infer_cad)
+    prepared = plan_input(pil_image)
+    cad = cad_details(pil_image,suggestions(pil_image,prepared),production_model(),infer_cad)
     furniture = merge_suggestions(detect_furniture(pil_image),cad)
     orient_cad(furniture,gray,scale)
+    furniture = resolve_seating(original_gray,furniture,room_seg,icon_seg,scale)
+    furniture.extend(supplemental_items(pil_image,furniture,prepared))
     for item in catalog_variants(fixtures(icon_seg,room_seg,1),gray):
         for field in ("cx","cy","width","height"):
             item[field] /= scale
@@ -523,7 +528,10 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
     extraction_ms = round((time.perf_counter() - t0) * 1000)
     text_start = time.perf_counter()
     try:
-        labels, dimensions = read_plan_text(pil_image)
+        labels, dimensions, printed_items = read_plan_text(pil_image,include_symbols=True)
+        for item in printed_items:
+            if not any(overlaps(item,other) for other in furniture):
+                furniture.append(item)
     except (ImportError, RuntimeError, OSError) as exc:
         labels, dimensions = [], []
         warnings_list.append(f"Plan text unavailable: {exc}")
@@ -820,6 +828,11 @@ class _Handler(BaseHTTPRequestHandler):
                 )
                 return
 
+            max_pixels = int(os.environ.get("ENVISIONER_MAX_PIXELS", MAX_IMAGE_DIM**2))
+            if w*h > max_pixels:
+                self._send_json({"error": f"Image exceeds {max_pixels:,} pixels. Reduce the resolution and retry.",
+                                 "run_id": run_id}, 400)
+                return
             if w > MAX_IMAGE_DIM or h > MAX_IMAGE_DIM:
                 self._send_json(
                     {
@@ -1019,6 +1032,7 @@ def _serve_model(server, device):
         classifier()
         dense_filters()
         production_model()
+        catalog_model()
         window_classifier()
     except Exception as exc:
         import traceback

@@ -228,6 +228,14 @@ def _split_at_tjunctions(
             endpoints.append((s[0], s[1]))
             endpoints.append((s[2], s[3]))
 
+        # Spatial buckets discard endpoints outside the expanded segment box.
+        # Preserve input order on ties so the same junction is chosen on every pass.
+        cell = max(16., 2*snap_px)
+        buckets = {}
+        for idx,(x,y) in enumerate(endpoints):
+            key = math.floor(x/cell), math.floor(y/cell)
+            buckets.setdefault(key,[]).append(idx)
+
         for si in result:
             ax1, ay1, ax2, ay2 = si[:4]
             len_si = math.hypot(ax2 - ax1, ay2 - ay1)
@@ -235,8 +243,17 @@ def _split_at_tjunctions(
                 continue
 
             best_t: float | None = None
-            for ep in endpoints:
-                px, py = ep
+            x0 = math.floor((min(ax1,ax2)-snap_px)/cell)
+            x1 = math.floor((max(ax1,ax2)+snap_px)/cell)
+            y0 = math.floor((min(ay1,ay2)-snap_px)/cell)
+            y1 = math.floor((max(ay1,ay2)+snap_px)/cell)
+            if (x1-x0+1)*(y1-y0+1) > len(endpoints):
+                candidates = range(len(endpoints))
+            else:
+                candidates = sorted(i for x in range(x0,x1+1) for y in range(y0,y1+1)
+                                    for i in buckets.get((x,y),()))
+            for idx in candidates:
+                px, py = endpoints[idx]
                 # Skip if ep is an endpoint of si itself
                 if (math.hypot(px - ax1, py - ay1) < 1.0 or
                         math.hypot(px - ax2, py - ay2) < 1.0):

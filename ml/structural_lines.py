@@ -138,10 +138,12 @@ def supported_bridges(segments, wall_mask, icons, gray):
     from collections import Counter
     edges = [(tuple(s[:2]), tuple(s[2:4])) for s in segments]
     degrees = Counter(point for edge in edges for point in edge)
-    evidence = wall_mask | (icons == 1) | (icons == 2)
+    semantic = wall_mask | (icons == 1) | (icons == 2)
+    evidence = semantic.copy()
     if gray is not None:
         evidence |= (gray < 145)
     support = cv2.dilate(evidence.astype(np.uint8), np.ones((3, 3), np.uint8))
+    near_wall = cv2.dilate(semantic.astype(np.uint8), np.ones((5,5),np.uint8))
     bridges = set()
     # Intersect the outgoing ray with the host instead of snapping obliquely
     # onto the nearest point of a sloping wall.
@@ -164,18 +166,48 @@ def supported_bridges(segments, wall_mask, icons, gray):
                     offset = np.subtract(c,origin)
                     along = (offset[0]*span[1]-offset[1]*span[0])/cross
                     host_t = (offset[0]*direction[1]-offset[1]*direction[0])/cross
-                    if 1.5<=along<=20 and 0<=host_t<=1:
+                    if 1.5<=along<=64 and 0<=host_t<=1:
                         target = origin+along*direction
                 delta = target-origin
                 length = np.linalg.norm(delta)
-                if 1.5 <= length <= 20 and np.dot(delta,direction) >= .89*length:
+                if 1.5 <= length <= 64 and np.dot(delta,direction) >= .89*length:
                     targets.append((length,tuple(target)))
             if not targets:
                 continue
             length,target = min(targets)
             samples = np.rint(np.linspace(origin,target,int(length)+1)).astype(int)
-            if support[samples[:,1],samples[:,0]].mean() >= .72:
+            ys,xs = samples[:,1],samples[:,0]
+            if length>20:
+                # A double door can exceed the original 20 px search radius.
+                # Do not extend through open floor, lettering or a thin leader.
+                if (np.dot(np.subtract(target,origin),direction)<.992*length
+                        or near_wall[ys,xs].mean()<.76 or support[ys,xs].mean()<.86):
+                    continue
+            if support[ys,xs].mean() >= .72:
                 bridges.add(tuple(sorted((end,target))))
+    # Two orthogonal tips can both stop short of the same printed corner.
+    # Extend to their shared intersection, never join them with a diagonal.
+    used = {p for pair in bridges for p in pair}
+    tips = [(p,q) for a,b in edges for p,q in ((a,b),(b,a)) if degrees[p]==1 and p not in used]
+    corners = []
+    for p,q in tips:
+        if abs(p[1]-q[1])>.1*abs(p[0]-q[0]):
+            continue
+        for r,s in tips:
+            if abs(r[0]-s[0])>.1*abs(r[1]-s[1]):
+                continue
+            dx,dy = r[0]-p[0],p[1]-r[1]
+            if dx*(p[0]-q[0])<=0 or dy*(r[1]-s[1])<=0 or max(abs(dx),abs(dy))>24:
+                continue
+            corner = (r[0],p[1])
+            if all(support[ys,xs].mean()>=.80 and near_wall[ys,xs].mean()>=.60
+                   for xs,ys in (np.rint(np.linspace(a,corner,round(length)+1)).astype(int).T
+                                 for a,length in ((p,abs(dx)),(r,abs(dy))))):
+                corners.append((abs(dx)+abs(dy),p,r,corner))
+    for _,p,r,corner in sorted(corners):
+        if p not in used and r not in used:
+            bridges.update(((p,corner),(r,corner)))
+            used.update((p,r))
     return [[*a,*b] for a,b in sorted(bridges)]
 
 
@@ -197,3 +229,37 @@ def supported_tips(segments, gray, icons):
                 continue
         kept.append(segment)
     return kept
+
+
+def printed_partitions(gray, walls, segments):
+    """Recover solid printed partitions that join two transverse host walls."""
+    result = []
+    for vertical in (False,True):
+        view = gray.T if vertical else gray
+        evidence = walls.T if vertical else walls
+        edges = [((s[1],s[0]),(s[3],s[2])) if vertical else (s[:2],s[2:4]) for s in segments]
+        solid = cv2.morphologyEx((view<123).astype(np.uint8),cv2.MORPH_OPEN,np.ones((2,29),np.uint8))
+        for c in cv2.findContours(solid,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)[0]:
+            x,y,w,h = cv2.boundingRect(c)
+            if not 2<=h<=8 or w<max(32,6*h):
+                continue
+            row = y+(h-1)/2
+            strip = evidence[max(0,y-2):y+h+2,x:x+w].any(0)
+            if not .12<=strip.mean()<.78:
+                continue
+            anchors = []
+            for a,b in edges:
+                dx,dy=b[0]-a[0],b[1]-a[1]
+                if abs(dy)<max(10,2*abs(dx)) or (row-a[1])*(row-b[1])>0:
+                    continue
+                anchors.append(a[0]+dx*(row-a[1])/dy)
+            if not anchors:
+                continue
+            left,right = (min(anchors,key=lambda t:abs(t-end)) for end in (x,x+w-1))
+            if abs(left-x)>4 or abs(right-(x+w-1))>4:
+                continue
+            if any(abs(a[1]-row)<=4 and abs(b[1]-row)<=4 and
+                   min(max(a[0],b[0]),right)-max(min(a[0],b[0]),left)>.24*w for a,b in edges):
+                continue
+            result.append([row,left,row,right] if vertical else [left,row,right,row])
+    return result

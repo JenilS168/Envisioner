@@ -676,6 +676,7 @@
 }
 
 .ai-inspector fieldset {
+  min-width: 0;
   max-height: 9.5rem;
   overflow: auto;
   border: 1px solid var(--border-subtle);
@@ -695,11 +696,29 @@
 
 .ai-symbol-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   padding: 4px 0;
   font-size: 0.78rem;
   color: var(--text-primary);
+}
+
+.ai-symbol-row select {
+  max-width: 100%;
+  padding: 3px 6px;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-medium);
+  border-radius: 4px;
+  font: inherit;
+}
+
+.ai-symbol-row .ai-rotate-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 0;
 }
 
 .ai-symbol-row label {

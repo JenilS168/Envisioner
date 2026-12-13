@@ -105,7 +105,6 @@ def straight_flights(gray):
 
 
 def spiral_flights(gray):
-    from scipy.signal import find_peaks
     ink = (gray<150).astype(np.uint8)
     contours = cv2.findContours(ink,cv2.RETR_LIST,cv2.CHAIN_APPROX_SIMPLE)[0]
     angles = np.arange(360)*np.pi/180
@@ -122,6 +121,9 @@ def spiral_flights(gray):
         xs = np.rint(cx+np.cos(angles[:,None])*radii).astype(int)
         ys = np.rint(cy+np.sin(angles[:,None])*radii).astype(int)
         signal = ink[ys,xs].mean(axis=1)
+        if np.count_nonzero(signal>=.73)<8:
+            continue
+        from scipy.signal import find_peaks
         peaks = find_peaks(np.tile(signal,3),height=.73,prominence=.36,distance=9)[0]
         peaks = peaks[(peaks>=360)&(peaks<720)]-360
         if len(peaks)<8 or len(peaks)>24:

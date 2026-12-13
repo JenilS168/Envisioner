@@ -2,7 +2,7 @@ name: Build & Publish Envisioner ML Image
 
 on:
   push:
-    branches: [main]
+    branches: [main, codex/phase2-verification]
     paths:
       - 'ml/**'
       - '.github/workflows/build-ml-image.yml'
@@ -22,17 +22,26 @@ jobs:
       - name: Normalize lowercase repository owner
         run: echo "IMAGE_OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
 
+      - name: Build image for verification
+        run: docker build --tag envisioner-verification ./ml
+
+      - name: Measure CPU conversion and peak container memory
+        run: |
+          python3 -m venv .ci-venv
+          .ci-venv/bin/python -m pip install Pillow
+          docker run -d --memory=2g --memory-swap=2g --cpus=2 --name phase2-check -p 127.0.0.1:17860:7860 envisioner-verification
+          .ci-venv/bin/python ml/regression/container_peak.py http://127.0.0.1:17860 phase2-check
+
       - name: Log in to GitHub Container Registry
+        if: github.ref == 'refs/heads/main'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push ML Docker image
-        uses: docker/build-push-action@v6
-        with:
-          context: ./ml
-          file: ./ml/Dockerfile
-          push: true
-          tags: ghcr.io/${{ env.IMAGE_OWNER }}/envisioner-ml:latest
+      - name: Publish verified image
+        if: github.ref == 'refs/heads/main'
+        run: |
+          docker tag envisioner-verification ghcr.io/${{ env.IMAGE_OWNER }}/envisioner-ml:latest
+          docker push ghcr.io/${{ env.IMAGE_OWNER }}/envisioner-ml:latest

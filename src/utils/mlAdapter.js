@@ -16,6 +16,7 @@
  */
 
 import { FURNITURE_CATALOG } from './furniture';
+
 import { pointInPolygon } from './geometry';
 import {
   makeCoordTransform,
@@ -24,6 +25,16 @@ import {
   detectRooms,
   calculatePixelsPerMeter,
 } from './planToEnvisioner';
+
+// Always refit from the source box. Repeated edits must not compound scaling
+// or change the user's decision to include/exclude a suggestion.
+export function reviewFurnitureType(item, type, ppm) {
+  const catalog = FURNITURE_CATALOG[type];
+  if (!catalog || !item.sourceBox || !(ppm > 0) || !FURNITURE_CATALOG[item.type]) return item;
+  const { width, height } = item.sourceBox;
+  const scale = Math.sqrt(width * height / (catalog.footprintW * catalog.footprintD)) / ppm;
+  return { ...item, type, color: catalog.color, scale: Math.max(.8, Math.min(1.5, scale)) };
+}
 
 /**
  * Adapt a successful ML service /convert response into review state.
@@ -134,7 +145,7 @@ export function adaptMlResponse(serverResponse, calibration, runId) {
     if (!label.name || !Number.isFinite(label.cx) || !Number.isFinite(label.cy)) continue;
     const pt = xform.procToWorld(label.cx * imgScale, label.cy * imgScale);
     const owner = roomsWithLoops.filter(room => room._loop && pointInPolygon(pt, room._loop.points))
-      .sort((a,b) => a.area - b.area)[0];
+      .sort((a,b) => a._loop.area - b._loop.area)[0];
     if (!owner) continue;
     if (!roomNames.has(owner)) roomNames.set(owner, new Set());
     roomNames.get(owner).add(label.name);
@@ -180,6 +191,8 @@ export function adaptMlResponse(serverResponse, calibration, runId) {
       const breadth = Math.min(width, depth);
       if (length < 1.4 || length > 2.7 || breadth < .65 || breadth > 2.5) return [];
     }
+    if (item.evidence === 'shared_sofa_back' &&
+        (width < 1.2 || width > 4.2 || depth < .48 || depth > 1.6)) return [];
     return [{
       id: `furniture-ai-${i+1}`, type: item.type,
       sourceBox: { x: item.cx-item.width/2, y: item.cy-item.height/2, width: item.width, height: item.height },
@@ -198,7 +211,9 @@ export function adaptMlResponse(serverResponse, calibration, runId) {
     return [{
       id: `stair-ai-${i+1}`, type, fromFloorId: 'floor-0',
       sourceBox: item.sourceBox ?? { x: item.cx-w/2, y: item.cy-h/2, width: w, height: h },
-      needsReview: item.needs_review === true,
+      // Parallel strokes also occur on roofs, wardrobes and hatch fills.
+      // The straight-flight detector alone cannot confirm a walkable stair.
+      needsReview: item.needs_review === true || (type === 'straight' && !item.direction_verified),
       ...xform.procToWorld(item.cx*imgScale,item.cy*imgScale),
       width: item.width/ppmOriginal, run: item.run/ppmOriginal, rotation: item.rotation,
       stepCount: item.stepCount,

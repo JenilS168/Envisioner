@@ -13,11 +13,11 @@ from torch.nn import functional as F
 
 ML = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ML))
-from cad_furniture import FurnitureNet, KINDS, SIZE, STRIDE, WEIGHTS, infer, plan_input
+from cad_furniture import FurnitureNet, KINDS, SIZE, STRIDE, infer, plan_input
 from prepare_cad_furniture import CACHE
 
 
-def load(rows):
+def load(rows, kinds=KINDS):
     examples = []
     for row in rows:
         with Image.open(CACHE / row["path"]) as image:
@@ -27,12 +27,12 @@ def load(rows):
         for kind, x, y, w, h in row["boxes"]:
             lo, hi = np.clip([x,y],0,1)*dims, np.clip([x+w,y+h],0,1)*dims
             if min(hi-lo) >= 2:
-                boxes.append([KINDS.index(kind), *((hi+lo)/2), *(hi-lo)])
+                boxes.append([kinds.index(kind), *((hi+lo)/2), *(hi-lo)])
         examples.append((canvas, np.array(boxes, dtype=np.float32).reshape(-1,5)))
     return examples
 
 
-def batch(examples, device, rng):
+def batch(examples, device, rng, class_count=4):
     mapsize = SIZE // STRIDE
     imgs, heat, geom, mask = [], [], [], []
     for canvas, boxes in examples:
@@ -52,8 +52,8 @@ def batch(examples, device, rng):
         boxes[:,3:5] *= zoom
         img = (1-im.astype(np.float32)/255)*rng.uniform(.55,1.25) + rng.uniform(0,.1)
         imgs.append(img)
-        target = np.zeros((4,mapsize,mapsize), np.float32)
-        reg = np.zeros_like(target)
+        target = np.zeros((class_count,mapsize,mapsize), np.float32)
+        reg = np.zeros((4,mapsize,mapsize),np.float32)
         obj = np.zeros((mapsize,mapsize),bool)
         for kind, cx, cy, w, h in boxes:
             cx,cy,w,h = np.array([cx,cy,w,h])/STRIDE
@@ -78,10 +78,10 @@ def iou(a,b):
     return area / max(1e-8, a[2:].prod()+b[2:].prod()-area)
 
 
-def score(predictions, truth, kind, cutoff=0):
+def score(predictions, truth, kind, cutoff=0, kinds=KINDS):
     tp = fp = fn = 0
     for items, boxes in zip(predictions,truth,strict=True):
-        remaining = [b[1:] for b in boxes if b[0] == KINDS.index(kind)]
+        remaining = [b[1:] for b in boxes if b[0] == kinds.index(kind)]
         for item in sorted(items,key=lambda p:p.get("score",1),reverse=True):
             if item["type"] != kind or item.get("score",1)<cutoff:
                 continue
@@ -141,7 +141,9 @@ def calibrate(model, val):
                 choices.append((tp,-fp,round(float(cut),2)))
         automatic.append(max(strong)[2] if strong else 1.01)
         thresholds.append(max(choices)[2] if choices else 1.01)
-    torch.save(dict(model=model.cpu().state_dict(), thresholds=thresholds, automatic=automatic),WEIGHTS)
+    output = CACHE / "cad_furniture_candidate.pt"
+    torch.save(dict(model=model.cpu().state_dict(), thresholds=thresholds, automatic=automatic),output)
+    print("Candidate saved to",output)
     print("automatic thresholds",automatic)
     print("validation thresholds",dict(zip(KINDS,thresholds)),flush=True)
     print("validation TP/FP/FN",{k:score(predictions,truth,k,t) for k,t in zip(KINDS,thresholds)})

@@ -20,13 +20,20 @@ import {
   assembleReviewedProject,
 } from '../utils/planToEnvisioner';
 import { STAIR_CATALOG } from '../utils/stairs';
-import { adaptMlResponse }  from '../utils/mlAdapter';
+import { FURNITURE_CATALOG, FURNITURE_CATEGORIES } from '../utils/furniture';
+import { adaptMlResponse, reviewFurnitureType } from '../utils/mlAdapter';
 import { ML_ENDPOINTS, ML_IS_REMOTE, ML_SERVICE_BASE } from '../utils/mlConfig';
 import AiConvertReviewCanvas from './AiConvertReviewCanvas';
 import AiDiagnosticsPanel from './AiDiagnosticsPanel';
 
 // ---------------------------------------------------------------------------
 const STEPS = ['Upload', 'Scale', 'Process', 'Review'];
+const catalogOptions = FURNITURE_CATEGORIES.map(group => (
+  <optgroup key={group} label={group}>
+    {Object.entries(FURNITURE_CATALOG).filter(([, spec]) => spec.category === group)
+      .map(([key, spec]) => <option key={key} value={key}>{spec.label}</option>)}
+  </optgroup>
+));
 const MAX_FILE_SIZE = 15 * 1024 * 1024;
 const ACCEPTED_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 const IS_HOSTED_ORIGIN =
@@ -98,7 +105,7 @@ export default function AiConvertModal({ onClose, onGenerateProject, theme = 'da
         if (cancelled) return;
         if (data.status === 'ready') {
           setMlHealth(true);
-          setMlHealthMsg(`Ready · ${data.model ?? ''} · ${data.device ?? ''}`);
+          setMlHealthMsg(['Ready', data.model, data.pipeline_version, data.device].filter(Boolean).join(' · '));
         } else {
           setMlHealth(false);
           setMlHealthMsg(data.error ?? 'Service returned unexpected status.');
@@ -550,6 +557,10 @@ export default function AiConvertModal({ onClose, onGenerateProject, theme = 'da
               <ReviewStep
                 imagePreview={imagePreview}
                 reviewFurniture={reviewFurniture}
+                onEditFurniture={(id, type) => setReviewFurniture(items => items.map(item =>
+                  item.id === id ? reviewFurnitureType(item, type, computedPixelsPerMeter.pixelsPerMeter) : item))}
+                onRotateFurniture={id => setReviewFurniture(items => items.map(item =>
+                  item.id === id ? { ...item, rotation: (item.rotation + 90) % 360 } : item))}
                 onToggleFurniture={(id) => setReviewFurniture(items => items.map(item =>
                   item.id === id ? { ...item, excluded: !item.excluded } : item))}
                 reviewWalls={reviewWalls}
@@ -850,6 +861,7 @@ function ProcessStep({ stage, progress, error, processing }) {
 
 function ReviewStep({
   imagePreview, reviewWalls, reviewRooms, reviewOpenings, reviewFurniture, onToggleFurniture,
+  onEditFurniture, onRotateFurniture,
   selectedId, onSelect,
   selectedWall, selectedOpening, selectedRoom,
   onToggleWall, onChangeOpening, onRenameRoom, onDeleteRoom,
@@ -933,9 +945,16 @@ function ReviewStep({
             {reviewFurniture.map((item, index) => (
               <div key={item.id} className="ai-symbol-row" onFocus={() => setLocatedId(item.id)}
                 onMouseEnter={() => setLocatedId(item.id)}>
-                <label><input type="checkbox" checked={!item.excluded} onChange={() => onToggleFurniture(item.id)} />
-                  {STAIR_CATALOG[item.type] ? STAIR_CATALOG[item.type].label + ' stairs' : item.type} {index + 1}
+                <label><input type="checkbox" checked={!item.excluded} onChange={() => onToggleFurniture(item.id)}
+                  aria-label={`Import ${FURNITURE_CATALOG[item.type]?.label ?? 'stairs'} ${index + 1}`} />
+                  {index + 1} {STAIR_CATALOG[item.type] && STAIR_CATALOG[item.type].label + ' stairs'}
                 </label>
+                {FURNITURE_CATALOG[item.type] && <>
+                  <select value={item.type} aria-label={`Furniture type ${index + 1}`}
+                    onChange={e => onEditFurniture(item.id, e.target.value)}>{catalogOptions}</select>
+                  <button type="button" className="ai-rotate-item" aria-label={`Rotate furniture ${index + 1} by 90 degrees`}
+                    onClick={() => onRotateFurniture(item.id)}><RotateCw size={12} /> {Math.round(item.rotation)}°</button>
+                </>}
                 <button type="button" aria-pressed={locatedId === item.id}
                   onClick={() => {
                     setLocatedId(item.id);
