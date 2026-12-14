@@ -267,7 +267,7 @@ def bare_linework(gray,scale,vector):
         if opening["type"]!="door":
             continue
         box = opening["bbox_orig_px"]
-        x,y,u,v = [box[k] for k in ("x1","y1","x2","y2")]
+        x,y,u,v = [round(box[k]) for k in ("x1","y1","x2","y2")]
         # Cover only the two possible arcs and their hinge radii. Leave the
         # swing interior visible so a nearby label still triggers OCR.
         radius = max(u-x,v-y)

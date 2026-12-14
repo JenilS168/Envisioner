@@ -13,17 +13,24 @@ def flights(gray):
         ys = np.flatnonzero(lines[:,x])
         if not len(ys):
             continue
-        bands = np.split(ys,np.flatnonzero(np.diff(ys)>1)+1)
-        centers = [int(np.median(b)) for b in bands if len(b)<=4]
-        for start in range(len(centers)-4):
+        # Each band is a contiguous integer interval. Its median is the
+        # midpoint, and the median of four gaps is the mean of the inner two.
+        breaks = np.flatnonzero(np.diff(ys)>1)
+        starts = ys[np.r_[0,breaks+1]]
+        ends = ys[np.r_[breaks,len(ys)-1]]
+        centers = ((starts+ends)//2)[ends-starts<=3].tolist()
+        for start in range(len(centers)-6):
             group = centers[start:start+5]
-            spacing = np.median(np.diff(group))
-            if not 3<=spacing<=16 or max(abs(np.diff(group)-spacing))>max(1.5,.28*spacing):
+            a,b,c,d = sorted(y-x0 for x0,y in zip(group,group[1:]))
+            spacing = (b+c)/2
+            if not 3<=spacing<=16 or max(spacing-a,d-spacing)>max(1.5,.28*spacing):
                 continue
             for y in centers[start+5:]:
                 if abs(y-group[-1]-spacing)>max(1.5,.28*spacing):
                     break
                 group.append(y)
+            if len(group)<7:
+                continue
             bounds = []
             for y in group:
                 zeros = np.flatnonzero(lines[y]==0)
@@ -93,11 +100,11 @@ def straight_flights(gray):
         verified = [s for s in enhanced if s["direction_verified"]]
         if verified:
             return verified
-    ys,xs = np.where(gray < float(np.median(gray))-12)
-    if not len(xs):
+    x,y,w,h = cv2.boundingRect((gray < float(np.median(gray))-12).astype(np.uint8))
+    if w==0:
         return []
-    left,top = int(xs.min()),int(ys.min())
-    content = gray[top:ys.max()+1,left:xs.max()+1]
+    left,top = x,y
+    content = gray[top:top+h,left:left+w]
     if min(content.shape)<16:
         return []
     proposals = _detect_at_scale(content,640,True)

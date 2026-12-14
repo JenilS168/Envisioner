@@ -269,10 +269,10 @@ def margin_dimensions(reader, image, view):
             break
 
 
-def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=()):
+def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=(), gray=None):
     from tesserocr import PyTessBaseAPI, PSM, RIL
     labels, suggestions, symbols = [], {}, []
-    view = np.asarray(image.convert("L"))
+    view = np.asarray(image.convert("L")) if gray is None else gray
     zoom = 4 if max(image.size)<=512 else 2 if max(image.size)<1250 else 1
     with PyTessBaseAPI(path=str(DATA),lang="eng",psm=PSM.SPARSE_TEXT) as reader:
         for tile,left,top,turn in ocr_tiles(view):

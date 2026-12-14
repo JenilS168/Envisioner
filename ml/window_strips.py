@@ -125,3 +125,63 @@ def refine_windows(existing, walls, gray, scale):
         else:
             result.append(item)
     return result
+
+
+def separate_glazing(items,gray,scale):
+    """Avoid placing a wide window on top of its individual panes."""
+    if scale>=1:
+        return items
+    removed=set()
+    replacement={}
+    for idx,item in enumerate(items):
+        if (item.get("evidence")!="icon_segmentation_argmax" or
+                item["type"]!="window" or item.get("ambiguous")):
+            continue
+        box=item["bbox_orig_px"]
+        along,across=("x","y") if box["x2"]-box["x1"]>=box["y2"]-box["y1"] else ("y","x")
+        l,r=round(box[along+"1"]),round(box[along+"2"])
+        t,b=round(box[across+"1"]),round(box[across+"2"])
+        if (r-l)*scale<25 or (b-t)<5 or (r-l)<4*(b-t):
+            continue
+        contained=[]
+        for j,other in enumerate(items):
+            if other.get("evidence") not in ("printed_window_rails","trained_window_strip"):
+                continue
+            span=other["bbox_orig_px"]
+            if (span[along+"2"]-span[along+"1"]>span[across+"2"]-span[across+"1"]
+                    and l-2/scale<=span[along+"1"]<span[along+"2"]<=r+2/scale
+                    and t-1/scale<=other["centroid_orig_px"][across]<=b+1/scale):
+                contained.append(j)
+        if not contained:
+            continue
+        patch=(gray if along=="x" else gray.T)[max(0,t):b,max(0,l):r]
+        h,w=patch.shape
+        if h<5 or w!=r-l:
+            continue
+        core=patch[h//5:h-h//5]
+        posts=np.flatnonzero((core<154).mean(0)>.72)
+        breaks=[round(run.mean()) for run in np.split(posts,np.flatnonzero(np.diff(posts)>3/scale)+1)
+                if run.size and min(run.mean(),w-run.mean())>5/scale]
+        bounds=[0,*breaks,w]
+        widths=np.diff(bounds)
+        if not breaks and (patch<175).sum(0).astype(bool).mean()>=.85:
+            # One uninterrupted pane with a sub-rectangle from a second pass.
+            removed.update(contained)
+        elif len(breaks)>=2 and min(widths)*scale>=8 and max(widths)<1.45*min(widths):
+            # Repeated ink spanning the glazing is stronger evidence than the
+            # segmentation blob. Preserve the full run in both coordinate frames.
+            panes=[]
+            for start,end in zip(bounds,bounds[1:]):
+                pane=dict(item,evidence="segmentation_and_mullions",
+                          area_proc_px=round(item["area_proc_px"]*(end-start)/w))
+                for suffix,factor in (("orig_px",1),("proc_px",scale)):
+                    region={k:round(v*factor,2) for k,v in box.items()}
+                    region[along+"1"]=round((l+start)*factor,2)
+                    region[along+"2"]=round((l+end)*factor,2)
+                    pane["bbox_"+suffix]=region
+                    pane["centroid_"+suffix]={axis:round((region[axis+"1"]+region[axis+"2"])/2,2)
+                                             for axis in ("x","y")}
+                panes.append(pane)
+            removed.update(contained)
+            replacement[idx]=panes
+    return [obj for i,item in enumerate(items) if i not in removed for obj in replacement.get(i,[item])]

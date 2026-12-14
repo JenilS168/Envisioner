@@ -114,8 +114,9 @@ def template_peaks(view,small,patch,threshold):
             yield score,top+dy,left+dx
 
 
-def detect_furniture(image):
-    gray = np.asarray(image.convert("L"))
+def detect_furniture(image,gray=None):
+    if gray is None:
+        gray = np.asarray(image.convert("L"))
     scale = 552 / max(gray.shape)
     size = tuple(max(1,round(axis*scale)) for axis in gray.shape[::-1])
     resized = cv2.resize(gray,size)
@@ -159,7 +160,7 @@ def detect_furniture(image):
         for field in ("cx","cy","width","height"):
             shape[field] /= scale
     # The gradient pass can only accept a proposal with an agreeing shape.
-    for candidate in detect_dense(image) if shapes else ():
+    for candidate in detect_dense(image,shapes) if shapes else ():
         if any(overlaps(candidate, current) for current in items):
             continue
         geometry = next((s for s in shapes if agreement(s,candidate)), None)

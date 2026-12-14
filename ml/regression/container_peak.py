@@ -8,11 +8,36 @@ import sys
 import time
 from urllib.request import Request,urlopen
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 ML = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ML))
 from test_server import _multipart_body
+
+
+def clean_control():
+    """Two rooms, a swinging door with jamb clearance and two glazed spans."""
+    page=Image.new("L",(256,256),255)
+    ink=ImageDraw.Draw(page)
+    ink.rectangle((14,16,242,220),outline=20,width=5)
+    ink.line((128,16,128,220),fill=20,width=5)
+    for x in (54,174):
+        ink.rectangle((x,16,x+35,20),fill=255)
+        for y in (16,20):
+            ink.line((x,y,x+35,y),fill=20)
+    ink.rectangle((126,82,130,105),fill=255)
+    ink.line((128,84,148,84),fill=20)
+    ink.arc((108,64,148,104),0,90,fill=20)
+    return page
+
+
+def verify_clean(endpoint):
+    data=BytesIO()
+    clean_control().save(data,format="PNG")
+    body,ct=_multipart_body("image","ink.png",data.getvalue(),"image/png")
+    response=json.load(urlopen(Request(endpoint+"/convert",body,{"Content-Type":ct}),timeout=120))
+    assert response["input"]["wall_source"]=="plan_bands"
+    assert sorted(c["type"] for c in response["opening_candidates"])==["door","window","window"]
 
 
 def check(endpoint,container):
@@ -24,7 +49,8 @@ def check(endpoint,container):
             if attempt==89:
                 raise
             time.sleep(1)
-    assert health["pipeline_version"]=="plan-symbols-10"
+    assert health["pipeline_version"]=="plan-symbols-11"
+    verify_clean(endpoint)
     times = []
     for size,square in ((512,False),(1500,False),(3500,False),(4000,False),(4000,True),(512,False)):
         with Image.open(ML/"fixtures/plan_a_colored_residential.jpg") as im:

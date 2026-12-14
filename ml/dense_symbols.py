@@ -83,15 +83,52 @@ def pyramid(image):
         yield gradients(view), scale
 
 
-def detect_dense(image):
+def supported_regions(image,shapes):
+    """Restrict the gradient pyramid to boxes that can pass shape agreement.
+
+    Keep a two-cell border for the Sobel kernel and score nonmaximum
+    suppression. Align the crop with the original feature cell grid.
+    """
+    if shapes is None:
+        for features,scale in pyramid(image):
+            yield features,scale,0,0
+        return
+    rgb = np.asarray(image if image.mode=="RGB" else image.convert("RGB"))
+    dims = {(kind,kernel.shape[1]*CELL,kernel.shape[0]*CELL)
+            for kind,_,_,kernel in filters()}
+    for target in (248,330,445,590,785,1040):
+        scale = target/max(rgb.shape[:2])
+        size = tuple(max(CELL,round(s*scale)) for s in rgb.shape[:2][::-1])
+        left,top = size
+        right=bottom=0
+        for obj in shapes:
+            w,h = obj["width"]*scale,obj["height"]*scale
+            x,y = obj["cx"]*scale,obj["cy"]*scale
+            for kind,a,b in dims:
+                if obj["type"]!=kind or not (.55<w/a<1.9 and .55<h/b<1.9):
+                    continue
+                dx,dy = a/2+.24*max(w,a),b/2+.24*max(h,b)
+                left,top = min(left,x-dx),min(top,y-dy)
+                right,bottom = max(right,x+dx),max(bottom,y+dy)
+        if right<=left or bottom<=top:
+            continue
+        l,t = (max(0,int(s//CELL)-2)*CELL for s in (left,top))
+        r,b = ((int(s//CELL)+3)*CELL for s in (right,bottom))
+        view = cv2.resize(rgb,size,interpolation=cv2.INTER_AREA if scale<1 else cv2.INTER_LINEAR)
+        crop=view[t:b,l:r]
+        if min(crop.shape[:2])>=CELL:
+            yield gradients(crop),scale,l,t
+
+
+def detect_dense(image,shapes=None):
     candidates = []
-    for features, scale in pyramid(image):
+    for features,scale,left,top in supported_regions(image,shapes):
         for kind, angle, cutoff, kernel, scores in filter_scores(features):
             h,w = kernel.shape[:2]
             peaks = (scores>cutoff) & (scores==cv2.dilate(scores,np.ones((3,3),np.uint8)))
             for y,x in zip(*np.where(peaks)):
                 confidence = float(scores[y,x] / cutoff)
-                candidates.append(dict(type=kind, cx=(x+w/2)*CELL/scale, cy=(y+h/2)*CELL/scale,
+                candidates.append(dict(type=kind, cx=((x+w/2)*CELL+left)/scale, cy=((y+h/2)*CELL+top)/scale,
                                        width=w*CELL/scale, height=h*CELL/scale, rotation=angle,
                                        score=round(confidence,3), evidence="learned_gradient_filter"))
     return sorted(candidates, key=lambda item: item["score"], reverse=True)

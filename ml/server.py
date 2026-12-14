@@ -45,16 +45,17 @@ sys.path.insert(0, str(_SCRIPT_DIR))
 import cv2
 import numpy as np
 import torch
+from concurrent.futures import ThreadPoolExecutor
 from PIL import Image
 
 from hg_furukawa_original_raw import hg_furukawa_original
 from structural_lines import host_lines, supported_bridges, supported_tips, printed_partitions, shaded_perimeter
 from furniture_detection import detect_furniture, merge_suggestions
-from cad_furniture import paper_rgb, production_model, suggestions, supplemental_items, catalog_model
+from cad_furniture import paper_rgb, production_model, suggestions, supplemental_items, catalog_model, catalog_plus
 from stair_detection import detect_stairs, verify_directions
 from symbol_model import classifier
 from opening_alignment import align_openings
-from window_strips import classifier as window_classifier, refine_windows
+from window_strips import classifier as window_classifier, refine_windows, separate_glazing
 from printed_spans import printed_spans
 from wall_alignment import straighten
 from dense_symbols import filters as dense_filters, overlaps
@@ -63,6 +64,7 @@ from plan_text import read_plan_text
 from seating_groups import resolve_seating
 from multiscale import refine_masks
 from line_drawing import vector_plan, bare_linework
+from plan_bands import band_plan, predictor as band_predictor
 from preprocessing import normalize_canvas
 from catalog_symbols import fixtures, catalog_variants, cad_details, orient_cad
 from cad_furniture import infer as infer_cad, plan_input
@@ -86,7 +88,7 @@ NUM_HEATMAPS    = 21
 NUM_ROOMS       = 12
 NUM_ICONS       = 11
 CHECKPOINT_NAME = "model_best_val_loss_var.pkl"
-PIPELINE_VERSION = "plan-symbols-10"
+PIPELINE_VERSION = "plan-symbols-11"
 
 ROOM_CLASSES = [
     "Background", "Outdoor", "Wall", "Kitchen", "Living Room",
@@ -438,6 +440,26 @@ def _build_legacy_seg_list(merged_segs: list, scale: float, orig_w: int, orig_h:
                         "orientation": orientation, "length_px": length})
     return result
 
+def _read_annotations(image,gray,stairs,hints):
+    start = time.perf_counter()
+    result = read_plan_text(image,include_symbols=True,stairs=stairs,stair_hints=hints,gray=gray)
+    return (*result,round((time.perf_counter()-start)*1000))
+
+
+def _objects(image,original_gray,gray,scale,room_seg,icon_seg):
+    prepared = plan_input(image)
+    cad = cad_details(image,suggestions(image,prepared),production_model(),infer_cad)
+    furniture = merge_suggestions(detect_furniture(image,original_gray),cad)
+    orient_cad(furniture,gray,scale)
+    furniture = resolve_seating(original_gray,furniture,room_seg,icon_seg,scale)
+    for item in catalog_variants(fixtures(icon_seg,room_seg,1),gray):
+        for field in ("cx","cy","width","height"):
+            item[field] /= scale
+        if not any(overlaps(item,other) for other in furniture):
+            furniture.append(item)
+    return furniture,prepared
+
+
 def run_inference(image_bytes: bytes, filename: str) -> dict:
     """Full preprocessing → inference → postprocessing pipeline."""
     run_id = secrets.token_hex(12)
@@ -462,7 +484,8 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
     # --- Inference ---
     t0 = time.perf_counter()
     original_gray = np.asarray(pil_image.convert("L"))
-    vector = vector_plan(original_gray, scale)
+    bands = band_plan(original_gray,scale)
+    vector = bands if bands is not None else vector_plan(original_gray,scale)
     bare = bare_linework(original_gray,scale,vector)
     if bare:
         # No unexplained ink beyond the printed walls, rails and swings.
@@ -510,27 +533,40 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
     opening_candidates = group_opening_candidates(opening_candidates_raw, overlap_iou_thr=0.3)
 
     # Wall extraction + graph building
-    gray = np.asarray(pil_image.convert("L").resize((proc_w, proc_h), Image.BILINEAR))
+    gray = np.asarray(Image.fromarray(original_gray).resize((proc_w, proc_h), Image.BILINEAR))
     wall_data = run_wall_extraction(room_seg, scale, orig_w, orig_h, icon_seg, gray, vector)
     if vector is not None:
         opening_candidates = vector[1]
     else:
         opening_candidates = align_openings(opening_candidates, wall_data["segments"], original_gray, scale)
         opening_candidates = refine_windows(opening_candidates, wall_data["segments"], original_gray, scale)
+        opening_candidates = separate_glazing(opening_candidates,original_gray,scale)
     furniture,stairs,labels,dimensions = [],[],[],[]
     text_ms = 0
+    wait_ms = 0
     if not bare:
-        prepared = plan_input(pil_image)
-        cad = cad_details(pil_image,suggestions(pil_image,prepared),production_model(),infer_cad)
-        furniture = merge_suggestions(detect_furniture(pil_image),cad)
-        orient_cad(furniture,gray,scale)
-        furniture = resolve_seating(original_gray,furniture,room_seg,icon_seg,scale)
-        for item in catalog_variants(fixtures(icon_seg,room_seg,1),gray):
-            for field in ("cx","cy","width","height"):
-                item[field] /= scale
+        stairs = detect_stairs(pil_image)
+        hints = []
+        printed_items = []
+        # One in-flight HTTP image. Overlap the two independent CPU stages
+        # only after releasing the large structural logits and tile buffers.
+        with ThreadPoolExecutor(max_workers=1) as text_worker:
+            task = text_worker.submit(_read_annotations,pil_image,original_gray,stairs,hints)
+            furniture,prepared = _objects(pil_image,original_gray,gray,scale,room_seg,icon_seg)
+            waited = time.perf_counter()
+            try:
+                labels, dimensions, printed_items, text_ms = task.result()
+            except (ImportError, RuntimeError, OSError) as exc:
+                hints.clear()
+                warnings_list.append(f"Plan text unavailable: {exc}")
+            wait_ms = round((time.perf_counter()-waited)*1000)
+        if hints:
+            verify_directions(original_gray,stairs,hints)
+        for item in printed_items:
             if not any(overlaps(item,other) for other in furniture):
                 furniture.append(item)
-        stairs = detect_stairs(pil_image)
+        furniture.extend(supplemental_items(pil_image,furniture,prepared,
+                                          (original_gray,labels,icon_seg,scale)))
         for stair in stairs:
             width, height = stair["width"], stair["run"]
             if stair["rotation"] % 180:
@@ -543,23 +579,7 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
             for item in furniture:
                 if overlaps(footprint,item):
                     item["needs_review"] = True
-        text_start = time.perf_counter()
-        try:
-            hints = []
-            labels, dimensions, printed_items = read_plan_text(pil_image,include_symbols=True,
-                                                              stairs=stairs,stair_hints=hints)
-            if hints:
-                verify_directions(original_gray,stairs,hints)
-            for item in printed_items:
-                if not any(overlaps(item,other) for other in furniture):
-                    furniture.append(item)
-        except (ImportError, RuntimeError, OSError) as exc:
-            labels, dimensions = [], []
-            warnings_list.append(f"Plan text unavailable: {exc}")
-        text_ms = round((time.perf_counter()-text_start)*1000)
-        furniture.extend(supplemental_items(pil_image,furniture,prepared,
-                                          (original_gray,labels,icon_seg,scale)))
-    extraction_ms = max(0,round((time.perf_counter()-t0)*1000)-text_ms)
+    extraction_ms = max(0,round((time.perf_counter()-t0)*1000)-wait_ms)
     total_ms = round((time.perf_counter() - t_total_start) * 1000)
 
     result = {
@@ -572,7 +592,7 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
             "original_width": orig_w,
             "original_height": orig_h,
             "dark_canvas_normalized": inverted,
-            "wall_source": "printed_vectors" if vector is not None else "segmentation",
+            "wall_source": "plan_bands" if bands is not None else "printed_vectors" if vector is not None else "segmentation",
             "semantic_inference": not bare,
             "processing_width": proc_w,
             "processing_height": proc_h,
@@ -660,6 +680,7 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
             result[field]["note"] = "Geometry extracted from printed linework. No semantic scores."
     result["input"]["detail_tiles"] = tiles
     result["timings"]["ocr_ms"] = text_ms
+    result["timings"]["ocr_wait_ms"] = wait_ms
     return result
 
 
@@ -1064,6 +1085,8 @@ def _serve_model(server, device):
         dense_filters()
         production_model()
         catalog_model()
+        catalog_plus()
+        band_predictor()
         window_classifier()
     except Exception as exc:
         import traceback

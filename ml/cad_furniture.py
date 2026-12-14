@@ -104,6 +104,39 @@ def catalog_model():
     return model.eval(), kinds, data["thresholds"]
 
 
+@lru_cache(maxsize=1)
+def catalog_plus():
+    data = torch.load(WEIGHTS.parent/"phase2"/"catalog_plus.pt",map_location="cpu",weights_only=True)
+    kinds = data["kinds"]
+    model = FurnitureNet(kinds)
+    model.load_state_dict(data["model"])
+    # This fine-tune finds additional fixtures, but individual cushion and
+    # chair peaks remain unreliable. Never admit these from this head.
+    cuts = [v if name in {"table","wardrobe","sink","toilet"} else 1.01
+            for name,v in zip(kinds,data["thresholds"],strict=True)]
+    return model.eval(), kinds, cuts
+
+
+def fixture_supported(canvas,scale,item):
+    """A lone 0 or D can look like a bowl. Look for the tank division."""
+    if item["type"]!="toilet":
+        return True
+    cx,cy,w,h=(item[k]*scale for k in ("cx","cy","width","height"))
+    if min(w,h)<4 or not 1.25<=max(w,h)/min(w,h)<=3:
+        return False
+    crop=canvas[max(0,round(cy-h/2)):round(cy+h/2),max(0,round(cx-w/2)):round(cx+w/2)]
+    if w>h:
+        crop=crop.T
+    length,width=crop.shape
+    if min(length,width)<4:
+        return False
+    # Look inside the outline. The ends of an elliptical zero are dark too.
+    pad=max(1,round(length*.18))
+    edge=max(1,round(width*.23))
+    inside=crop[pad:length-pad,edge:width-edge]
+    return bool((inside<176).mean(1).max()>=.60)
+
+
 def supplemental_items(image,existing,prepared=None,context=None):
     from dense_symbols import overlaps
     model,kinds,cuts = catalog_model()
@@ -126,4 +159,15 @@ def supplemental_items(image,existing,prepared=None,context=None):
         from visual_catalog import proposals
         gray,labels,icons,ratio = context
         new.extend(proposals(gray,peaks,existing+new,labels,icons,ratio))
+        extra,classes,limits = catalog_plus()
+        for item in infer(extra,canvas,scale,limits,classes):
+            if not (0<=item["cx"]<image.width and 0<=item["cy"]<image.height):
+                continue
+            if not fixture_supported(canvas,scale,item):
+                continue
+            if any(overlaps(item,other) for other in (*existing,*new)):
+                continue
+            item.update(evidence="catalog_plus",needs_review=True,
+                        rotation=90 if item["height"]>item["width"] else 0)
+            new.append(item)
     return new

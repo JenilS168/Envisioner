@@ -1,5 +1,8 @@
 """Isolate CPU work from HTTP and UI noise on the three high-resolution controls.
 
+Use --full for the warmed 49-case comparison and a square 16 MP memory probe.
+On Windows, psutil provides the Python worker's peak resident working set.
+
 Run from the repo root after phase2_extra.py. Each worker loads one revision
 and runs a small warm-up first. No changes to the checkout or to either model.
 """
@@ -14,10 +17,10 @@ import time
 
 ML = Path(__file__).resolve().parents[1]
 CACHE = ML/"training/external_cache"
-BASE = "5f1b090"
+BASE = "ffa1d2d"
 
 
-def worker(folder, reverse):
+def worker(folder, reverse, full=False):
     sys.path.insert(0,str(folder))
     import server
     import torch
@@ -30,9 +33,25 @@ def worker(folder, reverse):
     server._model = onnx_cpu.structural_predictor(server._checkpoint_path)
     server.run_inference((ML/"fixtures/plan_a_colored_residential.jpg").read_bytes(),"warmup.jpg")
     readings = {}
-    sizes = (1500,3500,4000)
-    for size in reversed(sizes) if reverse else sizes:
-        path = CACHE/f"stress{size}.png"
+    paths = {size:CACHE/f"stress{size}.png" for size in (1500,3500,4000)}
+    if full:
+        from phase2_review import source
+        from PIL import Image
+        import numpy as np
+        report = json.loads((CACHE/"phase2/plan-symbols-10/comparison.json").read_bytes())
+        pages = report["after"]["pages"]
+        paths = {name:source(name,p["domain"]) for name,p in pages.items()}
+        with Image.open(paths["stress4000"]) as im:
+            square=Image.new("RGB",(4000,4000),"white")
+            square.paste(im,((4000-im.width)//2,0))
+            square.save(CACHE/"v11/square.png")
+            square.close()
+    ordered = list(reversed(paths)) if reverse else list(paths)
+    if full:
+        paths["square"] = CACHE/"v11/square.png"
+        ordered.append("square")
+    for size in ordered:
+        path = paths[size]
         data = path.read_bytes()
         start,cpu = time.perf_counter(),time.process_time()
         result = server.run_inference(data,path.name)
@@ -42,6 +61,16 @@ def worker(folder, reverse):
                               dangling=result["counts"]["graph_true_dangling"],
                               doors=sum(c["type"]=="door" for c in result["opening_candidates"]),
                               windows=sum(c["type"]=="window" for c in result["opening_candidates"]))
+    if full:
+        if sys.platform=="win32":
+            import psutil
+            peak=psutil.Process().memory_info().peak_wset
+        else:
+            import resource
+            peak=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*(1 if sys.platform=="darwin" else 1024)
+        seconds=[readings[k]["seconds"] for k in pages if pages[k]["domain"]=="public30"]
+        readings=dict(public30_median=float(np.median(seconds)),public30_p95=float(np.percentile(seconds,95)),
+                      peak_bytes=peak,cases=readings)
     print(json.dumps({server.PIPELINE_VERSION:readings}),flush=True)
 
 
@@ -59,16 +88,17 @@ def compare():
         env = dict(os.environ,OMP_NUM_THREADS="2",OMP_THREAD_LIMIT="2",ENVISIONER_BACKEND="onnx",
                    ENVISIONER_MAX_PIXELS="16000000")
         for folder,reverse in ((frozen,False),(ML,True)):
-            cmd = [sys.executable,"-B","-X","utf8",__file__,str(folder),str(int(reverse))]
+            cmd = [sys.executable,"-B","-X","utf8",__file__,str(folder),str(int(reverse)),str(int("--full" in sys.argv))]
             data = json.loads(subprocess.check_output(cmd,env=env))
             results.update(data)
-            print(data,flush=True)
-        (CACHE/"phase2/plan-symbols-10/paired_cpu.json").write_text(json.dumps(results,indent=2))
+            print({version:{k:v for k,v in row.items() if k!="cases"} for version,row in data.items()},flush=True)
+        name = "paired_full.json" if "--full" in sys.argv else "paired_cpu.json"
+        (CACHE/"phase2/plan-symbols-11"/name).write_text(json.dumps(results,indent=2))
 
 
 if __name__=="__main__":
-    if len(sys.argv)==3:
-        worker(Path(sys.argv[1]),bool(int(sys.argv[2])))
+    if len(sys.argv)==4:
+        worker(Path(sys.argv[1]),bool(int(sys.argv[2])),bool(int(sys.argv[3])))
     else:
         compare()
 

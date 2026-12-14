@@ -10,7 +10,7 @@ from scipy.optimize import linear_sum_assignment
 
 ROOT = Path(__file__).resolve().parents[1]/"training/external_cache"
 RUNS = ROOT/"phase2"
-VERSIONS = ["plan-symbols-9","plan-symbols-10"]
+VERSIONS = ["plan-symbols-10","plan-symbols-11"]
 
 
 def read(file):

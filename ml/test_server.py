@@ -17,7 +17,8 @@ import urllib.error
 import os
 
 FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures", "plan_a_colored_residential.jpg")
-ENDPOINT = "http://127.0.0.1:%d/convert" % int(os.environ.get("ML_TEST_PORT", "7437"))
+PORT = sys.argv[1] if __name__ == "__main__" and len(sys.argv) > 1 else os.environ.get("ML_TEST_PORT", "7437")
+ENDPOINT = "http://127.0.0.1:%d/convert" % int(PORT)
 
 def _multipart_body(field_name, filename, file_bytes, content_type="image/jpeg"):
     boundary = b"----PythonTestBoundary1234"
