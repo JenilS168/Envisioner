@@ -1,6 +1,10 @@
 # Envisioner local model
 
-## Phase 2 local candidate · plan-symbols-9
+## Phase 2 local candidate · plan-symbols-10
+
+Version 10 keeps the v9 weights. The converter normalizes dark paper before inference, checks up to two detail regions and looks for printed wall and opening geometry on clean two-weight drawings. When wall strokes and door swings explain virtually all ink, the printed geometry path skips semantic inference. The response reports the chosen path in `input.wall_source` and `input.semantic_inference`.
+
+The visual catalog combines lower-confidence CAD proposals with printed frames, pillows, cooking rings, appliance outlines, furniture groupings and room text. These additions require manual review. The original head's standalone results below do not measure the combined detector. Training the next catalog candidate writes to a separate output directory and requires a separately validated promotion.
 
 The original seven checkpoints remain frozen under `models/SHA256SUMS`. The FP32 structural export and supplemental CAD detector have their own manifest in `models/phase2`. Keep both directories together. Use the existing Windows launcher below for automatic device selection. The CPU container selects ONNX for structure and PyTorch for the other detectors. The tested dynamic 8-bit exports failed numerical parity on both control fixtures.
 
@@ -8,7 +12,21 @@ The supplemental head trained for 65 epochs on 662 distinct CAD images, with 103
 
 The converter checks for a shared sofa back, rejects conflicting structural and fixture regions and flags possible pillow pairs. Uncertain seats and straight staircases without verified ascent remain unchecked. Use **Show on plan** to inspect the source, choose a catalog correction or rotate the item, then check it to include it in 3D. The original drawing and measured scale determine placement. A room label needs a closed polygon and a printed scale needs a supported dimension line.
 
-The container limits decoded images to 16 million pixels to bound memory use. The 15 MB file size and 8000 px edge limits still apply. The CI workflow exercises a fresh 2 GiB container and reads its cgroup peak. A Windows process measurement cannot certify the container or Azure budget. The 30-plan comparison uses cached baseline responses and reference drawings. To replay it with the local server and prepared cache, run `ml_env2\Scripts\python.exe ml\regression\public30\phase2.py 7437` from the repository root. The comparison writes per-plan measurements under `ml/training/external_cache/phase2/plan-symbols-9/public30`.
+The container limits decoded images to 16 million pixels. The 15 MB file size and 8000 px edge limits still apply. CI checks cgroup memory, including a 4000 × 4000 input. A Windows process measurement cannot certify the container or Azure budget.
+
+Run the following from the repo root with the local server on port 7437 and the prepared public30, AntPlan and v9 caches. These commands write editor projects, GLBs and per-plan results under `ml/training/external_cache/phase2/plan-symbols-10`.
+
+```cmd
+ml_env2\Scripts\python.exe ml\regression\public30\phase2.py 7437
+ml_env2\Scripts\python.exe ml\regression\phase2_extra.py 7437
+ml_env2\Scripts\python.exe ml\regression\compare_phase2.py
+ml_env2\Scripts\python.exe ml\regression\phase2_review.py
+node ml/training/check_conversion.mjs --phase2-extra
+ml_env2\Scripts\python.exe ml\training\score_geometry.py --phase2-extra
+ml_env2\Scripts\python.exe ml\regression\paired_cpu.py
+```
+
+See the [v10 benchmark report](regression/PHASE2_V10.md) for measurements and release limitations.
 
 ## Frozen baseline · plan-symbols-7
 

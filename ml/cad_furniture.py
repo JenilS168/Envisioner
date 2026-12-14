@@ -104,16 +104,26 @@ def catalog_model():
     return model.eval(), kinds, data["thresholds"]
 
 
-def supplemental_items(image,existing,prepared=None):
+def supplemental_items(image,existing,prepared=None,context=None):
     from dense_symbols import overlaps
     model,kinds,cuts = catalog_model()
     canvas,scale = prepared if prepared is not None else plan_input(image)
     new = []
-    for item in infer(model,canvas,scale,cuts,kinds):
+    # Keep the original validation thresholds for unassisted detections.
+    # Secondary peaks are only hints to the independent shape checks.
+    thresholds = dict(zip(kinds,cuts))
+    peaks = infer(model,canvas,scale,[min(c,.18) for c in cuts] if context else cuts,kinds)
+    for item in peaks:
+        if item["score"]<thresholds[item["type"]]:
+            continue
         if item["type"] not in ("table","wardrobe","sink") or item["cx"]>=image.width or item["cy"]>=image.height:
             continue
         if not any(overlaps(item,other) for other in (*existing,*new)):
             item["evidence"] = "catalog_cad"
             item["rotation"] = 90 if item["height"]>item["width"] else 0
             new.append(item)
+    if context:
+        from visual_catalog import proposals
+        gray,labels,icons,ratio = context
+        new.extend(proposals(gray,peaks,existing+new,labels,icons,ratio))
     return new

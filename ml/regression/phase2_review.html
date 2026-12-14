@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Envisioner · Phase 2 plan review</title>
+<style>
+*{box-sizing:border-box} body{margin:0;background:#101719;color:#e6efef;font:15px/1.5 system-ui,sans-serif}
+main{max-width:1800px;margin:auto;padding:24px}header,nav,footer,.line{display:flex;align-items:center;flex-wrap:wrap;gap:14px}
+header{justify-content:space-between}h1,h2,p{margin:0}h1{font-size:24px;letter-spacing:-.6px}h2{font-size:16px}
+small,#counter,.summary{font:13px ui-monospace,monospace;color:#adbec1}
+small{letter-spacing:.12em;color:#6ce6c0}button,select,a{border:1px solid #415056;background:#1e292c;color:inherit;
+border-radius:7px;font:inherit;padding:8px 12px;text-decoration:none;cursor:pointer}
+a{color:#87ebcc}button:hover,a:hover{background:#304245}
+nav{margin:20px 0}label{cursor:pointer;display:inline-flex;gap:5px;align-items:center}input{accent-color:#63e2be}
+section{display:grid;grid-template-columns:1fr 1fr;gap:14px}article{min-width:0;border:1px solid #374549;background:#182125;border-radius:11px;overflow:hidden}
+.line{padding:12px 16px;justify-content:space-between}svg{display:block;width:100%;height:clamp(320px,53vh,820px);background:#fff}
+.summary{padding:14px 16px;line-height:1.8}
+footer{margin:16px 0}p{color:#acbfc2;font-size:14px}
+@media(max-width:900px){section{grid-template-columns:1fr}main{padding:12px}}
+</style>
+<main>
+<header><div><small>ENVISIONER &nbsp; / &nbsp; PHASE 2</small><h1>Plan conversion review</h1></div>
+<div class="line"><button id="prev" aria-label="Previous plan">←</button><select id="case" aria-label="Select plan"></select>
+<button id="next" aria-label="Next plan">→</button><span id="counter"></span></div></header>
+<nav>
+<label><input type="checkbox" id="source" checked>Original</label>
+<label><input type="checkbox" id="walls" checked>Walls</label>
+<label><input type="checkbox" id="rooms">Room fills</label>
+<label><input type="checkbox" id="openings" checked>Doors and windows</label>
+<label><input type="checkbox" id="objects">Furniture and stairs</label>
+<label><input type="checkbox" id="text">OCR and scale</label>
+</nav>
+<section>
+<article><div class="line"><h2>v9 · Baseline</h2><span></span></div><svg></svg><div class="summary"></div></article>
+<article><div class="line"><h2>v10 · Candidate</h2><span></span></div><svg></svg><div class="summary"></div></article>
+</section>
+<footer><a id="project" download>Save v10 project</a><a id="model" download>Save v10 GLB</a><a id="raw" target="_blank">Original plan ↗</a></footer>
+<p>Blue lines show editor walls. Orange dots mark doors and cyan dots mark windows. Purple boxes show proposed symbols. Dashed outlines require review. Green marks show text or scale suggestions.</p>
+<p>Each export uses a 16 m reference along the longest image edge and the default review selections. Counts describe output and do not measure correctness.</p>
+</main>
+<script>
+const pages=/*PAGES*/{};
+const el=id=>document.getElementById(id);
+const pick=el('case');
+const names=Object.keys(pages);
+for(const key of names) pick.add(new Option(key,key));
+const active=id=>el(id).checked;
+function show(){
+  const key=pick.value,page=pages[key];
+  if(!page)return;
+  el('counter').textContent=(pick.selectedIndex+1)+' / '+names.length;
+  el('project').href=page.base+'.envisioner.json';
+  el('model').href=page.base+'.glb';
+  el('raw').href=page.image;
+  const unit=Math.max(page.width,page.height)/1024;
+  document.querySelectorAll('article').forEach((panel,index)=>{
+    const {geometry:g,stats:s,symbols,stairs,dims,names:labels}=page.versions[index];
+    panel.querySelector('span').textContent=s.seconds.toFixed(2)+' s · '+s.tiles+' detail regions';
+    panel.querySelector('.summary').textContent=g.walls.length+' walls · '+g.rooms.length+' rooms · '+s.dangling+
+      ' loose ends · '+g.openings.length+' openings · '+symbols.length+' furniture proposals · '+stairs.length+' stair proposals · '+s.auto_stairs+' stairs imported';
+    const svg=panel.querySelector('svg');
+    svg.replaceChildren();
+    svg.setAttribute('viewBox','0 0 '+page.width+' '+page.height);
+    function draw(type,attrs,text){
+      const n=document.createElementNS('http://www.w3.org/2000/svg',type);
+      for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);
+      if(text)n.textContent=text;
+      svg.appendChild(n);
+    }
+    function label(x,y,text,fill){
+      draw('text',{x,y,fill,'font-size':17*unit,'font-weight':700,stroke:'white',
+        'stroke-width':4*unit,'paint-order':'stroke','text-anchor':'middle'},text);
+    }
+    if(active('source'))draw('image',{href:page.image,width:page.width,height:page.height});
+    if(active('rooms'))for(const r of g.rooms)draw('polygon',{points:r.map(a=>a.map(v=>v*unit).join(',')).join(' '),fill:'#05996744'});
+    if(active('walls'))for(const [[x,y],[a,b]] of g.walls)draw('line',{x1:x*unit,y1:y*unit,x2:a*unit,y2:b*unit,stroke:'#2684ff','stroke-width':4*unit,opacity:.88});
+    if(active('openings'))for(const o of g.openings)draw('circle',{cx:o.center[0]*unit,cy:o.center[1]*unit,r:7*unit,
+      fill:o.type==='door'?'#ff7b00':'#07cfe4',stroke:'#0a2428','stroke-width':1.5*unit});
+    if(active('objects'))for(const i of [...symbols,...stairs]){
+      const horiz=i.run && i.rotation%180;
+      const w=horiz?i.run:i.width,h=horiz?i.width:(i.height||i.run);
+      const b=i.sourceBox||{x:i.cx-w/2,y:i.cy-h/2,width:w,height:h};
+      draw('rect',{...b,stroke:'#b44cfa','stroke-width':3*unit,'stroke-dasharray':i.needs_review?6*unit:'none',fill:'#b44cfa20'});
+      label(b.x+b.width/2,b.y+b.height/2,i.type||'straight','#7b21b2');
+    }
+    if(active('text')){
+      for(const i of labels)label(i.cx,i.cy,i.name,'#007947');
+      for(const d of dims){
+        const l=d.refLine;
+        draw('line',{...l,stroke:'#008756','stroke-width':5*unit});
+        label((l.x1+l.x2)/2,(l.y1+l.y2)/2,d.text,'#007947');
+      }
+    }
+  });
+}
+function move(step){pick.selectedIndex=(pick.selectedIndex+step+names.length)%names.length;show()}
+el('next').onclick=()=>move(1);
+el('prev').onclick=()=>move(-1);
+document.querySelectorAll('input,select').forEach(n=>n.onchange=show);
+if(pages.ant211)pick.value='ant211';
+show();
+</script>
+</html>

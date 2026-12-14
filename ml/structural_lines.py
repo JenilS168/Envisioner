@@ -211,7 +211,7 @@ def supported_bridges(segments, wall_mask, icons, gray):
     return [[*a,*b] for a,b in sorted(bridges)]
 
 
-def supported_tips(segments, gray, icons):
+def supported_tips(segments, gray, icons, walls=None):
     """Remove short terminal spurs when neither wall ink nor an opening supports the tip."""
     from collections import Counter
     degree = Counter(tuple(pt) for s in segments for pt in (s[:2],s[2:4]))
@@ -221,6 +221,19 @@ def supported_tips(segments, gray, icons):
         if degree[tuple(a)] != 1:
             a,b=b,a
         length=np.linalg.norm(b-a)
+        if walls is not None and degree[tuple(a)]==1:
+            xs,ys=np.rint(np.linspace(a,b,24)[:17]).astype(int).T
+            semantic=(walls[ys,xs]!=0)|(icons[ys,xs]==1)|(icons[ys,xs]==2)
+            # Cabinet sides and leaders often join a wall, but lack a wall core
+            # away from the junction. Preserve even short supported partitions.
+            if length<30 and semantic.mean()<.8 and not np.isin(icons[ys,xs],[1,2]).any():
+                continue
+            h,w=gray.shape
+            margin=min(xs.max(),ys.max(),w-1-xs.min(),h-1-ys.min())
+            if margin<=6 and (semantic.mean()<.55 or (gray[ys,xs]<35).mean()>.7):
+                continue
+            if degree[tuple(b)]==1 and semantic.mean()<.3:
+                continue
         if degree[tuple(a)]==1 and length<28 and length>2:
             # Sample the free end; a shared junction can contain perpendicular wall ink.
             pts=np.rint(np.linspace(a,a+.72*(b-a),max(3,round(length)))).astype(int)

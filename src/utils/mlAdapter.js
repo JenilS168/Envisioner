@@ -213,7 +213,7 @@ export function adaptMlResponse(serverResponse, calibration, runId) {
       sourceBox: item.sourceBox ?? { x: item.cx-w/2, y: item.cy-h/2, width: w, height: h },
       // Parallel strokes also occur on roofs, wardrobes and hatch fills.
       // The straight-flight detector alone cannot confirm a walkable stair.
-      needsReview: item.needs_review === true || (type === 'straight' && !item.direction_verified),
+      needsReview: item.needs_review === true || (type === 'straight' && item.direction_verified !== true),
       ...xform.procToWorld(item.cx*imgScale,item.cy*imgScale),
       width: item.width/ppmOriginal, run: item.run/ppmOriginal, rotation: item.rotation,
       stepCount: item.stepCount,
@@ -263,6 +263,8 @@ export function adaptMlResponse(serverResponse, calibration, runId) {
 
     counts: {
       colorMode:          'ml',
+      normalizedDarkCanvas: r.input.dark_canvas_normalized === true,
+      detailTiles: r.input.detail_tiles ?? 0,
       rawSegments:        r.counts.raw_hough_segments,
       rawH:               null,
       rawV:               null,

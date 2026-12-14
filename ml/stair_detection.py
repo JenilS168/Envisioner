@@ -85,6 +85,14 @@ def straight_flights(gray):
     result = _detect_at_scale(gray)
     if result:
         return result
+    # Very faint treads can disappear on just one page rotation. Keep
+    # contrast-enhanced proposals only with an independent printed arrow.
+    enhanced = _detect_at_scale(gray,640,True)
+    if enhanced:
+        verify_directions(gray,enhanced,[])
+        verified = [s for s in enhanced if s["direction_verified"]]
+        if verified:
+            return verified
     ys,xs = np.where(gray < float(np.median(gray))-12)
     if not len(xs):
         return []
@@ -111,7 +119,7 @@ def spiral_flights(gray):
     hits = []
     for contour in contours:
         x,y,w,h = cv2.boundingRect(contour)
-        if not (22<=min(w,h)<=145 and .9<=w/h<=1.1):
+        if not (22<=min(w,h)<=max(145,.21*max(gray.shape)) and .9<=w/h<=1.1):
             continue
         cx,cy = x+(w-1)/2,y+(h-1)/2
         r = min(w,h)/2
@@ -126,7 +134,7 @@ def spiral_flights(gray):
         from scipy.signal import find_peaks
         peaks = find_peaks(np.tile(signal,3),height=.73,prominence=.36,distance=9)[0]
         peaks = peaks[(peaks>=360)&(peaks<720)]-360
-        if len(peaks)<8 or len(peaks)>24:
+        if len(peaks)<8 or len(peaks)>26:
             continue
         spacing = np.diff(np.r_[peaks,peaks[0]+360])
         if np.max(spacing)>2.2*np.median(spacing) or np.std(spacing)>.29*np.mean(spacing):
@@ -139,7 +147,144 @@ def spiral_flights(gray):
     return hits
 
 
-def detect_stairs(image):
+def filled_pointer(patch, width, run):
+    """Look for the tapered solid head of a parallel direction leader."""
+    if min(patch.shape)<8:
+        return None
+    factor = min(2,110/width)
+    view = cv2.resize(patch,None,fx=factor,fy=factor)
+    ink = np.clip((215-view.astype(np.float32))/140,0,1)
+    votes = set()
+    for half in range(4,min(22,round(width*.34*factor))+1,2):
+        for length in (round(half*1.8),round(half*2.55)):
+            shaft = max(length,round(.32*run*factor))
+            template = np.zeros((shaft+length+half,4*half+1),np.float32)
+            if any(a>=b for a,b in zip(template.shape,ink.shape)):
+                continue
+            cv2.fillConvexPoly(template,np.int32([[half,shaft],[3*half,shaft],
+                                                [2*half,shaft+length]]),1)
+            cv2.line(template,(2*half,0),(2*half,shaft),1,max(1,round(.34*half)))
+            for sign in (-1,1):
+                score = cv2.matchTemplate((ink*255).astype(np.uint8), (template[::sign]*255).astype(np.uint8),cv2.TM_CCOEFF_NORMED)
+                _,peak,_,(x,y) = cv2.minMaxLoc(score)
+                if peak<.84:
+                    continue
+                head = y+(shaft+length if sign==1 else half)
+                if abs(head-ink.shape[0]/2)>.86*run*factor:
+                    continue
+                center = ink[y:y+len(template):,x+2*half]
+                if center[::sign][:shaft].mean()>.62:
+                    votes.add(sign)
+    return votes.pop() if len(votes)==1 else None
+
+
+def arrow_sign(patch, width, run):
+    """Positive means down the working image. Require a shaft and two flanks."""
+    if min(width,run)<10 or min(patch.shape)<10:
+        return None
+    scale = min(3,48/width)
+    ink = cv2.resize(patch,None,fx=scale,fy=scale,interpolation=cv2.INTER_LINEAR)
+    ink = (ink < min(195,np.percentile(ink,85)-55)).astype(np.uint8)
+    if not ink.any():
+        return None
+    h,w = ink.shape
+    # Exclude orthogonal tile grids, even if they carry an UP label nearby.
+    shafts = cv2.morphologyEx(ink,cv2.MORPH_OPEN,np.ones((max(8,round(run*scale*.38)),1),np.uint8),
+                              borderType=cv2.BORDER_CONSTANT,borderValue=0)
+    columns = np.flatnonzero(shafts.any(0))
+    if not columns.size:
+        return filled_pointer(patch,width,run)
+    groups = np.split(columns,np.flatnonzero(np.diff(columns)>1)+1)
+    if len(groups)>6:
+        return None
+    filled = filled_pointer(patch,width,run)
+    if filled:
+        return filled
+    votes = set()
+    for sign in (1,-1):
+        mask = ink if sign==1 else ink[::-1]
+        for group in groups:
+            x = round(group.mean())
+            if abs(x-w/2)>1.62*width*scale or len(group)>.18*width*scale:
+                continue
+            # Require at least six distinct samples on each sloping flank.
+            # Three samples can all come from a single crossing tread.
+            for half in (8,10,12,14):
+                if half>width*scale*.34 or x-half<0 or x+half>=w:
+                    continue
+                for rise in (round(half*1.2),2*half,round(half*2.7)):
+                    length = max(rise+5,round(.4*run*scale))
+                    tips = np.arange(length,h-4)
+                    if not tips.size:
+                        continue
+                    # Test the whole shaft, and require whitespace ahead of the tip.
+                    col = mask[:,x]
+                    density = np.r_[0,np.cumsum(col,dtype=float)]
+                    valid = ((density[tips]-density[tips-length]>.89*length)
+                             & (density[tips+4]-density[tips+1]<=1)
+                             & (abs(tips-h/2)<=.61*run*scale))
+                    tips = tips[valid]
+                    if not tips.size:
+                        continue
+                    dx = np.arange(3,half+1)
+                    y = tips[:,None]-np.rint(dx*rise/half).astype(int)
+                    both = np.ones(len(tips),bool)
+                    for side in (-1,1):
+                        edge = mask[y+np.arange(-1,2)[:,None,None],x+side*dx].max(0)
+                        clear = mask[(y-rise//2).clip(0,h-1),x+side*dx]
+                        ahead = mask[y+3,x+side*dx]
+                        both &= (edge.mean(1)>=.84)&(clear.mean(1)<.30)&(ahead.mean(1)<.35)
+                    if both.any():
+                        votes.add(sign)
+    return votes.pop() if len(votes)==1 else None
+
+
+def verify_directions(gray, stairs, hints):
+    for item in stairs:
+        if item.get("type","straight")!="straight":
+            continue
+        previous = item.get("direction_evidence")
+        item.update(direction_verified=False,needs_review=True)
+        turned = item["rotation"]%180!=0
+        view = gray.T if turned else gray
+        x,y = (item["cy"],item["cx"]) if turned else (item["cx"],item["cy"])
+        width,run = item["width"],item["run"]
+        if min(width,run)<8 or item["stepCount"]<6:
+            continue
+        # Some drawings place a filled arrow just outside the flight.
+        patch = view[max(0,round(y-.8*run)):round(y+.8*run),
+                     max(0,round(x-1.85*width)):round(x+1.85*width)]
+        if previous=="arrow":
+            arrow = 1 if item["rotation"] in (0,270) else -1
+        elif previous=="unchecked":
+            arrow = None
+        else:
+            arrow = arrow_sign(patch,width,run)
+        item["direction_evidence"] = "unchecked"
+        labels = set()
+        inline = set()
+        for token,cx,cy in hints:
+            u,v = (cy,cx) if turned else (cx,cy)
+            if abs(u-x)>.58*width:
+                continue
+            if .30*run<=abs(v-y)<=.5*run+.78*width:
+                labels.add((1 if v<y else -1)*(1 if token=="UP" else -1))
+            elif abs(v-y)<.30*run:
+                inline.add(token=="UP")
+        if len(labels)>1 or len(inline)>1:
+            continue
+        if arrow and inline=={False}:
+            arrow *= -1
+        if arrow and labels and arrow not in labels:
+            continue
+        direction = arrow or next(iter(labels),None)
+        if direction:
+            rotation = (270 if direction>0 else 90) if turned else (0 if direction>0 else 180)
+            item.update(direction_verified=True,needs_review=False,rotation=rotation,
+                        direction_evidence="arrow" if arrow else "printed_label")
+
+
+def detect_stairs(image, hints=()):
     gray_image = image.convert("L")
     gray_image.thumbnail((1024,1024))
     scale = max(image.size)/max(gray_image.size)
@@ -155,6 +300,7 @@ def detect_stairs(image):
     spirals = spiral_flights(gray)
     items = [flight for flight in singles+turns if not any(
         np.hypot(flight["cx"]-s["cx"],flight["cy"]-s["cy"]) < s["run"]/2 for s in spirals)] + spirals
+    verify_directions(gray,items,[(t,x/scale,y/scale) for t,x,y in hints])
     for item in items:
         for key in ("cx","cy","run","width","landingLength","flightGap"):
             if key in item:

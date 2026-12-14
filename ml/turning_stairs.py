@@ -78,9 +78,9 @@ def dashed_part(view, part):
     return best[1] if best else None
 
 
-def detect_turns(gray):
-    scale = 640/max(gray.shape)
-    view = cv2.resize(gray,None,fx=scale,fy=scale)
+def detect_turns(gray, longest=640):
+    scale = longest/max(gray.shape)
+    view = cv2.resize(gray,tuple(max(1,round(n*scale)) for n in gray.shape[::-1]))
     parts = []
     for turned in (False,True):
         for n,x,y,w,run,pitch in strips(view.T.copy() if turned else view):
@@ -144,4 +144,8 @@ def detect_turns(gray):
         if i not in used and j not in used:
             accepted.append(item)
             used.update((i,j))
+    if not accepted and longest==640 and parts and max(gray.shape)>=850:
+        # Recover small landing returns lost at the usual 640 px working size.
+        # The same tread pitch, shared landing and review requirements apply.
+        return detect_turns(gray,896)
     return accepted

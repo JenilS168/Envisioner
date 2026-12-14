@@ -1,4 +1,4 @@
-"""Compare installed Phase 2 HTTP conversions with the frozen v7 editor exports."""
+"""Compare installed Phase 2 HTTP conversions with the frozen v9 editor exports."""
 import json
 from pathlib import Path
 import subprocess
@@ -18,13 +18,14 @@ from test_server import _multipart_body
 
 def run(port):
     cache = score.CACHE
-    previous = cache.parent/"window_study/public30/live"
-    out = cache.parent/"phase2/plan-symbols-9/public30"
+    previous = cache.parent/"phase2/plan-symbols-9/public30"
+    out = cache.parent/"phase2/plan-symbols-10/public30"
     out.mkdir(parents=True,exist_ok=True)
-    keys = json.loads((previous.parent/"keys.json").read_bytes())
+    key_path = cache.parent/"window_study/public30/keys.json"
+    keys = json.loads(key_path.read_bytes())
     endpoint = f"http://127.0.0.1:{port}"
     version = json.load(urlopen(endpoint+"/health"))["pipeline_version"]
-    assert version=="plan-symbols-9"
+    assert version=="plan-symbols-10"
     times = []
     for key in keys:
         path = cache/(key+".png")
@@ -36,7 +37,7 @@ def run(port):
         times.append(time.perf_counter()-start)
         (out/(key+".raw.json")).write_bytes(raw)
         print(key,round(times[-1],2),flush=True)
-    subprocess.run(["node","ml/regression/public30/export.mjs",str(out),str(previous.parent/"keys.json")],
+    subprocess.run(["node","ml/regression/public30/export.mjs",str(out),str(key_path)],
                    cwd=ML.parent,check=True)
     rows = []
     for key,seconds in zip(keys,times):

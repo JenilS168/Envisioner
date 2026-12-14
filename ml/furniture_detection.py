@@ -158,7 +158,8 @@ def detect_furniture(image):
     for shape in shapes:
         for field in ("cx","cy","width","height"):
             shape[field] /= scale
-    for candidate in detect_dense(image):
+    # The gradient pass can only accept a proposal with an agreeing shape.
+    for candidate in detect_dense(image) if shapes else ():
         if any(overlaps(candidate, current) for current in items):
             continue
         geometry = next((s for s in shapes if agreement(s,candidate)), None)

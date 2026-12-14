@@ -29,12 +29,13 @@ function checkShadedExterior(segments) {
 
 const port = Number(process.argv[2] ?? '7437');
 const endpoint = `http://127.0.0.1:${port}`;
-const saved = process.argv.includes('--saved');
+const extra = process.argv.includes('--phase2-extra');
+const saved = extra || process.argv.includes('--saved');
 if (!saved) {
   const health = await (await fetch(endpoint+'/health')).json();
-  assert.equal(health.pipeline_version,'plan-symbols-9');
+  assert.equal(health.pipeline_version,'plan-symbols-10');
 }
-const out = resolve('ml/training/external_cache/release');
+const out = resolve('ml/training/external_cache', extra ? 'phase2/plan-symbols-10/calibrated' : 'release');
 await mkdir(out,{recursive:true});
 globalThis.FileReader ??= class {
   async readAsArrayBuffer(blob) { this.result = await blob.arrayBuffer(); this.onload?.(); this.onloadend?.(); }
@@ -55,10 +56,12 @@ try {
   plans.push({name:'shaded-family',path:'ml/fixtures/shaded_family_plan.png',px:96,meters:6.4});
   const results = [];
   for (const {name,path,px,meters} of plans) {
-    const rawPath = join(out,name+'.raw.json');
+    const key = name === 'control' ? 'color' : name === 'shaded-family' ? 'shaded' : 'style-'+name;
+    const rawPath = extra ? join(out,'../extra',key+'.raw.json') : join(out,name+'.raw.json');
     let raw;
     if (saved) {
       raw = JSON.parse(await readFile(rawPath));
+      if (extra) await writeFile(join(out,name+'.raw.json'),JSON.stringify(raw));
     } else {
       const form = new FormData();
       form.append('image',new Blob([await readFile(path)],{type:path.endsWith('.png')?'image/png':'image/jpeg'}),path.split('/').pop());

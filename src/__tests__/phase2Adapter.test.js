@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest';
+import { adaptMlResponse } from '../utils/mlAdapter';
+
+function convert(overrides = {}) {
+  const input = {
+    processing_width: 512, processing_height: 512, original_width: 1024,
+    original_height: 1024, scale: .5, dark_canvas_normalized: true, detail_tiles: 2,
+  };
+  const corners = [[100,100],[900,100],[900,900],[100,900]];
+  const segments = corners.map(([x1,y1],i) => {
+    const [x2,y2] = corners[(i+1)%4];
+    return { x1,y1,x2,y2,orientation: x1 === x2 ? 'V' : 'H', length_px: 800 };
+  });
+  return adaptMlResponse({
+    schema_version:'1.1', input, segments_original_px: segments, counts:{},timings:{},...overrides,
+  }, { refLine:{ x1:12,y1:100,x2:12,y2:900 }, refLengthMeters:8 }, 'v10');
+}
+
+describe('Phase 2 source coordinates and import defaults', () => {
+  it('accepts only an explicitly verified straight flight with no outstanding review', () => {
+    const flight = { cx:500,cy:400,run:300,width:100,stepCount:12,rotation:270 };
+    const raw = [true,false,undefined,'false'].map(direction_verified => ({ ...flight,direction_verified }));
+    raw.push({ ...flight,direction_verified:true,needs_review:true });
+    const { stairs } = convert({ stair_candidates:raw });
+    expect(stairs.map(s=>s.needsReview)).toEqual([false,true,true,true,true]);
+    expect(stairs[0]).toMatchObject({ width:1,run:3,rotation:270,sourceBox:{ x:350,y:350,width:300,height:100 } });
+  });
+
+  it('assigns labels inside loops and keeps unverified visual suggestions unchecked', () => {
+    const types = ['desk','wardrobe','tv_console','washer_dryer','fridge','stove'];
+    const { rooms,furniture,diagData } = convert({
+      room_labels:[{ name:'Master Bedroom',cx:500,cy:500 },{ name:'Hallway',cx:10,cy:10 }],
+      furniture_candidates:types.map(type=>({ type,cx:200,cy:250,width:120,height:70,rotation:0,needs_review:true })),
+    });
+    expect(rooms.map(r=>r.name)).toEqual(['Master Bedroom']);
+    expect(furniture.filter(item=>item.needsReview).map(item=>item.type)).toEqual(types);
+    expect(diagData.counts).toMatchObject({ normalizedDarkCanvas:true, detailTiles:2 });
+  });
+});
+

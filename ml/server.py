@@ -48,10 +48,10 @@ import torch
 from PIL import Image
 
 from hg_furukawa_original_raw import hg_furukawa_original
-from structural_lines import host_lines, supported_bridges, supported_tips, printed_partitions
+from structural_lines import host_lines, supported_bridges, supported_tips, printed_partitions, shaded_perimeter
 from furniture_detection import detect_furniture, merge_suggestions
 from cad_furniture import paper_rgb, production_model, suggestions, supplemental_items, catalog_model
-from stair_detection import detect_stairs
+from stair_detection import detect_stairs, verify_directions
 from symbol_model import classifier
 from opening_alignment import align_openings
 from window_strips import classifier as window_classifier, refine_windows
@@ -62,6 +62,8 @@ from preprocessing import normalize_rgb
 from plan_text import read_plan_text
 from seating_groups import resolve_seating
 from multiscale import refine_masks
+from line_drawing import vector_plan, bare_linework
+from preprocessing import normalize_canvas
 from catalog_symbols import fixtures, catalog_variants, cad_details, orient_cad
 from cad_furniture import infer as infer_cad, plan_input
 from wallgraph import (
@@ -84,7 +86,7 @@ NUM_HEATMAPS    = 21
 NUM_ROOMS       = 12
 NUM_ICONS       = 11
 CHECKPOINT_NAME = "model_best_val_loss_var.pkl"
-PIPELINE_VERSION = "plan-symbols-9"
+PIPELINE_VERSION = "plan-symbols-10"
 
 ROOM_CLASSES = [
     "Background", "Outdoor", "Wall", "Kitchen", "Living Room",
@@ -118,39 +120,26 @@ _inference_lock = threading.Semaphore(1)
 # Zhang-Suen thinning (pure NumPy, inlined from extract_walls.py)
 # ===========================================================================
 
+def _thinning_table(step):
+    # Same neighbour order as the previous roll-based skeletonizer.
+    p = np.unpackbits(np.arange(256,dtype=np.uint8)[:,None],axis=1,bitorder="little")
+    n,e,s,w = p[:,::2].T
+    transitions = ((p==0) & (np.roll(p,-1,axis=1)==1)).sum(1)
+    count = p.sum(1)
+    corner = (n*e*s | e*s*w) if step==0 else (n*e*w | n*s*w)
+    return ((count>=2)&(count<=6)&(transitions==1)&(corner==0)).astype(np.uint8)
+
+
+_ZS_TABLES = [_thinning_table(i) for i in (0,1)]
+_NEIGHBOURS = np.float32([[32,16,8],[64,0,4],[128,1,2]])
+
+
 def _zs_step(img: np.ndarray, step: int) -> np.ndarray:
-    """Single pass of Zhang-Suen thinning. Returns boolean removal mask."""
-    P2 = np.roll(img, -1, axis=0)                            # North
-    P3 = np.roll(np.roll(img, -1, axis=0), -1, axis=1)      # NE
-    P4 = np.roll(img, -1, axis=1)                            # East
-    P5 = np.roll(np.roll(img,  1, axis=0), -1, axis=1)      # SE
-    P6 = np.roll(img,  1, axis=0)                            # South
-    P7 = np.roll(np.roll(img,  1, axis=0),  1, axis=1)      # SW
-    P8 = np.roll(img,  1, axis=1)                            # West
-    P9 = np.roll(np.roll(img, -1, axis=0),  1, axis=1)      # NW
-
-    neighbours = [P2, P3, P4, P5, P6, P7, P8, P9]
-    N = sum(neighbours)
-
-    transitions = (
-        ((P2 == 0) & (P3 == 1)).astype(int) +
-        ((P3 == 0) & (P4 == 1)).astype(int) +
-        ((P4 == 0) & (P5 == 1)).astype(int) +
-        ((P5 == 0) & (P6 == 1)).astype(int) +
-        ((P6 == 0) & (P7 == 1)).astype(int) +
-        ((P7 == 0) & (P8 == 1)).astype(int) +
-        ((P8 == 0) & (P9 == 1)).astype(int) +
-        ((P9 == 0) & (P2 == 1)).astype(int)
-    )
-
-    cond_common = (img == 1) & (N >= 2) & (N <= 6) & (transitions == 1)
-
-    if step == 0:
-        cond = cond_common & (P2 * P4 * P6 == 0) & (P4 * P6 * P8 == 0)
-    else:
-        cond = cond_common & (P2 * P4 * P8 == 0) & (P2 * P6 * P8 == 0)
-
-    return cond
+    # Match np.roll at the page boundary too. The convolution is an exact
+    # 8-bit neighbourhood index, without eight page-sized integer copies.
+    padded = cv2.copyMakeBorder(img,1,1,1,1,cv2.BORDER_WRAP)
+    codes = cv2.filter2D(padded,-1,_NEIGHBOURS)[1:-1,1:-1]
+    return (img & cv2.LUT(codes,_ZS_TABLES[step])).astype(bool)
 
 
 def zhang_suen_thin(binary_mask: np.ndarray) -> np.ndarray:
@@ -296,7 +285,7 @@ def preprocess(pil_image: Image.Image) -> tuple[torch.Tensor, dict]:
     return tensor, scale_info
 
 
-def run_wall_extraction(room_seg: np.ndarray, scale: float, orig_w: int, orig_h: int, icon_seg=None, gray=None) -> dict:
+def run_wall_extraction(room_seg: np.ndarray, scale: float, orig_w: int, orig_h: int, icon_seg=None, gray=None, vector=None) -> dict:
     """
     Full wall-extraction pipeline at model-output resolution.
     Returns a dict with counts and segment lists (both raw and graph-corrected).
@@ -340,14 +329,17 @@ def run_wall_extraction(room_seg: np.ndarray, scale: float, orig_w: int, orig_h:
     # Graph is built in PROCESSING-pixel space for accurate distance calculations.
     # snap_px=10 handles typical HoughLinesP endpoint drift at 512-box resolution.
     # T-junction snap uses same radius so T-corners are detected and split.
-    _vertices, graph_segs_proc, graph_stats = build_wall_graph(
-        host_lines(wall_mask, icon_seg, raw_segs, gray) if icon_seg is not None else raw_segs,
-        snap_px=7.0,
-        min_len_px=5.0,
-        t_junction_snap_px=7.0,
-    )
+    if vector is not None:
+        _, graph_segs_proc, graph_stats = build_wall_graph(vector[0],snap_px=2,min_len_px=2)
+    else:
+        _vertices, graph_segs_proc, graph_stats = build_wall_graph(
+            host_lines(wall_mask, icon_seg, raw_segs, gray) if icon_seg is not None else raw_segs,
+            snap_px=7.0,
+            min_len_px=5.0,
+            t_junction_snap_px=7.0,
+        )
 
-    if icon_seg is not None:
+    if vector is None and icon_seg is not None:
         bridges = supported_bridges(graph_segs_proc, wall_mask, icon_seg, gray)
         if gray is not None:
             bridges.extend(printed_spans(graph_segs_proc, gray))
@@ -363,10 +355,20 @@ def run_wall_extraction(room_seg: np.ndarray, scale: float, orig_w: int, orig_h:
                 splits_at_tjunctions=graph_stats.splits_at_tjunctions+repaired.splits_at_tjunctions,
             )
 
+        if gray is not None:
+            # Evaluate free tips after gap repair. A weak short edge may have
+            # been the only anchor of a newly closed room.
+            kept = supported_tips(graph_segs_proc,gray,icon_seg,wall_mask)
+            if len(kept)!=len(graph_segs_proc):
+                _,graph_segs_proc,clean = build_wall_graph([s[:4] for s in kept],snap_px=.25,min_len_px=.25)
+                graph_stats = graph_stats._replace(vertices=clean.vertices,edges=clean.edges,
+                    degree_hist=clean.degree_hist,true_dangling=clean.true_dangling)
+
     # Back-project graph segments to original-image coordinates
     graph_segs_orig: list[dict] = []
     n_h = n_v = n_d = 0
-    for seg in straighten(graph_segs_proc):
+    perimeter = shaded_perimeter(gray,wall_mask) if gray is not None and vector is None else []
+    for seg in straighten(graph_segs_proc,perimeter if len(perimeter)>=8 else ()):
         x1p, y1p, x2p, y2p, orientation, length_proc = seg
         # Back-project: orig_px = proc_px / scale
         ox1 = max(0, min(orig_w - 1, round(x1p / scale)))
@@ -446,6 +448,7 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
     t0 = time.perf_counter()
     with Image.open(io.BytesIO(image_bytes)) as source:
         pil_image = paper_rgb(source)
+    pil_image,inverted = normalize_canvas(pil_image)
     tensor, scale_info = preprocess(pil_image)
     tensor = tensor.to(_device)
     preprocess_ms = round((time.perf_counter() - t0) * 1000)
@@ -458,27 +461,39 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
 
     # --- Inference ---
     t0 = time.perf_counter()
-    with _inference_lock:
-        with torch.inference_mode():
-            output = _model(tensor)   # [1, 44, H_padded, W_padded]
-    inference_ms = round((time.perf_counter() - t0) * 1000)
+    original_gray = np.asarray(pil_image.convert("L"))
+    vector = vector_plan(original_gray, scale)
+    bare = bare_linework(original_gray,scale,vector)
+    if bare:
+        # No unexplained ink beyond the printed walls, rails and swings.
+        # The graph comes directly from these primitives, not semantic masks.
+        room_seg = np.zeros((proc_h,proc_w),np.uint8)
+        icon_seg = np.zeros_like(room_seg)
+        junction_count = tiles = 0
+        inference_ms = round((time.perf_counter()-t0)*1000)
+        del tensor
+    else:
+        with _inference_lock:
+            with torch.inference_mode():
+                output = _model(tensor)   # [1, 44, H_padded, W_padded]
+        inference_ms = round((time.perf_counter() - t0) * 1000)
 
-    # --- Decode predictions ---
-    t0 = time.perf_counter()
-    pred = output[0]                             # [44, H_padded, W_padded]
-    heatmaps     = pred[:NUM_HEATMAPS, :proc_h, :proc_w]      # already sigmoid
-    rooms_logits = pred[NUM_HEATMAPS:NUM_HEATMAPS + NUM_ROOMS, :proc_h, :proc_w]
-    icons_logits = pred[NUM_HEATMAPS + NUM_ROOMS:, :proc_h, :proc_w]
+        # --- Decode predictions ---
+        t0 = time.perf_counter()
+        pred = output[0]                             # [44, H_padded, W_padded]
+        heatmaps     = pred[:NUM_HEATMAPS, :proc_h, :proc_w]      # already sigmoid
+        rooms_logits = pred[NUM_HEATMAPS:NUM_HEATMAPS + NUM_ROOMS, :proc_h, :proc_w]
+        icons_logits = pred[NUM_HEATMAPS + NUM_ROOMS:, :proc_h, :proc_w]
 
-    room_seg = rooms_logits.argmax(dim=0).byte().cpu().numpy()
-    icon_seg = icons_logits.argmax(dim=0).byte().cpu().numpy()
+        room_seg = rooms_logits.argmax(dim=0).byte().cpu().numpy()
+        icon_seg = icons_logits.argmax(dim=0).byte().cpu().numpy()
 
-    # Junction count at thr=0.3
-    junction_count = int((heatmaps.amax(dim=0) > 0.3).sum())
-    del heatmaps, rooms_logits, icons_logits, pred, output, tensor
-    with _inference_lock:
-        tiles = refine_masks(pil_image,room_seg,icon_seg,_model,_device)
-    inference_ms += round((time.perf_counter()-t0)*1000)
+        # Junction count at thr=0.3
+        junction_count = int((heatmaps.amax(dim=0) > 0.3).sum())
+        del heatmaps, rooms_logits, icons_logits, pred, output, tensor
+        with _inference_lock:
+            tiles = refine_masks(pil_image,room_seg,icon_seg,_model,_device)
+        inference_ms += round((time.perf_counter()-t0)*1000)
     t0 = time.perf_counter()
 
     # Room class activity
@@ -496,57 +511,69 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
 
     # Wall extraction + graph building
     gray = np.asarray(pil_image.convert("L").resize((proc_w, proc_h), Image.BILINEAR))
-    wall_data = run_wall_extraction(room_seg, scale, orig_w, orig_h, icon_seg, gray)
-
-    original_gray = np.asarray(pil_image.convert("L"))
-    opening_candidates = align_openings(opening_candidates, wall_data["segments"], original_gray, scale)
-    opening_candidates = refine_windows(opening_candidates, wall_data["segments"], original_gray, scale)
-    prepared = plan_input(pil_image)
-    cad = cad_details(pil_image,suggestions(pil_image,prepared),production_model(),infer_cad)
-    furniture = merge_suggestions(detect_furniture(pil_image),cad)
-    orient_cad(furniture,gray,scale)
-    furniture = resolve_seating(original_gray,furniture,room_seg,icon_seg,scale)
-    furniture.extend(supplemental_items(pil_image,furniture,prepared))
-    for item in catalog_variants(fixtures(icon_seg,room_seg,1),gray):
-        for field in ("cx","cy","width","height"):
-            item[field] /= scale
-        if not any(overlaps(item,other) for other in furniture):
-            furniture.append(item)
-    stairs = detect_stairs(pil_image)
-    for stair in stairs:
-        width, height = stair["width"], stair["run"]
-        if stair["rotation"] % 180:
-            width,height = height,width
-        footprint = dict(cx=stair["cx"], cy=stair["cy"], width=width, height=height)
-        box = stair.get("sourceBox")
-        if box:
-            footprint = dict(cx=box["x"]+box["width"]/2, cy=box["y"]+box["height"]/2,
-                             width=box["width"],height=box["height"])
-        for item in furniture:
-            if overlaps(footprint,item):
-                item["needs_review"] = True
-    extraction_ms = round((time.perf_counter() - t0) * 1000)
-    text_start = time.perf_counter()
-    try:
-        labels, dimensions, printed_items = read_plan_text(pil_image,include_symbols=True)
-        for item in printed_items:
+    wall_data = run_wall_extraction(room_seg, scale, orig_w, orig_h, icon_seg, gray, vector)
+    if vector is not None:
+        opening_candidates = vector[1]
+    else:
+        opening_candidates = align_openings(opening_candidates, wall_data["segments"], original_gray, scale)
+        opening_candidates = refine_windows(opening_candidates, wall_data["segments"], original_gray, scale)
+    furniture,stairs,labels,dimensions = [],[],[],[]
+    text_ms = 0
+    if not bare:
+        prepared = plan_input(pil_image)
+        cad = cad_details(pil_image,suggestions(pil_image,prepared),production_model(),infer_cad)
+        furniture = merge_suggestions(detect_furniture(pil_image),cad)
+        orient_cad(furniture,gray,scale)
+        furniture = resolve_seating(original_gray,furniture,room_seg,icon_seg,scale)
+        for item in catalog_variants(fixtures(icon_seg,room_seg,1),gray):
+            for field in ("cx","cy","width","height"):
+                item[field] /= scale
             if not any(overlaps(item,other) for other in furniture):
                 furniture.append(item)
-    except (ImportError, RuntimeError, OSError) as exc:
-        labels, dimensions = [], []
-        warnings_list.append(f"Plan text unavailable: {exc}")
-    text_ms = round((time.perf_counter()-text_start)*1000)
+        stairs = detect_stairs(pil_image)
+        for stair in stairs:
+            width, height = stair["width"], stair["run"]
+            if stair["rotation"] % 180:
+                width,height = height,width
+            footprint = dict(cx=stair["cx"], cy=stair["cy"], width=width, height=height)
+            box = stair.get("sourceBox")
+            if box:
+                footprint = dict(cx=box["x"]+box["width"]/2, cy=box["y"]+box["height"]/2,
+                                 width=box["width"],height=box["height"])
+            for item in furniture:
+                if overlaps(footprint,item):
+                    item["needs_review"] = True
+        text_start = time.perf_counter()
+        try:
+            hints = []
+            labels, dimensions, printed_items = read_plan_text(pil_image,include_symbols=True,
+                                                              stairs=stairs,stair_hints=hints)
+            if hints:
+                verify_directions(original_gray,stairs,hints)
+            for item in printed_items:
+                if not any(overlaps(item,other) for other in furniture):
+                    furniture.append(item)
+        except (ImportError, RuntimeError, OSError) as exc:
+            labels, dimensions = [], []
+            warnings_list.append(f"Plan text unavailable: {exc}")
+        text_ms = round((time.perf_counter()-text_start)*1000)
+        furniture.extend(supplemental_items(pil_image,furniture,prepared,
+                                          (original_gray,labels,icon_seg,scale)))
+    extraction_ms = max(0,round((time.perf_counter()-t0)*1000)-text_ms)
     total_ms = round((time.perf_counter() - t_total_start) * 1000)
 
     result = {
         "schema_version": "1.1",
         "run_id": run_id,
-        "provider": "Local ML (hg_furukawa_original)",
+        "provider": "Printed line drawing" if bare else "Local ML (hg_furukawa_original)",
         "model_checkpoint": Path(_checkpoint_path).name or CHECKPOINT_NAME,
         "input": {
             "filename": filename,
             "original_width": orig_w,
             "original_height": orig_h,
+            "dark_canvas_normalized": inverted,
+            "wall_source": "printed_vectors" if vector is not None else "segmentation",
+            "semantic_inference": not bare,
             "processing_width": proc_w,
             "processing_height": proc_h,
             "scale": round(scale, 6),
@@ -627,6 +654,10 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
             "Wall graph connectivity is validated by graph builder but may still have open ends in complex plans.",
         ],
     }
+    if bare:
+        result["counts"]["room_classes_active"] = []
+        for field in ("opening_evidence","room_segmentation","icon_segmentation"):
+            result[field]["note"] = "Geometry extracted from printed linework. No semantic scores."
     result["input"]["detail_tiles"] = tiles
     result["timings"]["ocr_ms"] = text_ms
     return result

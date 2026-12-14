@@ -14,8 +14,10 @@ from prepare_cad_furniture import fetch
 
 MAPPING = {"bed":"bed","sofa":"sofa","chair":"chair","table":"table","tv_cabinet":"tv_console",
            "bedside_cupboard":"nightstand","wardrobe":"wardrobe","washing_machine":"washer_dryer",
-           "sink":"sink","bath_tub":"bathtub","toilet":"toilet","gas_stove":"stove","refrigerator":"fridge"}
-KINDS = list(MAPPING.values())
+           "sink":"sink","bath_tub":"bathtub","toilet":"toilet","gas_stove":"stove","refrigerator":"fridge",
+           "desk":"desk","writing_desk":"desk","dryer":"washer_dryer","tv_stand":"tv_console",
+           "electric_stove":"stove","fridge":"fridge"}
+KINDS = list(dict.fromkeys(MAPPING.values()))
 
 
 def supplement(splits,labels):
@@ -107,8 +109,8 @@ def train():
                         cuts[i] = round(float(cut),2)
                         break
             scores[group][kind] = score(pred,truth,kind,cuts[i],KINDS)
-    target = CACHE/"dec12"
-    target.mkdir(exist_ok=True)
+    target = CACHE/"catalog-candidate-v10"
+    target.mkdir(exist_ok=False)
     torch.save(dict(model=model.cpu().state_dict(),kinds=KINDS,thresholds=cuts),target/"catalog_cad.pt")
     (target/"catalog_scores.json").write_text(json.dumps(dict(epochs=epochs,drawings={k:len(v) for k,v in splits.items()},
              thresholds=dict(zip(KINDS,cuts)),scores=scores),indent=2))

@@ -70,6 +70,10 @@ def score():
 
 
 if __name__ == "__main__":
+    import sys
+    if "--phase2-extra" in sys.argv:
+        OUT = ML/"training/external_cache/phase2/plan-symbols-10/calibrated"
     results=score()
     print(json.dumps(results,indent=2))
-    Path(__file__).with_name("geometry_evaluation.json").write_text(json.dumps(results,indent=2)+"\n")
+    destination = OUT if "--phase2-extra" in sys.argv else Path(__file__).parent
+    (destination/"geometry_evaluation.json").write_text(json.dumps(results,indent=2)+"\n")

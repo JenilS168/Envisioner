@@ -24,27 +24,39 @@ def check(endpoint,container):
             if attempt==89:
                 raise
             time.sleep(1)
-    assert health["pipeline_version"]=="plan-symbols-9"
+    assert health["pipeline_version"]=="plan-symbols-10"
     times = []
-    for size in (512,1500,4000,512):
+    for size,square in ((512,False),(1500,False),(3500,False),(4000,False),(4000,True),(512,False)):
         with Image.open(ML/"fixtures/plan_a_colored_residential.jpg") as im:
             im = im.resize(tuple(round(n*size/max(im.size)) for n in im.size))
+            if square:
+                page = Image.new("RGB",(size,size),"white")
+                page.paste(im,((size-im.width)//2,0))
+                im = page
             data = BytesIO()
             im.save(data,format="PNG")
         body,ct = _multipart_body("image","control.png",data.getvalue(),"image/png")
         start = time.perf_counter()
         response = json.load(urlopen(Request(endpoint+"/convert",body,{"Content-Type":ct}),timeout=240))
-        times.append((size,round(time.perf_counter()-start,3)))
+        times.append(dict(pixels=im.size,seconds=round(time.perf_counter()-start,3),
+                          tiles=response["input"]["detail_tiles"],
+                          dangling=response["counts"]["graph_true_dangling"]))
         assert response["segments_original_px"] and "scale_suggestions" in response
         assert not any("Plan text unavailable" in s for s in response["warnings"])
-        assert size<1500 or response["input"]["detail_tiles"]>0
-    peak = int(subprocess.check_output(["docker","exec",container,"cat","/sys/fs/cgroup/memory.peak"]))
-    report = dict(health=health,http_seconds=times,peak_bytes=peak,peak_MiB=peak/2**20)
+        assert size<1500 or 0<response["input"]["detail_tiles"]<=2
+    def cgroup(name):
+        return subprocess.check_output(["docker","exec",container,"cat","/sys/fs/cgroup/"+name]).decode()
+    peak = int(cgroup("memory.peak"))
+    limit = int(cgroup("memory.max"))
+    events = dict(row.split() for row in cgroup("memory.events").splitlines())
+    report = dict(health=health,requests=times,peak_bytes=peak,peak_MiB=peak/2**20,
+                  limit_bytes=limit,events=events)
     print(json.dumps(report))
     if os.getenv("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
             f.write("### Conversion smoke test\n\n```json\n"+json.dumps(report,indent=2)+"\n```\n")
-    assert 0<peak<2*1024**3
+    assert 0<peak<limit<=2*1024**3
+    assert int(events["oom"])==0 and int(events["oom_kill"])==0
 
 
 if __name__=="__main__":

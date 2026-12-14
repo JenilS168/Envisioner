@@ -32,12 +32,12 @@ def metres(text):
     return None
 
 
-def dimension_span(gray, box):
+def horizontal_span(gray, box):
     # Require a ruled line which crosses the label's horizontal centre and
     # terminates at two printed ticks. Room-size text alone has no endpoints.
     x,y,w,h = box
     cx = x+w//2
-    radius = min(1600,max(10*w,150))
+    radius = min(gray.shape[1],max(12*w,gray.shape[1]//2,150))
     left,right = max(0,cx-radius),min(gray.shape[1],cx+radius)
     top,bottom = max(0,y-3*h),min(gray.shape[0],y+4*h)
     ink = (gray[top:bottom,left:right]<165).astype(np.uint8)
@@ -50,68 +50,278 @@ def dimension_span(gray, box):
         if width < 1.5*w or not a+2 < cx-left < a+width-2 or height>max(4,h//3):
             continue
         row = b+height//2
-        near = ink[max(0,row-h):row+h+1]
-        def tick(pos):
-            return near[:,max(0,pos-2):pos+3].any(1).sum() >= max(6,height+4)
-        if tick(a) and tick(a+width-1):
-            candidates.append((abs(top+row-y-h/2),a+left,a+left+width-1,top+row))
+        # Dimension chains share a continuous rule. Locate the actual pair
+        # of cross-ticks enclosing this label, including diagonal tick slashes.
+        depth = max(3,min(18,round(h*.20)))
+        above = ink[max(0,b-depth):b]
+        below = ink[b+height:b+height+depth]
+        if min(len(above),len(below))<3:
+            continue
+        spread = np.ones((1,max(5,depth*2+1)),np.uint8)
+        def crosses(band):
+            return cv2.dilate(band,spread).mean(0)>=.70
+        hits = np.flatnonzero(crosses(above)&crosses(below))
+        hits = hits[(hits>=a-2)&(hits<=a+width+1)]
+        if not hits.size:
+            continue
+        ticks = [round(np.median(group)) for group in np.split(hits,np.flatnonzero(np.diff(hits)>1)+1)
+                 if len(group)<=4*depth+4]
+        starts = [t for t in ticks if t<x-left]
+        ends = [t for t in ticks if t>x+w-left]
+        if starts and ends and min(ends)-max(starts)>=1.5*w:
+            distance = abs(top+row-y-h/2)
+            if distance<=2.25*h:
+                candidates.append((distance,max(starts)+left,min(ends)+left,top+row))
     if candidates:
         _,a,b,row = min(candidates)
         return dict(x1=a,y1=row,x2=b,y2=row)
 
 
-def read_plan_text(image, include_symbols=False):
-    from tesserocr import PyTessBaseAPI, PSM, RIL
-    gray = image.convert("L")
-    labels, suggestions, symbols = [], [], []
-    # Work in source pixels on overlapping bands so large plans retain small
-    # print. Retain only the words centred in each tile's own interior.
-    view = np.asarray(gray)
-    with PyTessBaseAPI(path=str(DATA),lang="eng",psm=PSM.SPARSE_TEXT) as reader:
-        for y in range(0,image.height,1024):
-            for x in range(0,image.width,1024):
-                left,top = max(0,x-80),max(0,y-80)
-                crop = gray.crop((left,top,min(image.width,x+1104),min(image.height,y+1104)))
-                zoom = 4 if max(image.size)<=512 else 2 if max(image.size)<1000 else 1
-                if zoom>1:
-                    method = Image.Resampling.LANCZOS if zoom==4 else Image.Resampling.BICUBIC
-                    crop = crop.resize((crop.width*zoom,crop.height*zoom),method)
-                reader.SetImage(crop)
-                reader.Recognize()
-                it = reader.GetIterator()
-                if not it:
+ROOMS.update({
+    "LIVINGROOM":"Living Room","DININGROOM":"Dining Room","DININGAREA":"Dining Area",
+    "MASTERBEDROOM":"Master Bedroom","PRIMARYBEDROOM":"Primary Bedroom",
+    "POWDERROOM":"Powder Room","POUDERROOM":"Powder Room","HALL":"Hall","HALLWAY":"Hallway",
+    "WC":"WC","STUDY":"Study","OFFICE":"Office","UTILITY":"Utility","LAUNDRY":"Laundry",
+    "PANTRY":"Pantry","VERANDA":"Veranda","VERANDAH":"Veranda","TERRACE":"Terrace",
+    "MH":"Bedroom","OH":"Living Room","ET":"Foyer","K+RT":"Kitchen / Dining Room",
+    "KHH":"Utility","TERASSI":"Terrace","SAUNA":"Sauna","PH":"Bath","VAR":"Storage",
+    "UTILITYROOM":"Utility","LAUNDRYROOM":"Laundry",
+})
+
+
+def dimension_span(gray,box,vertical=False):
+    x,y,w,h = box
+    if vertical or h>w*1.35:
+        line = horizontal_span(gray.T,(y,x,h,w))
+        if line:
+            return dict(x1=line["y1"],y1=line["x1"],x2=line["y2"],y2=line["x2"])
+        if vertical:
+            return None
+    return horizontal_span(gray,box)
+
+
+def phrases(words):
+    """Merge only spatial neighbours, never the last word in a different room."""
+    i = 0
+    while i<len(words):
+        word,conf,a,b,c,d = words[i]
+        token = word.upper().strip(".,:")
+        for j in (3,2):
+            group = words[i:i+j]
+            if len(group)!=j:
+                continue
+            together = "".join(v[0].upper().strip(".,:") for v in group)
+            if together not in ROOMS and metres(together) is None:
+                continue
+            if all(-1<=q[2]-p[4]<=1.55*(d-b) and abs(q[3]+q[5]-b-d)<=(d-b)
+                   for p,q in zip(group,group[1:])):
+                word,token = "".join(p[0] for p in group),together
+                conf = min(p[1] for p in group)
+                c = group[-1][4]
+                i += j-1
+                break
+        if (i+1<len(words) and words[i+1][0].upper()=="WIDE" and
+                0<=words[i+1][2]-c<2*(d-b) and abs(words[i+1][3]-b)<d-b):
+            i += 1
+            continue
+        yield word,re.sub(r"^(MH|OH|WC)\d{1,2}$",r"\1",token),conf,a,b,c,d
+        i += 1
+
+
+def ocr_tiles(view):
+    h,w = view.shape
+    for y in range(0,h,1024):
+        for x in range(0,w,1024):
+            left,top = max(0,x-80),max(0,y-80)
+            tile = view[top:y+1104,left:x+1104]
+            if tile.min()>225:
+                continue
+            yield tile,left,top,0
+            # Local background compensation for shaded/hatch-filled plans.
+            # Avoid repeating the entire large-plan recognition pass.
+            small = tile[::4,::4]
+            if max(h,w)<=1150 and min(tile.shape)>64 and ((small>45)&(small<225)).mean()>.014:
+                yield cv2.adaptiveThreshold(tile,255,cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                                             cv2.THRESH_BINARY,29,15),left,top,0
+    margin = min(420,max(1,round(w*.21)))
+    for left in (0,w-margin):
+        strip = view[:,left:left+margin]
+        lines = cv2.morphologyEx((strip<165).astype(np.uint8),cv2.MORPH_OPEN,
+                                 np.ones((max(28,h//14),1),np.uint8))
+        long_thin = [(x,y,b,hgt) for x,y,b,hgt,_ in cv2.connectedComponentsWithStats(lines)[2][1:]
+                     if hgt>max(35,h*.10) and b<=max(4,w//400)]
+        if not long_thin:
+            continue
+        if max(h,w)>1250:
+            # Only scan narrow strips next to long, thin exterior dimension
+            # rules. Door jambs and filled walls should not trigger margin OCR.
+            x0 = max(0,min(x for x,*_ in long_thin)-max(36,w//35))
+            x1 = max(x+b for x,_,b,_ in long_thin)+max(36,w//35)
+            strip = strip[:,x0:x1]
+            left += x0
+        for turn in (-1,1):
+            yield np.rot90(strip,turn),left,0,turn
+
+
+def stair_words(reader, view, stairs):
+    """Give tiny direction legends at flight ends their own text line."""
+    from tesserocr import PSM
+    reader.SetPageSegMode(PSM.SINGLE_WORD)
+    for item in stairs[:6]:
+        if item.get("type","straight")!="straight" or item.get("direction_verified"):
+            continue
+        width = item["width"]
+        horizontal = item["rotation"]%180!=0
+        for side in (-1,1):
+            distance = side*(item["run"]/2+.33*width)
+            x = item["cx"]+(distance if horizontal else 0)
+            y = item["cy"]+(0 if horizontal else distance)
+            votes = []
+            for dy in (-.07,0,.07):
+                left,right = round(x-.32*width),round(x+.32*width)
+                top,bottom = round(y+width*(dy-.29)),round(y+width*(dy+.29))
+                if left<0 or top<0 or right>view.shape[1] or bottom>view.shape[0]:
                     continue
-                previous_bed = None
-                while True:
-                    if not it.Empty(RIL.WORD):
-                        word = (it.GetUTF8Text(RIL.WORD) or "").strip()
-                        conf = it.Confidence(RIL.WORD)
-                        a,b,c,d = it.BoundingBox(RIL.WORD)
-                        a,c = left+a//zoom,left+c//zoom
-                        b,d = top+b//zoom,top+d//zoom
-                        cx,cy = (a+c)/2,(b+d)/2
-                        token = word.strip(".,:").upper()
-                        label = ROOMS.get(token)
-                        if token=="ROOM" and previous_bed:
-                            start,edge,mid,confidence = previous_bed
-                            if 0<=a-edge<=1.5*(d-b) and abs(mid-cy)<=.4*(d-b):
-                                label,cx,conf = "Bedroom",(start+c)/2,min(conf,confidence)
-                        previous_bed = (a,c,cy,conf) if token=="BED" else None
-                        if conf>=65 and x<=cx<x+1024 and y<=cy<y+1024:
-                            if label:
-                                labels.append(dict(name=label,cx=cx,cy=cy,confidence=round(conf/100,3)))
-                            kind = SYMBOL_TEXT.get(word.upper().strip(".,:"))
-                            if kind and conf>=80 and include_symbols:
-                                symbols.append((kind,a,b,c,d))
-                            length = metres(word)
-                            if length and .25<=length<=100:
-                                line = dimension_span(view,(a,b,c-a,d-b))
-                                if line:
-                                    suggestions.append(dict(text=word,refLine=line,refLengthMeters=length,
-                                                            confidence=round(conf/100,3)))
-                    if not it.Next(RIL.WORD):
-                        break
-    result = labels, sorted(suggestions,key=lambda s:-s["confidence"])[:8]
+                patch = view[top:bottom,left:right]
+                if patch.size<40 or np.ptp(patch)<70:
+                    continue
+                reader.SetImage(Image.fromarray(patch).resize((110,80)))
+                word = reader.GetUTF8Text().strip().upper()
+                if word in ("UP","DN","DOWN") and reader.MeanTextConf()>=45:
+                    votes.append((word,reader.MeanTextConf()))
+            if len(votes)>=2 and len(set(v[0] for v in votes))==1 and max(c for _,c in votes)>=60:
+                yield votes[0][0],x,y
+
+
+def margin_dimensions(reader, image, view):
+    """Read a centred dimension outside a continuous, ticked exterior rule."""
+    from tesserocr import PSM
+    h,w = view.shape
+    if min(h,w)<180:
+        return
+    reader.SetPageSegMode(PSM.SINGLE_LINE)
+    for right in (False,True):
+        band = max(12,round(.13*w))
+        page = view[:,::-1] if right else view
+        ink = (page[:,:band]<197).astype(np.uint8)
+        rule = cv2.morphologyEx(ink,cv2.MORPH_CLOSE,np.ones((max(3,h//120),1),np.uint8))
+        runs = cv2.morphologyEx(rule,cv2.MORPH_OPEN,np.ones((h//3,1),np.uint8))
+        candidates = sorted(cv2.boundingRect(c) for c in
+                            cv2.findContours(runs,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)[0])
+        for x,y,b,length in candidates:
+            if x<10 or b>max(3,w//220) or length<.43*h or y<2 or y+length>=h-1:
+                continue
+            u = x+b//2
+            reach = max(5,round(.012*w))
+            if u+reach>=band:
+                continue
+            lo,hi = max(0,y-2*reach),min(h,y+length+2*reach)
+            ticks = ink[lo:hi,u-reach:u+reach+1]
+            # A tick must cross the line. One-sided wall returns don't qualify.
+            span = max(3,round(reach*.55))
+            cross = (ticks[:,:reach].sum(1)>=span)&(ticks[:,reach+1:].sum(1)>=span)
+            rows = np.flatnonzero(cross)+lo
+            if not rows.size:
+                continue
+            top,bottom = int(rows[0]),int(rows[-1])
+            if max(abs(top-y),abs(bottom-y-length))>2*reach:
+                continue
+            # Use the middle of the tick rather than the outside of a thick line.
+            ends = np.split(rows,np.where(np.diff(rows)>1)[0]+1)
+            top,bottom = int(np.median(ends[0])),int(np.median(ends[-1]))
+            if bottom-top<.4*h:
+                continue
+            # A ruled chain contains several labels and must be read separately.
+            if np.any((rows>top+2*reach)&(rows<bottom-2*reach)):
+                continue
+            mid = (top+bottom)//2
+            radius = min(length//3,max(30,round(.116*length)))
+            depth = min(x,max(15,round(.062*length)))
+            strip = page[mid-radius:mid+radius,x-depth:x]
+            if strip.size==0 or (strip<175).mean()>.16 or (strip<135).sum()<8:
+                continue
+            left = w-x if right else x-depth
+            crop = image.crop((left,mid-radius,left+depth,mid+radius)).convert("RGB")
+            rgb = np.asarray(crop)
+            # Suppress coloured drafting frames while retaining black figures.
+            votes = []
+            for turn in (-1,1):
+                for source in (rgb.max(2),rgb[:,:,1],rgb[:,:,2]):
+                    rotated = Image.fromarray(np.rot90(source,turn))
+                    reader.SetImage(rotated.resize((round(130*rotated.width/rotated.height),130)))
+                    token = reader.GetUTF8Text().strip().replace(" ","").strip("(){}[]")
+                    # The very small prime before the dash can vanish. Require
+                    # the inch suffix and agreement of both contrast views.
+                    token = token.replace("°-","'-").replace("-O","-0")
+                    if "-" in token and token.endswith("°"):
+                        token = token[:-1]+'"'
+                    token = re.sub(r'^(\d{1,2})-(\d{1,2}")$',r"\1'-\2",token)
+                    value = metres(token)
+                    if value and .5<=value<=100:
+                        votes.append((value,token,reader.MeanTextConf()))
+                if len(votes)>=2 and len({p[0] for p in votes})==1 and max(p[2] for p in votes)>=55:
+                    value,token,confidence = max(votes,key=lambda p:p[2])
+                    col = w-1-u if right else u
+                    yield dict(text=token,refLine=dict(x1=col,y1=top,x2=col,y2=bottom),
+                               refLengthMeters=value,confidence=round(confidence/100,3))
+                    break
+                votes.clear()
+            break
+
+
+def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=()):
+    from tesserocr import PyTessBaseAPI, PSM, RIL
+    labels, suggestions, symbols = [], {}, []
+    view = np.asarray(image.convert("L"))
+    zoom = 4 if max(image.size)<=512 else 2 if max(image.size)<1250 else 1
+    with PyTessBaseAPI(path=str(DATA),lang="eng",psm=PSM.SPARSE_TEXT) as reader:
+        for tile,left,top,turn in ocr_tiles(view):
+            crop = Image.fromarray(np.ascontiguousarray(tile))
+            if zoom>1:
+                method = Image.Resampling.LANCZOS if zoom==4 else Image.Resampling.BICUBIC
+                crop = crop.resize((crop.width*zoom,crop.height*zoom),method)
+            reader.SetImage(crop)
+            reader.Recognize()
+            it = reader.GetIterator()
+            if not it:
+                continue
+            words = []
+            while True:
+                if not it.Empty(RIL.WORD):
+                    word = (it.GetUTF8Text(RIL.WORD) or "").strip()
+                    words.append((word,it.Confidence(RIL.WORD),*(n//zoom for n in it.BoundingBox(RIL.WORD))))
+                if not it.Next(RIL.WORD):
+                    break
+            for word,token,conf,a,b,c,d in phrases(words):
+                if conf<65 or a>=c or b>=d:
+                    continue
+                if turn==1:
+                    a,b,c,d = tile.shape[0]-d,a,tile.shape[0]-b,c
+                elif turn==-1:
+                    a,b,c,d = b,tile.shape[1]-c,d,tile.shape[1]-a
+                a,c,b,d = a+left,c+left,b+top,d+top
+                cx,cy = (a+c)/2,(b+d)/2
+                if token in ROOMS and (len(token)>2 or conf>=82):
+                    if not any(abs(q["cx"]-cx)<.8*(c-a) and abs(q["cy"]-cy)<.8*(d-b)
+                               for q in labels):
+                        labels.append(dict(name=ROOMS[token],cx=cx,cy=cy,confidence=round(conf/100,3)))
+                if stair_hints is not None and token in ("UP","DN","DOWN") and conf>=80:
+                    stair_hints.append((token,cx,cy))
+                if include_symbols and token in SYMBOL_TEXT and conf>=80:
+                    symbols.append((SYMBOL_TEXT[token],a,b,c,d))
+                length = metres(word)
+                if length and .25<=length<=100:
+                    line = dimension_span(view,(a,b,c-a,d-b),vertical=bool(turn))
+                    if line:
+                        key = tuple(line.values())
+                        if key not in suggestions or conf/100>suggestions[key]["confidence"]:
+                            suggestions[key] = dict(text=word,refLine=line,refLengthMeters=length,
+                                                    confidence=round(conf/100,3))
+        for suggestion in margin_dimensions(reader,image,view):
+            suggestions[tuple(suggestion["refLine"].values())] = suggestion
+        if stair_hints is not None and stairs:
+            stair_hints.extend(stair_words(reader,view,stairs))
+    result = labels, sorted(suggestions.values(),key=lambda s:-s["confidence"])[:8]
     return (*result,framed_symbols(view,symbols)) if include_symbols else result
 
 

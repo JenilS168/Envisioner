@@ -773,7 +773,7 @@ function ScaleStep({
         </button>
         {printedScales?.map((choice, i) => (
           <button key={i} type="button" className="btn btn-secondary btn-sm" onClick={() => onChooseDimension(choice)}>
-            {choice.text} ({choice.refLengthMeters} m)
+            {choice.text} ({choice.refLengthMeters} m) · {choice.refLine.x1 === choice.refLine.x2 ? 'Vertical' : 'Horizontal'}
           </button>
         ))}
         <div className="form-group" style={{ flex: 1 }}>
@@ -948,6 +948,7 @@ function ReviewStep({
                 <label><input type="checkbox" checked={!item.excluded} onChange={() => onToggleFurniture(item.id)}
                   aria-label={`Import ${FURNITURE_CATALOG[item.type]?.label ?? 'stairs'} ${index + 1}`} />
                   {index + 1} {STAIR_CATALOG[item.type] && STAIR_CATALOG[item.type].label + ' stairs'}
+                  {item.type === 'straight' && (item.needsReview ? ' · Check direction' : ' · Direction verified')}
                 </label>
                 {FURNITURE_CATALOG[item.type] && <>
                   <select value={item.type} aria-label={`Furniture type ${index + 1}`}
@@ -979,6 +980,8 @@ function ReviewStep({
                 <p>{diagData.counts.walls} walls · {diagData.counts.rooms} rooms · {diagData.counts.openings} openings · {diagData.counts.furniture ?? 0} furniture items · {diagData.counts.stairs ?? 0} stair flights</p>
                 <p>Raw segments: {diagData.counts.rawSegments} → merged: {diagData.counts.mergedSegments}</p>
                 <p>Processing: {diagData.counts.duration} ms · {diagData.counts.colorMode} mode</p>
+                {diagData.counts.normalizedDarkCanvas && <p>Dark background normalized</p>}
+                {diagData.counts.detailTiles > 0 && <p>{diagData.counts.detailTiles} detail regions checked</p>}
                 {diagData.counts.dangling > 0 && (
                   <p style={{ color: 'var(--accent-warning)', display: 'flex', alignItems: 'center', gap: 5, marginTop: 4 }}>
                     <AlertTriangle size={12} /> {diagData.counts.dangling} dangling endpoint{diagData.counts.dangling !== 1 ? 's' : ''}
