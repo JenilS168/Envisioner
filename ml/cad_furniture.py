@@ -85,6 +85,108 @@ def production_model():
     return model.eval(), data["thresholds"], data["automatic"]
 
 
+@lru_cache(maxsize=1)
+def mixed_model():
+    data=torch.load(WEIGHTS.parent/"phase2"/"mixed_symbols.pt",map_location="cpu",weights_only=True)
+    model=FurnitureNet(data["kinds"])
+    model.load_state_dict(data["model"])
+    return model.eval().to(memory_format=torch.channels_last),data["kinds"],data["cuts"]
+
+
+def box_iou(a,b):
+    shared=1.
+    for pos,span in (("cx","width"),("cy","height")):
+        shared*=max(0,min(p[pos]+p[span]/2 for p in (a,b))-max(p[pos]-p[span]/2 for p in (a,b)))
+    return shared/max(.001,a["width"]*a["height"]+b["width"]*b["height"]-shared)
+
+
+def combine_symbols(existing,peaks,rooms,icons,ratio,canvas,scale):
+    """Use independent semantic or shape agreement for automatic admission."""
+    from dense_symbols import overlaps
+    result=[]
+    for item in existing:
+        if item["type"]=="chair" and item.get("evidence") in ("cad_furniture","cad_tile"):
+            # Ambiguous cushion peaks must have seating context or a second
+            # detector and a plausible room. Do not remove worktop seats.
+            at_table=any(p["type"] in ("table","desk","dining_set") and
+                         abs(p["cx"]-item["cx"])<.62*p["width"]+item["width"] and
+                         abs(p["cy"]-item["cy"])<.62*p["height"]+item["height"] for p in existing)
+            if not at_table:
+                x,y=int(item["cx"]*ratio),int(item["cy"]*ratio)
+                if not (0<=x<rooms.shape[1] and 0<=y<rooms.shape[0] and rooms[y,x] in (3,4,5,11)
+                        and icons[y,x]==0 and any(p["type"]=="chair" and p["score"]>=.55 and
+                        box_iou(p,item)>.42 for p in peaks)):
+                    continue
+                item=dict(item,needs_review=True)
+        result.append(item)
+    for item in peaks:
+        kind=item["type"]
+        x,y=round(item["cx"]*ratio),round(item["cy"]*ratio)
+        if not (0<=x<rooms.shape[1] and 0<=y<rooms.shape[0]):
+            continue
+        room=int(rooms[y,x])
+        if room<3 or room==8:
+            continue
+        match=next((p for p in existing if p["type"]==kind and box_iou(p,item)>=.57),None)
+        if match:
+            semantic=match.get("evidence")=="semantic_fixture" and kind in ("sink","toilet")
+            sofa=kind=="sofa" and match.get("score",0)>=.86 and item["score"]>=.5 and room in (4,11)
+            table=kind=="table" and ((item["score"]>=.75 and match.get("score",0)>=.70) or
+                (item["score"]>=.45 and match.get("score",0)>=.35 and box_iou(item,match)>.7 and
+                 any(p.get("evidence")=="seat_at_worktop" and abs(p["cx"]-item["cx"])<item["width"] and
+                     abs(p["cy"]-item["cy"])<item["height"] for p in existing)))
+            if sofa or table or (semantic and item["score"]>=.65 and fixture_supported(canvas,scale,item)):
+                match.update(needs_review=False,evidence="mixed_agreement")
+            continue
+        # Low-cut bed and sofa logits are only used to confirm an existing
+        # shape. No standalone chair, single cushion or uncalibrated class.
+        if kind not in ("table","toilet","wardrobe","sink","tv_console"):
+            continue
+        if any(overlaps(item,p) for p in result):
+            continue
+        nearby=icons[max(0,y-5):y+6,max(0,x-5):x+6]
+        if kind in ("sink","toilet"):
+            if not (nearby==(6 if kind=="sink" else 5)).any() and not (
+                    room==6 and item["score"]>=.6 and fixture_supported(canvas,scale,item)):
+                continue
+        elif kind=="wardrobe":
+            if room not in (5,9) and (nearby==3).mean()<.15:
+                continue
+        elif kind=="tv_console":
+            if room!=4 or item["score"]<.60:
+                continue
+        elif room not in (3,4,11) or item["score"]<.55:
+            continue
+        item.update(evidence="mixed_symbols",needs_review=True,
+                    rotation=90 if (item["height"]>item["width"])!=(kind=="toilet") else 0)
+        result.append(item)
+    return result
+
+
+def mixed_items(image,existing,prepared,rooms,icons,ratio,compact=False):
+    model,kinds,cuts=mixed_model()
+    canvas,scale=prepared
+    thresholds=[.45 if k in ("bed","sofa") else cut for k,cut in zip(kinds,cuts)]
+    peaks=infer(model,canvas,scale,thresholds,kinds)
+    if not compact and max(image.size)>=750:
+        # Overlapping context windows for symbols below the full-page stride.
+        detail=image.copy() if image.mode=="L" else image.convert("L")
+        detail.thumbnail((544,544))
+        for y in sorted({0,max(0,detail.height-SIZE)}):
+            for x in sorted({0,max(0,detail.width-SIZE)}):
+                crop=detail.crop((x,y,min(x+SIZE,detail.width),min(y+SIZE,detail.height)))
+                tile=np.full_like(canvas,255)
+                tile[:crop.height,:crop.width]=np.asarray(crop)
+                factor=max(detail.size)/max(image.size)
+                for item in infer(model,tile,factor,[max(.58,t) for t in thresholds],kinds):
+                    if not (3<item["cx"]*factor<crop.width-3 and 3<item["cy"]*factor<crop.height-3):
+                        continue
+                    item["cx"]+=x/factor
+                    item["cy"]+=y/factor
+                    peaks.append(item)
+    return combine_symbols(existing,sorted(peaks,key=lambda p:-p["score"]),rooms,icons,ratio,canvas,scale)
+
+
 def suggestions(image, prepared=None):
     model, thresholds, automatic = production_model()
     canvas, scale = prepared if prepared is not None else plan_input(image)

@@ -114,7 +114,7 @@ def template_peaks(view,small,patch,threshold):
             yield score,top+dy,left+dx
 
 
-def detect_furniture(image,gray=None):
+def detect_furniture(image,gray=None,compact=False):
     if gray is None:
         gray = np.asarray(image.convert("L"))
     scale = 552 / max(gray.shape)
@@ -125,7 +125,12 @@ def detect_furniture(image,gray=None):
         return []
     small = cv2.resize(view,None,fx=.25,fy=.25,interpolation=cv2.INTER_AREA) if min(view.shape)>=4 else view
     matches = []
-    for kind,rotation,patch,source in templates():
+    # Thin the closely spaced scale pyramid for high-resolution scans.
+    # Keep all four rotations and leave the learned detector at full density.
+    scan = max(gray.shape)>=850 and (resized>230).mean()>.58
+    for index,(kind,rotation,patch,source) in enumerate(() if compact else templates()):
+        if scan and index//4%3:
+            continue
         h,w = patch.shape
         if h>view.shape[0] or w>view.shape[1]:
             continue

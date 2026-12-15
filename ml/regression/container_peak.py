@@ -49,7 +49,7 @@ def check(endpoint,container):
             if attempt==89:
                 raise
             time.sleep(1)
-    assert health["pipeline_version"]=="plan-symbols-11"
+    assert health["pipeline_version"]=="plan-symbols-12"
     verify_clean(endpoint)
     times = []
     for size,square in ((512,False),(1500,False),(3500,False),(4000,False),(4000,True),(512,False)):
@@ -58,7 +58,9 @@ def check(endpoint,container):
             if square:
                 page = Image.new("RGB",(size,size),"white")
                 page.paste(im,((size-im.width)//2,0))
-                im = page
+                # Also exercise the full 16MP semantic + high-detail route,
+                # independently of the soft enlarged color controls.
+                im = page.convert("L")
             data = BytesIO()
             im.save(data,format="PNG")
         body,ct = _multipart_body("image","control.png",data.getvalue(),"image/png")
@@ -69,12 +71,20 @@ def check(endpoint,container):
                           dangling=response["counts"]["graph_true_dangling"]))
         assert response["segments_original_px"] and "scale_suggestions" in response
         assert not any("Plan text unavailable" in s for s in response["warnings"])
-        assert size<1500 or 0<response["input"]["detail_tiles"]<=2
+        if square:
+            assert 0<response["input"]["detail_tiles"]<=2
+        if size>=1500 and not square:
+            assert response["input"]["detail_tiles"]==0
+            assert sorted(r["name"] for r in response["room_labels"])==["Bedroom","Bedroom","Hall"]
+            assert any(r["refLine"]["x1"]==r["refLine"]["x2"] and abs(r["refLengthMeters"]-12.8016)<.01
+                       for r in response["scale_suggestions"])
     def cgroup(name):
         return subprocess.check_output(["docker","exec",container,"cat","/sys/fs/cgroup/"+name]).decode()
     peak = int(cgroup("memory.peak"))
     limit = int(cgroup("memory.max"))
     events = dict(row.split() for row in cgroup("memory.events").splitlines())
+    quota,period=cgroup("cpu.max").split()
+    assert quota!="max" and 0<int(quota)<=int(period)
     report = dict(health=health,requests=times,peak_bytes=peak,peak_MiB=peak/2**20,
                   limit_bytes=limit,events=events)
     print(json.dumps(report))

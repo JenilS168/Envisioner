@@ -94,11 +94,18 @@ def supported_regions(image,shapes):
             yield features,scale,0,0
         return
     rgb = np.asarray(image if image.mode=="RGB" else image.convert("RGB"))
+    original_side=max(rgb.shape[:2])
+    if original_side>=2200:
+        # Avoid six independent full-resolution reads for the pyramid.
+        # Coordinates below stay in the uploaded image's frame.
+        ratio=1560/original_side
+        rgb=cv2.resize(rgb,(max(1,round(rgb.shape[1]*ratio)),max(1,round(rgb.shape[0]*ratio))),
+                       interpolation=cv2.INTER_AREA)
     dims = {(kind,kernel.shape[1]*CELL,kernel.shape[0]*CELL)
             for kind,_,_,kernel in filters()}
     for target in (248,330,445,590,785,1040):
-        scale = target/max(rgb.shape[:2])
-        size = tuple(max(CELL,round(s*scale)) for s in rgb.shape[:2][::-1])
+        scale = target/original_side
+        size = tuple(max(CELL,round(s*scale)) for s in image.size)
         left,top = size
         right=bottom=0
         for obj in shapes:

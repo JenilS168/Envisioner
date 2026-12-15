@@ -17,16 +17,21 @@ import time
 
 ML = Path(__file__).resolve().parents[1]
 CACHE = ML/"training/external_cache"
-BASE = "ffa1d2d"
+BASE = "739bc25"
 
 
 def worker(folder, reverse, full=False):
     sys.path.insert(0,str(folder))
+    import psutil
+    proc=psutil.Process()
+    if hasattr(proc,"cpu_affinity"):
+        allowed=proc.cpu_affinity()
+        proc.cpu_affinity([allowed[min(2,len(allowed)-1)]])
     import server
     import torch
     import cv2
     import onnx_cpu
-    torch.set_num_threads(2)
+    torch.set_num_threads(1)
     cv2.setNumThreads(1)
     server._device = torch.device("cpu")
     server._checkpoint_path = str(folder/"models/envisioner_review.pkl")
@@ -34,21 +39,23 @@ def worker(folder, reverse, full=False):
     server.run_inference((ML/"fixtures/plan_a_colored_residential.jpg").read_bytes(),"warmup.jpg")
     readings = {}
     paths = {size:CACHE/f"stress{size}.png" for size in (1500,3500,4000)}
+    if not full and os.environ.get("ENVISIONER_BENCH_SCANS")=="1":
+        paths.update({str(n):CACHE/f"public30/cc5k_{n}.scan.png" for n in (287,6483,7980)})
     if full:
         from phase2_review import source
         from PIL import Image
         import numpy as np
-        report = json.loads((CACHE/"phase2/plan-symbols-10/comparison.json").read_bytes())
+        report = json.loads((CACHE/"phase2/plan-symbols-11/comparison.json").read_bytes())
         pages = report["after"]["pages"]
         paths = {name:source(name,p["domain"]) for name,p in pages.items()}
         with Image.open(paths["stress4000"]) as im:
             square=Image.new("RGB",(4000,4000),"white")
             square.paste(im,((4000-im.width)//2,0))
-            square.save(CACHE/"v11/square.png")
+            square.save(CACHE/"v12/square.png")
             square.close()
     ordered = list(reversed(paths)) if reverse else list(paths)
     if full:
-        paths["square"] = CACHE/"v11/square.png"
+        paths["square"] = CACHE/"v12/square.png"
         ordered.append("square")
     for size in ordered:
         path = paths[size]
@@ -84,8 +91,11 @@ def compare():
                 (frozen/path).write_bytes(git("show",BASE+":ml/"+path))
         for folder in ("models","ocrdata"):
             shutil.copytree(ML/folder,frozen/folder)
+        (CACHE/"v12").mkdir(exist_ok=True)
+        (CACHE/"phase2/plan-symbols-12").mkdir(parents=True,exist_ok=True)
         results = {}
-        env = dict(os.environ,OMP_NUM_THREADS="2",OMP_THREAD_LIMIT="2",ENVISIONER_BACKEND="onnx",
+        env = dict(os.environ,OMP_NUM_THREADS="1",OMP_THREAD_LIMIT="1",ENVISIONER_CPU_THREADS="1",ENVISIONER_BACKEND="onnx",
+                   ENVISIONER_BENCH_SCANS="1" if "--scans" in sys.argv else "0",
                    ENVISIONER_MAX_PIXELS="16000000")
         for folder,reverse in ((frozen,False),(ML,True)):
             cmd = [sys.executable,"-B","-X","utf8",__file__,str(folder),str(int(reverse)),str(int("--full" in sys.argv))]
@@ -93,11 +103,11 @@ def compare():
             results.update(data)
             print({version:{k:v for k,v in row.items() if k!="cases"} for version,row in data.items()},flush=True)
         name = "paired_full.json" if "--full" in sys.argv else "paired_cpu.json"
-        (CACHE/"phase2/plan-symbols-11"/name).write_text(json.dumps(results,indent=2))
+        (CACHE/"phase2/plan-symbols-12"/name).write_text(json.dumps(results,indent=2))
 
 
 if __name__=="__main__":
-    if len(sys.argv)==4:
+    if len(sys.argv)==4 and not sys.argv[1].startswith("--"):
         worker(Path(sys.argv[1]),bool(int(sys.argv[2])),bool(int(sys.argv[3])))
     else:
         compare()

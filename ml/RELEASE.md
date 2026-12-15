@@ -1,22 +1,35 @@
 # Envisioner local model
 
-## Phase 2 local candidate · plan-symbols-11
+## Phase 2 local candidate · plan-symbols-12
 
-Run `ml\start_review_model.cmd` in the repository root. The launcher chooses CUDA when available. Close a previous version before reusing port 7437. Check that `http://127.0.0.1:7437/health` reports `plan-symbols-11`. To use the CPU configuration in the report, run the following in CMD.
+Run `ml\start_review_model.cmd` in the repository root. The launcher chooses CUDA when available. Close a previous version before reusing port 7437. Check that `http://127.0.0.1:7437/health` reports `plan-symbols-12`. To use the CPU configuration in the report, run the following in CMD.
 
 ```cmd
 set ENVISIONER_BACKEND=onnx
 set ENVISIONER_MAX_PIXELS=16000000
-set OMP_NUM_THREADS=2
-set OMP_THREAD_LIMIT=2
+set ENVISIONER_CPU_THREADS=1
+set OMP_NUM_THREADS=1
+set OMP_THREAD_LIMIT=1
 ml_env2\Scripts\python.exe -B -X utf8 ml\server.py --device cpu --checkpoint ml\models\envisioner_review.pkl --port 7437
 ```
 
-The candidate adds two small files checked by `models/phase2/SHA256SUMS.v11`. The original nine files and their manifests stay frozen. The clean drawing model predicts pairs of horizontal and vertical bands for walls, doors and windows. It only runs on near-binary drawings from 64 px on the short edge to 1024 px on the long edge. Poor stroke coverage or missing opening types sends the page back to the existing pipeline. A separate catalog pass adds review-only fixtures. Its chair and sofa proposals are disabled. Scanned drawings use the existing structural model, with a check for overlapping window panes and parallel text extraction.
+The candidate adds `models/phase2/mixed_symbols.pt`, checked by `SHA256SUMS.v12`. All v11 files and their manifests stay frozen. The new detector checks whole sheets and overlapping detail views. It uses class-specific thresholds and cross-checks proposals against the existing detectors, fixtures and room masks. Some classes still require confirmation from another detector. Inspect unselected items and stair directions before export.
 
-See the [training results, limitations and release decision](regression/PHASE2_V11.md). Keep this candidate for local evaluation until the container, live environment and data rights checks are resolved.
+See the [training results, limitations and release decision](regression/PHASE2_V12.md). Keep this candidate for local evaluation until the container, live environment and data rights checks are resolved.
 
 ### Reproduce training
+
+The v12 trainer requires the v11 catalog partitions and the existing window study SVG and scan cache. Its training, validation and audit commands use the same split checks. The audit reads the selected scratch checkpoint. The second audit runs the installed pipeline on the separate fixture scans. Training replaces scratch outputs under `ml/training/external_cache/v12` only. The ResPlan audit compares with frozen v11 editor inputs and requires the v11 holdout cache.
+
+```cmd
+ml_env2\Scripts\python.exe ml\training\train_mixed.py --feasibility_test
+ml_env2\Scripts\python.exe ml\training\train_mixed.py
+ml_env2\Scripts\python.exe ml\training\train_mixed.py --audit
+ml_env2\Scripts\python.exe ml\regression\audit_scan_symbols.py
+ml_env2\Scripts\python.exe ml\regression\audit_plan_bands.py
+```
+
+### Reproduce the v11 base models
 
 Run from the repository root with the existing CUDA environment and the prepared FloorPlanCAD annotation cache. `prepare_cad_furniture.py` can populate that cache. The training scripts write only under `training/external_cache/v11`. Repeating a run replaces those scratch results. Candidate weights must be evaluated before copying them to a new release. The structural training split comes from [ResPlan-FP](https://huggingface.co/datasets/Tristan12138/resplan-fp) revision `6c1feb7592621280b68fe752e2118b2908e189c3`. Credit the dataset creators and the original ResPlan authors. The catalog uses the noncommercial data described below.
 
@@ -28,10 +41,9 @@ ml_env2\Scripts\python.exe ml\training\train_plan_bands.py --evaluate
 ml_env2\Scripts\python.exe ml\training\refine_catalog.py --download --feasibility_test
 ml_env2\Scripts\python.exe ml\training\refine_catalog.py --epochs 28
 ml_env2\Scripts\python.exe ml\training\refine_catalog.py --evaluate
-ml_env2\Scripts\python.exe ml\regression\audit_plan_bands.py
 ```
 
-The audit tests the installed structural model through graph extraction, editor conversion, serialization and GLB export. Use the matching release weights to reproduce the report. The training evaluation commands score the unpublished cache files. The catalog scores for the combined heads exclude unrelated furniture and stair passes.
+Use the matching v11 revision and its audit script to recreate the original export cache. The training evaluation commands score the unpublished cache files. The catalog scores for the combined heads exclude unrelated furniture and stair passes.
 
 ### Previous version and shared features
 
@@ -47,7 +59,7 @@ The converter checks for a shared sofa back, rejects conflicting structural and 
 
 The container limits decoded images to 16 million pixels. The 15 MB file size and 8000 px edge limits still apply. CI checks cgroup memory, including a 4000 × 4000 input. A Windows process measurement cannot certify the container or Azure budget.
 
-Run the following from the repo root with the local server on port 7437 and the prepared public30, AntPlan and v10 caches. These commands write editor projects, GLBs and per-plan results under `ml/training/external_cache/phase2/plan-symbols-11`. Use the Windows environment with psutil installed for the full paired timing comparison.
+Run the following from the repo root with the local server on port 7437 and the prepared public30, AntPlan and v11 caches. These commands write editor projects, GLBs and per-plan results under `ml/training/external_cache/phase2/plan-symbols-12`. The paired CPU benchmark uses Git revision `739bc25` and psutil. Use `--full` instead of `--scans` for all 49 common inputs and a 16 MP probe.
 
 ```cmd
 ml_env2\Scripts\python.exe ml\regression\public30\phase2.py 7437
@@ -56,10 +68,10 @@ ml_env2\Scripts\python.exe ml\regression\compare_phase2.py
 ml_env2\Scripts\python.exe ml\regression\phase2_review.py
 node ml/training/check_conversion.mjs --phase2-extra
 ml_env2\Scripts\python.exe ml\training\score_geometry.py --phase2-extra
-ml_env2\Scripts\python.exe ml\regression\paired_cpu.py --full
+ml_env2\Scripts\python.exe ml\regression\paired_cpu.py --scans
 ```
 
-See the [v10 benchmark report](regression/PHASE2_V10.md) for the previous measurements.
+See the [v11 benchmark report](regression/PHASE2_V11.md) for the previous measurements.
 
 ## Frozen baseline · plan-symbols-7
 

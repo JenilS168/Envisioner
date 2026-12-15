@@ -100,8 +100,13 @@ def proposals(gray, peaks, known, labels, icons, scale):
                         seats.append(q)
             if len(seats)>=3 or (len(seats)==1 and ("desk" in votes or "Office" in nearby or "Study" in nearby)):
                 add("desk" if len(seats)==1 else "table",box,"seated_worktop")
+            # A matching seat outline at a detected writing table can be
+            # valid without three other seats. Require a second table vote.
+            paired=len(seats)==1 and "table" in votes and any(
+                o["type"]=="table" and abs(o["cx"]*factor-x)<.1*w and abs(o["cy"]*factor-y)<.1*h
+                for o in known)
             for q in seats:
-                if len(seats)>=3 or any(abs(p["cx"]*factor-q[0])<q[2]*.5 and abs(p["cy"]*factor-q[1])<q[3]*.5
+                if paired or len(seats)>=3 or any(abs(p["cx"]*factor-q[0])<q[2]*.5 and abs(p["cy"]*factor-q[1])<q[3]*.5
                                        for p in peaks if p["type"]=="chair"):
                     add("chair",q,"seat_at_worktop",90 if q[0]<x-w/2 else 270 if q[0]>x+w/2 else 180 if q[1]>y else 0)
         if 3.6<ratio<12 and fill>.90 and .018*size<short<.055*size:
@@ -134,6 +139,56 @@ def proposals(gray, peaks, known, labels, icons, scale):
         if (ink.mean(1)>.78).mean()>.06:
             continue
         add("wardrobe",(x,y,w,h),"clothes_rail")
-    # Never replace an existing seat/fixture or auto-enable a new class.
-    return [item for item in output if not any(overlaps(item,o) for o in known)]
+    items=[item for item in output if not any(overlaps(item,o) for o in known)]
+    items.extend(kitchen_frames(rects,labels,known+items,factor))
+    return items
+
+
+def kitchen_frames(rects,labels,known,factor):
+    """Resolve a run of base cabinets and an island around printed appliances."""
+    result=[]
+    kitchens=[p for p in labels if p["name"]=="Kitchen"]
+    if not kitchens:
+        return result
+    def append(kind,x,y,w,h,signal):
+        obj=dict(type=kind,cx=x/factor,cy=y/factor,width=w/factor,height=h/factor,
+                 evidence=signal,rotation=90 if h>w else 0,needs_review=True)
+        if any(overlaps(obj,p) for p in known+result
+               if not (kind=="kitchen_island" and p["type"] in ("sink","stove"))):
+            return
+        result.append(obj)
+    for x,y,w,h,fill in rects:
+        short,long=min(w,h),max(w,h)
+        if fill<.9 or not any(np.hypot(k["cx"]*factor-x,k["cy"]*factor-y)<3*long for k in kitchens):
+            continue
+        if 1.9< long/short <4.2:
+            burners=[p for p in known if p["type"]=="stove" and abs(p["cx"]*factor-x)<.42*w
+                     and abs(p["cy"]*factor-y)<.42*h and .35*short<max(p["width"],p["height"])*factor<.89*short]
+            for p in burners:
+                axis=0 if w>h else 1
+                along=(p["cx"]*factor-x,p["cy"]*factor-y)[axis]
+                for a,b,c,d,r in rects:
+                    opposite=(a-x,b-y)[axis]
+                    if (.6<r<.83 and .85<c/d<1.17 and .3*short<c<.7*short and
+                            abs(a-x)+c/2<w/2 and abs(b-y)+d/2<h/2 and opposite*along<-.05*long**2):
+                        append("sink",a,b,c,d,"island_basin")
+                        append("kitchen_island",x,y,w,h,"burners_and_basin")
+        if long>1.24*short:
+            continue
+        for axis in (0,1):
+            cells=[(x,y,w,h)]
+            for _ in range(9):
+                prev=cells[-1]
+                nxt=next((q for q in rects if q[4]>.90 and
+                          .8*w<q[2]<1.2*w and .8*h<q[3]<1.2*h and
+                          abs(q[1-axis]-prev[1-axis])<.08*short and
+                          abs(q[axis]-prev[axis]-(prev[axis+2]+q[axis+2])/2)<.09*short),None)
+                if not nxt:
+                    break
+                cells.append(nxt)
+            if len(cells)>=4:
+                end=cells[-1]
+                append("kitchen_counter",(x+end[0])/2,(y+end[1])/2,
+                       end[0]-x+(w+end[2])/2,end[1]-y+(h+end[3])/2,"aligned_cabinets")
+    return result
 

@@ -10,7 +10,7 @@ from scipy.optimize import linear_sum_assignment
 
 ROOT = Path(__file__).resolve().parents[1]/"training/external_cache"
 RUNS = ROOT/"phase2"
-VERSIONS = ["plan-symbols-10","plan-symbols-11"]
+VERSIONS = ["plan-symbols-11","plan-symbols-12"]
 
 
 def read(file):
@@ -85,7 +85,7 @@ def summarize(version):
                 stair_types=dict(Counter(p.get("type","straight") for p in raw["stair_candidates"])))
             if key=="ant211":
                 pages[key]["boxes"] = ant_score(raw)
-    assert len(pages)==49
+    assert len(pages)==(50 if version==VERSIONS[-1] else 49)
     for metric in ("furniture","stairs","vertical","tiles"):
         stats["raw_"+metric] = sum(p[metric] for p in pages.values() if p["domain"]=="public30")
     for name,prefix in [("cubi","cc5k"),("resplan","resplan")]:

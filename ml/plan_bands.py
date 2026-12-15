@@ -117,6 +117,71 @@ def band_plan(gray, scale):
         return None
     if not .025< hist[:80].sum()/gray.size <.25:
         return None
+    result = _axis_plan(gray,scale)
+    if result is not None:
+        return result
+    # Slightly skewed outer walls can clear the solid-stroke coverage
+    # test in one orientation only. Keep both admission tests identical.
+    result = _axis_plan(np.rot90(gray).copy(),scale)
+    if result is None:
+        return None
+    edges,marks=result
+    right=(w-1)*scale
+    for mark in marks:
+        for unit,bound in (("orig_px",w-1),("proc_px",right)):
+            c,b=mark["centroid_"+unit],mark["bbox_"+unit]
+            c.update(x=round(bound-c["y"],2),y=c["x"])
+            b.update(x1=round(bound-b["y2"],2),y1=b["x1"],x2=round(bound-b["y1"],2),y2=b["x2"])
+    projected=[[right-y,x,right-v,u] for x,y,u,v in edges]
+    join_offset_hosts(projected,marks,scale)
+    return projected,marks
+
+
+def join_offset_hosts(edges,marks,scale):
+    """On rotated recovery, reconnect a door split across two slightly offset bands."""
+    for axis in (0,1):
+        cross=1-axis
+        rows=[]
+        for edge in edges:
+            a,b=sorted(np.reshape(edge,(2,2))/scale,key=lambda p:p[axis])
+            if abs(a[cross]-b[cross])<.5:
+                rows.append((a,b,edge))
+        for a,b,first in rows:
+            for c,d,second in rows:
+                if not (0<c[axis]-b[axis]<=5 and 2<abs(b[cross]-c[cross])<=8):
+                    continue
+                if min(b[axis]-a[axis],d[axis]-c[axis])<18:
+                    continue
+                center=(b+c)/2
+                marks_near=[m for m in marks if m["type"]=="door" and
+                    np.linalg.norm(center-[m["centroid_orig_px"][k] for k in ("x","y")])<12]
+                if len(marks_near)!=1:
+                    continue
+                # Anchor both ends at the nearest perpendicular junctions.
+                anchors=[]
+                for edge in edges:
+                    p,q=np.reshape(edge,(2,2))/scale
+                    if abs(p[axis]-q[axis])>.5:
+                        continue
+                    for start,end,side in ((a,b,0),(c,d,1)):
+                        if (start[axis]-.5<=p[axis]<=end[axis]+.5 and
+                            min(p[cross],q[cross])-.5<=start[cross]<=max(p[cross],q[cross])+.5):
+                            anchors.append((side,p[axis]))
+                left=max((x for side,x in anchors if side==0),default=None)
+                right=min((x for side,x in anchors if side==1),default=None)
+                if left is None or right is None or right-left<7*abs(b[cross]-c[cross]):
+                    continue
+                start,end=a.copy(),d.copy()
+                start[axis],end[axis]=left,right
+                first[:]=(np.r_[a,start]*scale).tolist()
+                second[:]=(np.r_[end,d]*scale).tolist()
+                edges.append((np.r_[start,end]*scale).tolist())
+                edges[:]=[e for e in edges if e[:2]!=e[2:]]
+                return
+
+
+def _axis_plan(gray,scale):
+    h,w=gray.shape
     maps,ratio=predict_bands(gray)
     walls=[tracks(maps[0],.63,5),tracks(maps[1].T,.63,5)]
     if min(map(len,walls))<2 or sum(map(len,walls))>160:

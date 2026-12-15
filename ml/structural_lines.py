@@ -3,7 +3,7 @@ import cv2
 import numpy as np
 
 
-def host_lines(wall_mask, icons, raw, gray=None):
+def host_lines(wall_mask, icons, raw, gray=None, scan=False):
     # A supported doorway can be part of a host wall even when ink is absent.
     structure = (wall_mask | (icons == 1) | (icons == 2)).astype(np.uint8)
     axes = []
@@ -22,12 +22,21 @@ def host_lines(wall_mask, icons, raw, gray=None):
         _, labels, stats, _ = cv2.connectedComponentsWithStats(runs, connectivity=4)
         walls = wall_mask.T if vertical else wall_mask
         for idx,(x,y,w,h,area) in enumerate(stats[1:],1):
-            if w < max(14, 3*h) or h > 15:
+            if w < max(14, 3*h) or h > (27 if scan else 15):
                 continue
             pixels = labels[y:y+h,x:x+w] == idx
             if (walls[y:y+h,x:x+w]*pixels).sum() < area*.32:
                 continue
             center = y + int(np.median(np.where(pixels)[0]).round())
+            if scan:
+                # A dimension rule crossing a thick wall inherits its support
+                # at the crossing. Require a core along the proposed axis.
+                core=mask[max(0,center-1):center+2,x:x+w].any(0)
+                if core.mean()<.68 or (w<36 and core.mean()<.84):
+                    continue
+                # Don't trace the jamb of a wide host across its thickness.
+                if w<40 and mask[max(0,center-10):center+11,x:x+w].mean()>.46:
+                    continue
             axes.append((vertical, center, x, x+w-1))
     # Consolidate adjacent runs along the same wall before graph snapping.
     merged = []
@@ -56,6 +65,119 @@ def host_lines(wall_mask, icons, raw, gray=None):
         result.extend(printed_diagonals(gray, wall_mask))
         result.extend(shaded_perimeter(gray, wall_mask))
     return result
+
+
+def scan_spans(candidates,rooms,icons):
+    """Reject ink-only extensions through an uninterrupted room or parallel to its host."""
+    near=cv2.dilate(((rooms==2)|(icons==1)|(icons==2)).astype(np.uint8),np.ones((5,5),np.uint8))
+    for line in candidates:
+        a,b=np.array(line[:2]),np.array(line[2:4])
+        x,y=np.rint(np.linspace(a,b,40)[4:-4]).astype(int).T
+        if near[y,x].mean()>=.38:
+            yield line
+            continue
+        # A recessed partition can disappear inside a row of fixtures.
+        # Accept a short printed continuation only when a long collinear
+        # wall leads into the gap and a transverse host anchors the far end.
+        length=np.linalg.norm(b-a)
+        if length>48 or length<1:
+            continue
+        for start,end in ((a,b),(b,a)):
+            axis=(end-start)/length
+            trail=np.rint(start-np.arange(3,43)[:,None]*axis).astype(int)
+            if trail.min()<0 or (trail>=near.shape[::-1]).any():
+                continue
+            x,y=np.rint(end).astype(int)
+            if near[y,x] and near[trail[:,1],trail[:,0]].mean()>.72:
+                yield line
+                break
+
+
+def scan_repairs(segments,rooms,icons,gray):
+    """Resolve small gaps at supported T-junctions and across partition openings."""
+    from collections import Counter
+    edges=[(tuple(s[:2]),tuple(s[2:4])) for s in segments]
+    degree=Counter(p for edge in edges for p in edge)
+    core=((rooms==2)|(icons==1)|(icons==2)).astype(np.uint8)
+    near=cv2.dilate(core,np.ones((9,9),np.uint8))
+    light_ink=cv2.erode(gray,np.ones((5,5),np.uint8))
+    repairs=[]
+    ends=[(p,q) for a,b in edges for p,q in ((a,b),(b,a)) if degree[p]==1]
+    for p,q in ends:
+        axis=int(abs(p[1]-q[1])>abs(p[0]-q[0]))
+        cross=1-axis
+        if abs(p[cross]-q[cross])>.23*abs(p[axis]-q[axis]):
+            continue
+        # Missing perpendicular leg of a small recess. Its two parallel
+        # boundaries must share a back and the return must have wall pixels.
+        if degree[q]>=3 and 15<=abs(p[axis]-q[axis])<=50:
+            for a,b in edges:
+                if abs(a[cross]-b[cross])>2 or not 12<=abs(a[cross]-p[cross])<=28:
+                    continue
+                if not min(a[axis],b[axis])<=p[axis]<=max(a[axis],b[axis]):
+                    continue
+                if min(np.linalg.norm(np.subtract(q,c)) for c in (a,b))>abs(a[cross]-p[cross])+1:
+                    continue
+                end=list(p)
+                end[cross]=a[cross]
+                x,y=np.rint(np.linspace(p,end,25)).astype(int).T
+                if core[y,x].mean()>=.32 and light_ink[y,x].mean()<211:
+                    repairs.append([*p,*end])
+                    break
+        choices=[]
+        for a,b in edges:
+            if p in (a,b) or abs(a[cross]-b[cross])<8 or abs(a[axis]-b[axis])>4:
+                continue
+            t=(p[cross]-a[cross])/(b[cross]-a[cross])
+            if not 0<=t<=1:
+                continue
+            target=np.array(a)+t*np.subtract(b,a)
+            delta=target[axis]-p[axis]
+            if 1.5<abs(delta)<=26 and delta*(p[axis]-q[axis])>0:
+                choices.append((abs(delta),tuple(target)))
+        if not choices:
+            continue
+        length,end=min(choices)
+        x,y=np.rint(np.linspace(p,end,25)).astype(int).T
+        if near[y,x].mean()>=.82 or (length<=24 and core[y,x].mean()>=.30 and
+                light_ink[y,x].mean()<224 and degree[q]>=3):
+            repairs.append([*p,*end])
+    # Collinear returns on opposite sides of a gap, each with a transverse
+    # wall. Require distinct room classes all along the gap and a printed
+    # partition. Never divide an open kitchen solely by its class change.
+    for axis in (0,1):
+        cross=1-axis
+        ends=[(p,q) for a,b in edges for p,q in ((a,b),(b,a))
+              if degree[p]>=2 and abs(p[cross]-q[cross])<=2 and abs(p[axis]-q[axis])>18]
+        for p,q in ends:
+            if p[axis]<q[axis]:
+                continue
+            for a,b in ends:
+                if a[axis]>b[axis] or abs(a[cross]-p[cross])>2 or not 24<a[axis]-p[axis]<92:
+                    continue
+                if any(abs(c[cross]-p[cross])<3 and abs(e[cross]-p[cross])<3 and
+                       p[axis]+2<(c[axis]+e[axis])/2<a[axis]-2 for c,e in edges):
+                    continue
+                x,y=np.rint(np.linspace(p,a,50)[3:-3]).astype(int).T
+                if min(a[cross],p[cross])<9 or max(a[cross],p[cross])+9>=rooms.shape[axis]:
+                    continue
+                l,r=(rooms[y+side*7*cross,x+side*7*axis] for side in (-1,1))
+                if ((l!=r)&(l>=3)&(r>=3)).mean()>.85 and (light_ink[y,x]<225).mean()>.55:
+                    repairs.append([*p,*a])
+    return repairs
+
+
+def remove_scan_frame(segments,gray):
+    """Black wedges at the edge of a rotated scan can become four long walls."""
+    dark=[(side<30).mean()>.82 for side in (gray[:,0],gray[:,-1],gray[0],gray[-1])]
+    if sum(dark)<3:
+        return segments
+    h,w=gray.shape
+    def on_frame(edge):
+        x,y,u,v=edge[:4]
+        margins=(max(x,u)/w,1-min(x,u)/w,max(y,v)/h,1-min(y,v)/h)
+        return any(flag and margin<.045 for flag,margin in zip(dark,margins))
+    return [s for s in segments if not on_frame(s)]
 
 
 def shaded_perimeter(gray, wall_mask):

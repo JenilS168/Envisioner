@@ -86,6 +86,7 @@ def detect_turns(gray, longest=640):
         for n,x,y,w,run,pitch in strips(view.T.copy() if turned else view):
             center = np.array([y,x] if turned else [x,y])
             parts.append((center,w,run,n,pitch,turned))
+    solid_count=len(parts)
     for original in parts.copy():
         partner = dashed_part(view,original)
         if partner is not None and all(np.linalg.norm(partner[0]-part[0])>.45*partner[1]
@@ -138,6 +139,10 @@ def detect_turns(gray, longest=640):
                             sourceBox=dict(x=lo[0],y=lo[1],width=hi[0]-lo[0],height=hi[1]-lo[1]))
                 if kind == 'u_shape':
                     item['flightGap'] = max(0,abs(side)-width)/scale
+                    if i<solid_count<=j and score>=.9:
+                        # The solid run approaches the landing. The paired
+                        # dashed overhead flight returns on the opposite side.
+                        item["direction_evidence"]="dashed_return"
                 proposals.append((score+.008*(n+m),i,j,item))
     accepted,used = [],set()
     for _,i,j,item in sorted(proposals,key=lambda p:p[0],reverse=True):

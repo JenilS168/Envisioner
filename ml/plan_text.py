@@ -8,7 +8,9 @@ from PIL import Image
 
 ROOMS = {"BEDROOM":"Bedroom", "KITCHEN":"Kitchen", "BATH":"Bath", "BATHROOM":"Bath",
          "LIVING":"Living Room", "DINING":"Dining Room", "BALCONY":"Balcony",
-         "GARAGE":"Garage", "FOYER":"Foyer", "PORCH":"Porch"}
+         "GARAGE":"Garage", "FOYER":"Foyer", "PORCH":"Porch",
+         "KEITTIÖ":"Kitchen","KEITTIO":"Kitchen","MAKUUHUONE":"Bedroom",
+         "KPH":"Bathroom","PARVEKE":"Balcony"}
 DATA = Path(__file__).with_name("ocrdata")
 SYMBOL_TEXT = {"REF":"fridge","REFRIGERATOR":"fridge","FRIDGE":"fridge","W/D":"washer_dryer",
                "WASHER":"washer_dryer","DRYER":"washer_dryer","DESK":"desk","PIANO":"piano",
@@ -168,7 +170,7 @@ def stair_words(reader, view, stairs):
     from tesserocr import PSM
     reader.SetPageSegMode(PSM.SINGLE_WORD)
     for item in stairs[:6]:
-        if item.get("type","straight")!="straight" or item.get("direction_verified"):
+        if item.get("type","straight") not in ("straight","l_shape") or item.get("direction_verified"):
             continue
         width = item["width"]
         horizontal = item["rotation"]%180!=0
@@ -269,11 +271,114 @@ def margin_dimensions(reader, image, view):
             break
 
 
-def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=(), gray=None):
+def room_dimensions(words,walls):
+    """A dimension pair must independently agree on scale across both wall spans."""
+    if not walls:
+        return
+    for i,(word,conf,x,y,u,v) in enumerate(words):
+        if not word[:1].isdigit() or conf<35 or v<=y:
+            continue
+        text=word
+        for j in range(i,min(i+7,len(words))):
+            if j>i:
+                token,score,a,b,c,d=words[j]
+                if score<30 or not -2<=a-u<=2*(v-y) or abs((b+d)-(v+y))>v-y:
+                    break
+                text+=token
+                u=c
+                conf=min(conf,score)
+            parts=re.split("[xX×]",text.replace("”",'"').replace("–","-"))
+            if len(parts)!=2 or not parts[1]:
+                continue
+            left,right=parts
+            if right.lower().endswith("m") and re.fullmatch(r"\d+[.,]\d+",left):
+                left+="m"
+            width,height=metres(left),metres(right)
+            if not width or not height or not 1<=min(width,height)<=max(width,height)<=30:
+                continue
+            cx,cy=(x+u)/2,(y+v)/2
+            xs,ys=[],[]
+            for w in walls:
+                a,b,c,d=(w[k] for k in ("x1","y1","x2","y2"))
+                if abs(a-c)<.08*abs(b-d) and min(b,d)-2<=cy<=max(b,d)+2:
+                    xs.append((a+c)/2)
+                if abs(b-d)<.08*abs(a-c) and min(a,c)-2<=cx<=max(a,c)+2:
+                    ys.append((b+d)/2)
+            a=max((z for z in xs if z<cx),default=None)
+            c=min((z for z in xs if z>cx),default=None)
+            b=max((z for z in ys if z<cy),default=None)
+            d=min((z for z in ys if z>cy),default=None)
+            if None in (a,b,c,d) or not (a<=x<u<=c and b<=y<v<=d):
+                break
+            if .89<=width*(d-b)/(height*(c-a))<=1.12:
+                yield dict(text=text,refLine=dict(x1=a,y1=b,x2=c,y2=b),refLengthMeters=width,
+                           confidence=round(min(.88,conf/100),3))
+            break
+
+
+def enlarged_print(image,gray):
+    """Soft upsampled color sheets contain no extra strokes at tile resolution."""
+    if max(image.size)<1250 or min(image.size)<400 or image.mode!="RGB":
+        return False
+    sample=np.asarray(image.resize((128,128),Image.Resampling.BILINEAR))
+    if (np.ptp(sample,axis=2)>60).mean()<.05:
+        return False
+    edges=np.abs(np.diff(gray[::8].astype(np.int16),axis=1))
+    return (edges>70).mean()<.002
+
+
+def repeated_width(words,walls):
+    """A width printed above the exterior and repeated in the sheet footer."""
+    if not walls:
+        return
+    left=min(min(w["x1"],w["x2"]) for w in walls)
+    right=max(max(w["x1"],w["x2"]) for w in walls)
+    top=min(min(w["y1"],w["y2"]) for w in walls)
+    bottom=max(max(w["y1"],w["y2"]) for w in walls)
+    for text,q,x,y,u,v in words:
+        if not (q>=50 and 0<=top-v<=2*(v-y) and abs((x+u-left-right)/2)<.2*(right-left)):
+            continue
+        length=metres(text)
+        if not length or not 2<=length<=60:
+            continue
+        for i,(word,score,a,b,c,d) in enumerate(words):
+            if b<=bottom or score<55:
+                continue
+            if i+1<len(words):
+                nxt,conf,l,t,_,_=words[i+1]
+                if -1<=l-c<d-b and abs(t-b)<.5*(d-b) and conf>=20 and nxt.startswith("-"):
+                    word+=nxt
+            if metres(word)==length:
+                return dict(text=text,refLengthMeters=length,confidence=round(min(q,score)/100,3),
+                            refLine=dict(x1=left,y1=top,x2=right,y2=top))
+
+
+def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=(), gray=None, walls=()):
     from tesserocr import PyTessBaseAPI, PSM, RIL
     labels, suggestions, symbols = [], {}, []
     view = np.asarray(image.convert("L")) if gray is None else gray
+    if enlarged_print(image,view):
+        size=tuple(round(n*640/max(image.size)) for n in image.size)
+        small=image.resize(size,Image.Resampling.LANCZOS)
+        sx,sy=image.width/small.width,image.height/small.height
+        def scaled(row):
+            return {k:v/(sx if k in ("cx","width","x1","x2") else sy)
+                    if k in ("x1","x2","y1","y2","cx","cy","width","run") else v for k,v in row.items()}
+        hints=[]
+        result=read_plan_text(small,include_symbols,hints if stair_hints is not None else None,
+                              list(map(scaled,stairs)),walls=list(map(scaled,walls)))
+        if stair_hints is not None:
+            stair_hints.extend((t,x*sx,y*sy) for t,x,y in hints)
+        for row in result[0]+(result[2] if include_symbols else []):
+            for k,factor in (("cx",sx),("cy",sy),("width",sx),("height",sy)):
+                if k in row:
+                    row[k]*=factor
+        for dim in result[1]:
+            for k,value in dim["refLine"].items():
+                dim["refLine"][k]=round(value*(sx if k.startswith("x") else sy))
+        return result
     zoom = 4 if max(image.size)<=512 else 2 if max(image.size)<1250 else 1
+    unrotated=[]
     with PyTessBaseAPI(path=str(DATA),lang="eng",psm=PSM.SPARSE_TEXT) as reader:
         for tile,left,top,turn in ocr_tiles(view):
             crop = Image.fromarray(np.ascontiguousarray(tile))
@@ -292,6 +397,13 @@ def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=(), gr
                     words.append((word,it.Confidence(RIL.WORD),*(n//zoom for n in it.BoundingBox(RIL.WORD))))
                 if not it.Next(RIL.WORD):
                     break
+            if not turn:
+                absolute=[(s,q,x+left,y+top,u+left,v+top) for s,q,x,y,u,v in words]
+                unrotated.extend(absolute)
+                for dim in room_dimensions(absolute,walls):
+                    key=tuple(dim["refLine"].values())
+                    if key not in suggestions or dim["confidence"]>suggestions[key]["confidence"]:
+                        suggestions[key]=dim
             for word,token,conf,a,b,c,d in phrases(words):
                 if conf<65 or a>=c or b>=d:
                     continue
@@ -317,6 +429,9 @@ def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=(), gr
                         if key not in suggestions or conf/100>suggestions[key]["confidence"]:
                             suggestions[key] = dict(text=word,refLine=line,refLengthMeters=length,
                                                     confidence=round(conf/100,3))
+        width=repeated_width(unrotated,walls)
+        if width:
+            suggestions.setdefault(tuple(width["refLine"].values()),width)
         for suggestion in margin_dimensions(reader,image,view):
             suggestions[tuple(suggestion["refLine"].values())] = suggestion
         if stair_hints is not None and stairs:

@@ -167,7 +167,9 @@ def separate_glazing(items,gray,scale):
         if not breaks and (patch<175).sum(0).astype(bool).mean()>=.85:
             # One uninterrupted pane with a sub-rectangle from a second pass.
             removed.update(contained)
-        elif len(breaks)>=2 and min(widths)*scale>=8 and max(widths)<1.45*min(widths):
+        elif (len(breaks)>=2 or (len(breaks)==1 and w*scale>=60 and
+                len({items[j]["centroid_orig_px"][along]>l+breaks[0] for j in contained})==2)
+              ) and min(widths)*scale>=8 and max(widths)<1.45*min(widths):
             # Repeated ink spanning the glazing is stronger evidence than the
             # segmentation blob. Preserve the full run in both coordinate frames.
             panes=[]

@@ -33,9 +33,9 @@ const extra = process.argv.includes('--phase2-extra');
 const saved = extra || process.argv.includes('--saved');
 if (!saved) {
   const health = await (await fetch(endpoint+'/health')).json();
-  assert.equal(health.pipeline_version,'plan-symbols-11');
+  assert.equal(health.pipeline_version,'plan-symbols-12');
 }
-const out = resolve('ml/training/external_cache', extra ? 'phase2/plan-symbols-11/calibrated' : 'release');
+const out = resolve('ml/training/external_cache', extra ? 'phase2/plan-symbols-12/calibrated' : 'release');
 await mkdir(out,{recursive:true});
 globalThis.FileReader ??= class {
   async readAsArrayBuffer(blob) { this.result = await blob.arrayBuffer(); this.onload?.(); this.onloadend?.(); }
@@ -91,7 +91,13 @@ try {
     await writeFile(join(out,name+'.glb'),buffer);
     if (name === 'plan6') {
       const turn = draft.stairs.find(stair=>stair.type==='u_shape');
-      assert.ok(turn?.needsReview,'Expected a review-only U-shaped stair on the narrow plan');
+      const evidence = raw.stair_candidates.find(stair=>stair.type==='u_shape');
+      assert.ok(turn && !turn.needsReview && evidence?.direction_verified &&
+        evidence.direction_evidence==='dashed_return','The dashed return must corroborate the U-shaped stair');
+      assert.ok(floor.stairs.some(stair=>stair.id===turn.id && stair.type==='u_shape'));
+      const withoutTurn = items.map(item=>item.id===turn.id ? {...item,excluded:true} : item);
+      const rejected = assembleReviewedProject(draft.walls,draft.rooms,draft.openings,withoutTurn,new Set(),true);
+      assert.ok(!normaliseProject(designToProject(rejected.design)).project.floors[0].stairs.some(stair=>stair.id===turn.id));
       const withTurn = items.map(item=>item.id===turn.id ? {...item,excluded:false} : item);
       const reviewed = assembleReviewedProject(draft.walls,draft.rooms,draft.openings,withTurn,new Set(),true);
       const accepted = normaliseProject(designToProject(reviewed.design,{projectName:'Plan 6 with reviewed stair'})).project;

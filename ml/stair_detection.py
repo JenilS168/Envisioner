@@ -246,9 +246,68 @@ def arrow_sign(patch, width, run):
     return votes.pop() if len(votes)==1 else None
 
 
+def faint_pointer(view,x,y,width,run):
+    """Find a filled triangle whose faint shaft crosses several printed treads."""
+    if min(width,run)<32:
+        return None
+    top,left=max(0,round(y-.6*run)),max(0,round(x-.44*width))
+    crop=view[top:round(y+.6*run),left:round(x+.44*width)]
+    if min(crop.shape)<14:
+        return None
+    ink=(crop<115).astype(np.uint8)
+    votes=set()
+    for u,v,w,h,area in cv2.connectedComponentsWithStats(ink)[2][1:]:
+        if not (4<=w<=.25*width and .7*w<=h<=2*w and .35*w*h<area<.78*w*h):
+            continue
+        center=u+w//2
+        if center<4 or center+4>=crop.shape[1]:
+            continue
+        spans=ink[v:v+h,u:u+w].sum(1)
+        for sign in (-1,1):
+            if spans[::sign][:2].mean()<spans[::sign][-2:].mean()+.38*w:
+                continue
+            start=v if sign>0 else v+h-1
+            rows=start-sign*np.arange(2,round(.35*run))
+            if rows.min()<0 or rows.max()>=len(crop):
+                continue
+            gap=crop[rows,center-4:center+5].astype(float)
+            if (gap[:,[0,-1]].mean(1)-gap[:,3:6].min(1)>13).mean()>.72:
+                votes.add(sign)
+    return votes.pop() if len(votes)==1 else None
+
+
+def screen_stairs(stairs,rooms,icons,scale,hints):
+    """Check unverified tread patterns against semantic and landing evidence."""
+    kept=[]
+    for item in stairs:
+        if item.get("direction_verified") or item.get("type")=="spiral":
+            kept.append(item)
+            continue
+        x,y,w,h=[item[k]*scale for k in ("cx","cy","width","run")]
+        if item["rotation"]%180:
+            w,h=h,w
+        patch=np.s_[max(0,round(y-h/2)):round(y+h/2),max(0,round(x-w/2)):round(x+w/2)]
+        if not rooms[patch].size or (rooms[patch]<=2).mean()>.55 or (icons[patch]!=0).mean()>.45:
+            continue
+        kind=item.get("type","straight")
+        if item.get("direction_evidence")=="dashed_return":
+            box=item["sourceBox"]
+            conflict=any(word in ("DN","DOWN") and box["x"]<=cx<=box["x"]+box["width"]
+                         and box["y"]<=cy<=box["y"]+box["height"] for word,cx,cy in hints)
+            if not conflict:
+                item.update(needs_review=False,direction_verified=True)
+        elif kind=="straight" and item["run"]<1.5*item["width"]:
+            continue
+        elif kind=="u_shape" and item["run"]<1.7*item["width"] and (rooms[patch]==11).mean()>.65:
+            continue
+        kept.append(item)
+    return kept
+
+
 def verify_directions(gray, stairs, hints):
     for item in stairs:
-        if item.get("type","straight")!="straight":
+        kind=item.get("type","straight")
+        if kind not in ("straight","l_shape"):
             continue
         previous = item.get("direction_evidence")
         item.update(direction_verified=False,needs_review=True)
@@ -266,7 +325,7 @@ def verify_directions(gray, stairs, hints):
         elif previous=="unchecked":
             arrow = None
         else:
-            arrow = arrow_sign(patch,width,run)
+            arrow = arrow_sign(patch,width,run) or faint_pointer(view,x,y,width,run)
         item["direction_evidence"] = "unchecked"
         labels = set()
         inline = set()
@@ -287,6 +346,10 @@ def verify_directions(gray, stairs, hints):
         direction = arrow or next(iter(labels),None)
         if direction:
             rotation = (270 if direction>0 else 90) if turned else (0 if direction>0 else 180)
+            if kind=="l_shape" and rotation!=item["rotation"]:
+                # Reversing a turn changes the approach leg and its origin.
+                # A conflicting arrow needs review, never a simple flip.
+                continue
             item.update(direction_verified=True,needs_review=False,rotation=rotation,
                         direction_evidence="arrow" if arrow else "printed_label")
 

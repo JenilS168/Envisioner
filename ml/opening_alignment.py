@@ -2,6 +2,79 @@
 import numpy as np
 
 
+def screen_openings(items,rooms,icons,gray):
+    """Reject isolated rail-like hatching and tiny segmentation speckles on scans."""
+    result=[]
+    for item in items:
+        if item["type"]!="window":
+            result.append(item)
+            continue
+        b=item["bbox_proc_px"]
+        w,h=b["x2"]-b["x1"],b["y2"]-b["y1"]
+        x,y=[round(item["centroid_proc_px"][k]) for k in ("x","y")]
+        signal=item.get("evidence")
+        if signal=="icon_segmentation_argmax" and max(w,h)<7:
+            continue
+        if signal in ("printed_window_rails","trained_window_strip"):
+            nearby=icons[max(0,y-7):y+8,max(0,x-7):x+8]
+            if (nearby==1).sum()<8:
+                # Recessed panes can have no icon pixels. Look for a sibling
+                # glazing bay along the same wall, not just nearby parallel ink.
+                along,across=("x","y") if w>=h else ("y","x")
+                pos=item["centroid_proc_px"]
+                def sibling(other):
+                    point=other["centroid_proc_px"]
+                    delta=abs(point[along]-pos[along])
+                    return (other["type"]=="window" and abs(point[across]-pos[across])<4
+                            and max(w,h)*.7<delta<36 and
+                            (other.get("evidence")=="icon_segmentation_argmax" or max(w,h)<16))
+                if not any(sibling(other) for other in items):
+                    continue
+        result.append(item)
+    return result
+
+
+def partition_doors(items,walls,rooms,icons,gray,scale):
+    """Recover a white doorway between two ink returns on a shared interior boundary."""
+    import cv2
+    ink=cv2.erode(gray,np.ones((5,5),np.uint8))
+    for wall in walls:
+        a,b=np.array([wall[k] for k in ("x1","y1","x2","y2")]).reshape(2,2)*scale
+        length=np.linalg.norm(b-a)
+        if length<25 or min(abs(b-a))>.04*length:
+            continue
+        axis=(b-a)/length
+        normal=np.array([-axis[1],axis[0]])
+        points=np.linspace(a,b,round(length)+1)
+        x,y=np.rint(points).astype(int).T
+        blank=np.flatnonzero(ink[y,x]>=239)
+        for run in np.split(blank,np.flatnonzero(np.diff(blank)>1)+1):
+            if not 12<=len(run)<=33 or run[0]<4 or run[-1]+5>=len(points):
+                continue
+            jambs=np.r_[run[0]-4:run[0],run[-1]+1:run[-1]+5]
+            if (ink[y[jambs],x[jambs]]<210).mean()<.75:
+                continue
+            center=points[run].mean(0)
+            sample=np.rint(points[run,None,:]+normal*np.array([-7,7])[:,None]).astype(int)
+            if sample.min()<0 or (sample>=gray.shape[::-1]).any():
+                continue
+            sides=rooms[sample[:,:,1],sample[:,:,0]]
+            if not ((sides[:,0]!=sides[:,1])&(sides.min(1)>=3)).mean()>.78:
+                continue
+            if any(np.linalg.norm(center-[item["centroid_proc_px"][k] for k in ("x","y")])<len(run)*.85
+                   for item in items):
+                continue
+            ends=points[run[[0,-1]]]
+            low,high=ends.min(0)-abs(normal)*2,ends.max(0)+abs(normal)*2
+            item=dict(type="door",icon_class=2,area_proc_px=len(run)*4,
+                      evidence="partition_jambs",group_size=1,ambiguous=False)
+            for unit,factor in (("proc_px",1),("orig_px",1/scale)):
+                item["centroid_"+unit]=dict(x=round(center[0]*factor,2),y=round(center[1]*factor,2))
+                item["bbox_"+unit]=dict(zip(("x1","y1","x2","y2"),np.round(np.r_[low,high]*factor,2).tolist()))
+            items.append(item)
+    return items
+
+
 def printed_windows(walls, gray, scale, existing):
     """Find three-rail window glyphs bracketed by solid jambs on an existing host."""
     windows = []
