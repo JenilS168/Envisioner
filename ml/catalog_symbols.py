@@ -24,6 +24,11 @@ def fixtures(icons, rooms, scale):
 
 
 def catalog_variants(items, gray):
+    for obj in items:
+        if obj["type"]=="toilet" and obj.get("room_class")==6:
+            angle=tank_direction(gray,obj)
+            if angle is not None:
+                obj.update(rotation=angle,needs_review=False,evidence="bathroom_tank_and_bowl")
     # Only replace a sink with a counter/vanity if a printed enclosing rectangle
     # contains it. Two sinks must share that same frame to become a double vanity.
     sinks = [item for item in items if item["type"]=="sink"]
@@ -48,6 +53,32 @@ def catalog_variants(items, gray):
                              needs_review=True,evidence="enclosed_sink"))
         used.update(map(id,found))
     return [i for i in items if id(i) not in used]+combined
+
+
+def tank_direction(gray,obj):
+    """Require a crossbar at one end, a hollow bowl and a closed rim."""
+    x,y,w,h=[obj[k] for k in ("cx","cy","width","height")]
+    if min(w,h)<11 or not 1.34<=max(w,h)/min(w,h)<=2.1:
+        return None
+    crop=gray[max(0,round(y-h/2)):round(y+h/2),max(0,round(x-w/2)):round(x+w/2)]
+    if w>h:
+        crop=crop.T
+    if min(crop.shape)<10:
+        return None
+    ink=cv2.resize(crop,(20,32))<193
+    if not .14<ink.mean()<.53:
+        return None
+    votes=[]
+    for sign in (1,-1):
+        view=ink[::sign]
+        profile=view[:,5:-5].mean(1)
+        if (profile[5:12].max()<.80 or profile[13:22].mean()>.18 or
+                profile[24:].max()<.55 or profile[20:25].min()>.15):
+            continue
+        if min(view[10:24,:6].any(1).mean(),view[10:24,-6:].any(1).mean())<.5:
+            continue
+        votes.append((0 if h>w else 270)+(0 if sign==1 else 180))
+    return votes[0]%360 if len(votes)==1 else None
 
 
 def cad_details(image, existing, model, infer):

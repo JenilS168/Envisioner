@@ -29,7 +29,7 @@ jobs:
         run: |
           python3 -m venv .ci-venv
           .ci-venv/bin/python -m pip install Pillow
-          docker run -d --memory=2g --memory-swap=2g --cpus=1 --name phase2-check -p 127.0.0.1:17860:7860 envisioner-verification
+          docker run -d --memory=2g --memory-swap=2g --cpus=1 -e ENVISIONER_PROFILE_CPU=1 --name phase2-check -p 127.0.0.1:17860:7860 envisioner-verification
           .ci-venv/bin/python ml/regression/container_peak.py http://127.0.0.1:17860 phase2-check
 
       - name: Log in to GitHub Container Registry

@@ -17,7 +17,7 @@ def ink(gray):
 @lru_cache(maxsize=1)
 def templates():
     result = []
-    for kind,base_rotation,raw,source in appearances():
+    for group,(kind,base_rotation,raw,source) in enumerate(appearances()):
         # Plain furniture outlines can also match doors, walls or CAD hatching.
         # Reserve the new non-bed exemplars for the verified gradient detector.
         if source == "synthetic" or (source == "additional" and kind != "bed"):
@@ -28,7 +28,8 @@ def templates():
             if kind == "sofa" and max(patch.shape) < 34:
                 continue
             for quarter in range(4):
-                result.append((kind,(base_rotation-90*quarter)%360,np.ascontiguousarray(np.rot90(patch,quarter)),source))
+                result.append((kind,(base_rotation-90*quarter)%360,np.ascontiguousarray(np.rot90(patch,quarter)),
+                               source,group,zoom))
     return result
 
 
@@ -89,7 +90,29 @@ def dining_set(gray, table):
     return [dict(table, cx=x+cx, cy=y+cy, width=tw, height=th), *seats]
 
 
-def template_peaks(view,small,patch,threshold):
+def pyramid(bank,scale):
+    # The fine bank has a 7.9% scale increment. Search every third scale,
+    # then refine the two neighbouring sizes only around promising peaks.
+    result=[]
+    groups={}
+    for j,(_,angle,_,source,group,zoom) in enumerate(bank):
+        groups.setdefault((group,angle,source),[]).append(j)
+    for (_,_,source),indices in groups.items():
+        if source=="legacy":
+            result.extend((n,[]) for n in indices)
+            continue
+        # The nearest native pixel pitch preserves small unscaled CAD icons.
+        count=len(indices)
+        search=set(range(1,count,3))
+        search.add(min(range(count),key=lambda i:abs(bank[indices[i]][5]-scale)))
+        if count%3==1:
+            search.add(count-1)
+        for j in sorted(search):
+            result.append((indices[j],[indices[k] for k in (j-1,j+1) if 0<=k<count and k not in search]))
+    return result
+
+
+def template_peaks(view,small,patch,threshold,near=None):
     h,w = patch.shape
     kernel = np.ones((3,3),np.uint8)
     if min(h,w)<12:
@@ -99,6 +122,12 @@ def template_peaks(view,small,patch,threshold):
         return
     coarse = cv2.resize(patch,None,fx=.25,fy=.25,interpolation=cv2.INTER_AREA)
     proposals = cv2.matchTemplate(small,coarse,cv2.TM_CCOEFF_NORMED)
+    if near is not None:
+        _,peak,_,point=cv2.minMaxLoc(proposals)
+        if peak>=threshold-.25:
+            near.append(point)
+        if peak<max(.58,threshold-.15):
+            return
     best = np.flatnonzero((proposals>=max(.58,threshold-.15))&(proposals==cv2.dilate(proposals,kernel)))
     if len(best)>8:
         best = best[np.argpartition(proposals.flat[best],-8)[-8:]]
@@ -128,16 +157,38 @@ def detect_furniture(image,gray=None,compact=False):
     # Thin the closely spaced scale pyramid for high-resolution scans.
     # Keep all four rotations and leave the learned detector at full density.
     scan = max(gray.shape)>=850 and (resized>230).mean()>.58
-    for index,(kind,rotation,patch,source) in enumerate(() if compact else templates()):
-        if scan and index//4%3:
-            continue
+    bank=() if compact else templates()
+    search=([(idx,[]) for idx in range(len(bank)) if not idx//4%3] if scan else
+            pyramid(bank,scale) if bank else [])
+    def candidates(index,adjacent):
+        _,_,patch,source,_,_=bank[index]
         h,w = patch.shape
         if h>view.shape[0] or w>view.shape[1]:
-            continue
+            return
         threshold = .67 if source == "legacy" else .74
         if source == "additional":
             threshold = .90
-        for score,y,x in template_peaks(view,small,patch,threshold):
+        near=[]
+        for score,y,x in template_peaks(view,small,patch,threshold,near):
+            yield score,y,x,patch
+        if near:
+            px,py=near[0]
+            for idx in adjacent:
+                other=bank[idx][2]
+                oh,ow=other.shape
+                x,y=4*px+(w-ow)//2,4*py+(h-oh)//2
+                left,top=max(x-6,0),max(y-6,0)
+                crop=view[top:y+oh+7,left:x+ow+7]
+                if crop.shape[0]<oh or crop.shape[1]<ow:
+                    continue
+                scores=cv2.matchTemplate(crop,other,cv2.TM_CCOEFF_NORMED)
+                _,score,_,(dx,dy)=cv2.minMaxLoc(scores)
+                if score>=threshold:
+                    yield score,top+dy,left+dx,other
+    for index,adjacent in search:
+        kind,rotation,_,source,_,_=bank[index]
+        for score,y,x,patch in candidates(index,adjacent):
+            h,w=patch.shape
             # A wall or a window can match a template border. Require evidence
             # for interior details (pillows, seat divisions, or the table top).
             iy, ix = max(2,h//6), max(2,w//6)

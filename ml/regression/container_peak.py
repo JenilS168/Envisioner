@@ -49,9 +49,19 @@ def check(endpoint,container):
             if attempt==89:
                 raise
             time.sleep(1)
-    assert health["pipeline_version"]=="plan-symbols-12"
+    assert health["pipeline_version"]=="plan-symbols-13"
     verify_clean(endpoint)
     times = []
+    for case in ("complex-color","symbol-stepped","symbol-compact","style-plan1","style-plan2"):
+        kind,key=case.split("-")
+        path=ML/"regression"/(kind+"_review")/(key+".png")
+        body,ct=_multipart_body("image",path.name,path.read_bytes(),"image/png")
+        start=time.perf_counter()
+        result=json.load(urlopen(Request(endpoint+"/convert",body,{"Content-Type":ct}),timeout=240))
+        assert result["segments_original_px"] and result["input"]["semantic_inference"]
+        assert not any("Plan text unavailable" in s for s in result["warnings"])
+        elapsed=round(time.perf_counter()-start,3)
+        times.append(dict(plan=case,seconds=elapsed,under_target=elapsed<4,timings=result["timings"]))
     for size,square in ((512,False),(1500,False),(3500,False),(4000,False),(4000,True),(512,False)):
         with Image.open(ML/"fixtures/plan_a_colored_residential.jpg") as im:
             im = im.resize(tuple(round(n*size/max(im.size)) for n in im.size))
@@ -73,6 +83,8 @@ def check(endpoint,container):
         assert not any("Plan text unavailable" in s for s in response["warnings"])
         if square:
             assert 0<response["input"]["detail_tiles"]<=2
+            assert any(s["refLine"]["x1"]==s["refLine"]["x2"] and
+                       abs(s["refLengthMeters"]-12.8016)<.01 for s in response["scale_suggestions"])
         if size>=1500 and not square:
             assert response["input"]["detail_tiles"]==0
             assert sorted(r["name"] for r in response["room_labels"])==["Bedroom","Bedroom","Hall"]
@@ -84,14 +96,23 @@ def check(endpoint,container):
     limit = int(cgroup("memory.max"))
     events = dict(row.split() for row in cgroup("memory.events").splitlines())
     quota,period=cgroup("cpu.max").split()
-    assert quota!="max" and 0<int(quota)<=int(period)
+    assert quota!="max" and int(quota)==int(period)>0
+    logs=subprocess.check_output(["docker","logs",container],text=True)
+    stages=[json.loads(s.removeprefix("[CPU stages] ")) for s in logs.splitlines()
+            if s.startswith("[CPU stages] ")]
+    if stages:
+        assert len(stages)>=len(times)
+        for sample,profile in zip(times,stages[-len(times):]):
+            sample.update(profile)
+    if os.getenv("GITHUB_ACTIONS"):
+        assert stages
     report = dict(health=health,requests=times,peak_bytes=peak,peak_MiB=peak/2**20,
                   limit_bytes=limit,events=events)
     print(json.dumps(report))
     if os.getenv("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
             f.write("### Conversion smoke test\n\n```json\n"+json.dumps(report,indent=2)+"\n```\n")
-    assert 0<peak<limit<=2*1024**3
+    assert 0<peak<limit==2*1024**3
     assert int(events["oom"])==0 and int(events["oom_kill"])==0
 
 

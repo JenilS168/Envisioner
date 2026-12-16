@@ -184,7 +184,25 @@ def mixed_items(image,existing,prepared,rooms,icons,ratio,compact=False):
                     item["cx"]+=x/factor
                     item["cy"]+=y/factor
                     peaks.append(item)
-    return combine_symbols(existing,sorted(peaks,key=lambda p:-p["score"]),rooms,icons,ratio,canvas,scale)
+    result=combine_symbols(existing,sorted(peaks,key=lambda p:-p["score"]),rooms,icons,ratio,canvas,scale)
+    for p in result:
+        signal=p.get("evidence")
+        if signal=="cad_pillow":
+            # Require the CAD vote, pillow and a matched bedside pair.
+            seats=[q for q in result if q.get("evidence")=="paired_bedside_blocks" and
+                   abs(p["cx"]-q["cx"])<p["width"] and abs(p["cy"]-q["cy"])<p["height"]]
+            if len(seats)==2:
+                for obj in [p,*seats]:
+                    obj["needs_review"]=False
+        if signal=="burners_and_basin":
+            # The island and its inset appliances share a footprint. Only
+            # the island is imported by default.
+            p["needs_review"]=False
+        if signal=="seat_at_worktop" and any(q["type"]=="table" and not q.get("needs_review")
+                and abs(q["cx"]-p["cx"])<.86*q["width"] and abs(q["cy"]-p["cy"])<.86*q["height"]
+                for q in result):
+            p["needs_review"]=False
+    return result
 
 
 def suggestions(image, prepared=None):

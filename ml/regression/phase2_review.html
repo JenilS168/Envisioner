@@ -31,10 +31,10 @@ footer{margin:16px 0}p{color:#acbfc2;font-size:14px}
 <label><input type="checkbox" id="text">OCR and scale</label>
 </nav>
 <section>
-<article><div class="line"><h2>v11 · Baseline</h2><span></span></div><svg></svg><div class="summary"></div></article>
-<article><div class="line"><h2>v12 · Candidate</h2><span></span></div><svg></svg><div class="summary"></div></article>
+<article><div class="line"><h2>v12 · Baseline</h2><span></span></div><svg></svg><div class="summary"></div></article>
+<article><div class="line"><h2>v13 · Candidate</h2><span></span></div><svg></svg><div class="summary"></div></article>
 </section>
-<footer><a id="project" download>Save v12 project</a><a id="model" download>Save v12 GLB</a><a id="raw" target="_blank">Original plan ↗</a></footer>
+<footer><a id="project" download>Save v13 project</a><a id="model" download>Save v13 GLB</a><a id="raw" target="_blank">Original plan ↗</a></footer>
 <p>Blue lines show editor walls. Orange dots mark doors and cyan dots mark windows. Purple boxes show proposed symbols. Dashed outlines require review. Green marks show text or scale suggestions.</p>
 <p>Each export uses a 16 m reference along the longest image edge and the default review selections. Counts describe output and do not measure correctness.</p>
 </main>
@@ -57,7 +57,7 @@ function show(){
     if(!page.versions[index]){
       panel.querySelector('svg').replaceChildren();
       panel.querySelector('.line span').textContent='';
-      panel.querySelector('.summary').textContent='No v11 replay of this upscale';
+      panel.querySelector('.summary').textContent='No v12 replay of this upscale';
       return;
     }
     const {geometry:g,stats:s,symbols,stairs,dims,names:labels}=page.versions[index];

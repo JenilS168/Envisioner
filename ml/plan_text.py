@@ -203,7 +203,8 @@ def margin_dimensions(reader, image, view):
         return
     reader.SetPageSegMode(PSM.SINGLE_LINE)
     for right in (False,True):
-        band = max(12,round(.13*w))
+        # Include sheets centred on a square scan with wide paper margins.
+        band = max(12,round(.21*w))
         page = view[:,::-1] if right else view
         ink = (page[:,:band]<197).astype(np.uint8)
         rule = cv2.morphologyEx(ink,cv2.MORPH_CLOSE,np.ones((max(3,h//120),1),np.uint8))
@@ -247,14 +248,29 @@ def margin_dimensions(reader, image, view):
             rgb = np.asarray(crop)
             # Suppress coloured drafting frames while retaining black figures.
             votes = []
+            views=[(rgb.max(2),130),(rgb[:,:,1],130),(rgb[:,:,2],130)]
+            if np.array_equal(rgb[:,:,0],rgb[:,:,1]) and np.array_equal(rgb[:,:,0],rgb[:,:,2]):
+                # RGB copies of a grayscale scan are not independent votes.
+                # Crop to the centred digits at multiple ink thresholds so a
+                # faint enclosing label frame doesn't become a digit.
+                views=[]
+                source=rgb[:,:,0]
+                for level,pad in ((135,2),(155,2),(170,3)):
+                    a,b,c,d=cv2.boundingRect((source<level).astype(np.uint8))
+                    if not (c>=4 and 1.6*c<d<8*c and abs(b+d/2-radius)<.2*radius):
+                        continue
+                    patch=source[max(0,b-pad):b+d+pad,max(0,a-pad):a+c+pad]
+                    if not any(np.array_equal(patch,prev) for prev,_ in views):
+                        views.append((patch,100))
             for turn in (-1,1):
-                for source in (rgb.max(2),rgb[:,:,1],rgb[:,:,2]):
+                for source,height in views:
                     rotated = Image.fromarray(np.rot90(source,turn))
-                    reader.SetImage(rotated.resize((round(130*rotated.width/rotated.height),130)))
+                    reader.SetImage(rotated.resize((int(height*rotated.width/rotated.height) if height==100
+                                                    else round(height*rotated.width/rotated.height),height)))
                     token = reader.GetUTF8Text().strip().replace(" ","").strip("(){}[]")
                     # The very small prime before the dash can vanish. Require
                     # the inch suffix and agreement of both contrast views.
-                    token = token.replace("°-","'-").replace("-O","-0")
+                    token = token.replace("°-","'-").replace("-O","-0").replace("”",'"')
                     if "-" in token and token.endswith("°"):
                         token = token[:-1]+'"'
                     token = re.sub(r'^(\d{1,2})-(\d{1,2}")$',r"\1'-\2",token)
@@ -353,11 +369,58 @@ def repeated_width(words,walls):
                             refLine=dict(x1=left,y1=top,x2=right,y2=top))
 
 
-def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=(), gray=None, walls=()):
+def module_dimension(words,openings):
+    """Pair adjacent joinery callouts such as 10x21 M and 14x21 M.
+
+    A construction module is 100 mm. Require an explicit M, two different
+    widths on the same host, and agreement of the measured pixels per module.
+    Ordinary room sizes, area labels and a single model number never qualify.
+    """
+    pairs=[]
+    for i,(token,conf,x,y,u,v) in enumerate(words):
+        match=re.fullmatch(r"(\d{1,2})[xX×](\d{2})(M?)",token)
+        if not match or conf<80 or v<=y:
+            continue
+        w,h=map(int,match.groups()[:2])
+        if not (6<=w<=35 and 10<=h<=30):
+            continue
+        unit=bool(match[3])
+        if i+1<len(words):
+            word,q,a,b,c,e=words[i+1]
+            unit|=word=="M" and q>=75 and 0<=a-u<v-y and abs(b-y)<.5*(v-y)
+        for item in openings:
+            box=item["bbox_orig_px"]
+            l,r=box["x1"],box["x2"]
+            cy=(box["y1"]+box["y2"])/2
+            if (r-l<3*(box["y2"]-box["y1"]) or abs(cy-(y+v)/2)>4.5*(v-y)
+                    or abs((x+u-l-r)/2)>.24*(r-l)):
+                continue
+            for width,height,left,right,row,explicit,quality in pairs:
+                if not (height==h and width!=w and (unit or explicit) and
+                        abs(row-cy)<.10*(r-l) and max(l,left)>=min(r,right)-2 and
+                        abs(l+r-left-right)<4*max(r-l,right-left)):
+                    continue
+                if abs((r-l)*width/((right-left)*w)-1)>.045:
+                    continue
+                if width>w:
+                    l,r,cy,w=left,right,row,width
+                return dict(text=f"{w}x{h} M",refLengthMeters=w/10,
+                            confidence=round(min(.85,quality/100,conf/100),3),
+                            refLine=dict(x1=l,y1=round(cy),x2=r,y2=round(cy)))
+            pairs.append((w,h,l,r,cy,unit,conf))
+
+
+def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=(), gray=None, walls=(), openings=()):
     from tesserocr import PyTessBaseAPI, PSM, RIL
     labels, suggestions, symbols = [], {}, []
     view = np.asarray(image.convert("L")) if gray is None else gray
-    if enlarged_print(image,view):
+    # OCR normalization is independent of structural tiling. Soft monochrome
+    # enlargements still need the full detail pass for walls.
+    mono_soft=(max(image.size)>=1500 and min(image.size)>=400 and
+               np.percentile(view[::8,::8],.5)<100 and
+               (np.abs(np.diff(view[::8].astype(np.int16),axis=1))>70).mean()<.002 and
+               np.ptp(np.asarray(image.resize((64,64)).convert("RGB")),axis=2).max()<4)
+    if mono_soft or enlarged_print(image,view):
         size=tuple(round(n*640/max(image.size)) for n in image.size)
         small=image.resize(size,Image.Resampling.LANCZOS)
         sx,sy=image.width/small.width,image.height/small.height
@@ -366,7 +429,8 @@ def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=(), gr
                     if k in ("x1","x2","y1","y2","cx","cy","width","run") else v for k,v in row.items()}
         hints=[]
         result=read_plan_text(small,include_symbols,hints if stair_hints is not None else None,
-                              list(map(scaled,stairs)),walls=list(map(scaled,walls)))
+                              list(map(scaled,stairs)),walls=list(map(scaled,walls)),
+                              openings=[dict(bbox_orig_px=scaled(o["bbox_orig_px"])) for o in openings])
         if stair_hints is not None:
             stair_hints.extend((t,x*sx,y*sy) for t,x,y in hints)
         for row in result[0]+(result[2] if include_symbols else []):
@@ -377,10 +441,22 @@ def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=(), gr
             for k,value in dim["refLine"].items():
                 dim["refLine"][k]=round(value*(sx if k.startswith("x") else sy))
         return result
-    zoom = 4 if max(image.size)<=512 else 2 if max(image.size)<1250 else 1
+    page_zoom = 4 if max(image.size)<=512 else 2 if max(image.size)<1250 else 1
     unrotated=[]
     with PyTessBaseAPI(path=str(DATA),lang="eng",psm=PSM.SPARSE_TEXT) as reader:
+        seen=set()
         for tile,left,top,turn in ocr_tiles(view):
+            # An adaptive copy is useful on weak print, but redundant after
+            # multiple labels and two independent room dimensions are legible.
+            if ((left,top,turn) in seen and not turn and len(labels)>=3 and
+                    (len(suggestions)>=2 or not stairs and (view[::4,::4]<225).mean()>.26)):
+                continue
+            seen.add((left,top,turn))
+            # Margin OCR reads the same long strip in two directions. Keep
+            # full magnification on the body and the separate tick-label ROI.
+            # Dense plans often print narrow utility/balcony names vertically.
+            # Keep the full pitch for those small rotated glyphs.
+            zoom=min(page_zoom,2) if turn and 3<=len(labels)<5 else page_zoom
             crop = Image.fromarray(np.ascontiguousarray(tile))
             if zoom>1:
                 method = Image.Resampling.LANCZOS if zoom==4 else Image.Resampling.BICUBIC
@@ -432,6 +508,10 @@ def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=(), gr
         width=repeated_width(unrotated,walls)
         if width:
             suggestions.setdefault(tuple(width["refLine"].values()),width)
+        if not suggestions:
+            modular=module_dimension(unrotated,openings)
+            if modular:
+                suggestions[tuple(modular["refLine"].values())]=modular
         for suggestion in margin_dimensions(reader,image,view):
             suggestions[tuple(suggestion["refLine"].values())] = suggestion
         if stair_hints is not None and stairs:

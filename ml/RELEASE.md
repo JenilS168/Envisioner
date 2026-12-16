@@ -1,8 +1,8 @@
 # Envisioner local model
 
-## Phase 2 local candidate · plan-symbols-12
+## Phase 2 local candidate · plan-symbols-13
 
-Run `ml\start_review_model.cmd` in the repository root. The launcher chooses CUDA when available. Close a previous version before reusing port 7437. Check that `http://127.0.0.1:7437/health` reports `plan-symbols-12`. To use the CPU configuration in the report, run the following in CMD.
+Run `ml\start_review_model.cmd` in the repository root. The launcher chooses CUDA when available. Close a previous version before reusing port 7437. Check that `http://127.0.0.1:7437/health` reports `plan-symbols-13`. To use the CPU configuration in the report, run the following in CMD.
 
 ```cmd
 set ENVISIONER_BACKEND=onnx
@@ -13,11 +13,11 @@ set OMP_THREAD_LIMIT=1
 ml_env2\Scripts\python.exe -B -X utf8 ml\server.py --device cpu --checkpoint ml\models\envisioner_review.pkl --port 7437
 ```
 
-The candidate adds `models/phase2/mixed_symbols.pt`, checked by `SHA256SUMS.v12`. All v11 files and their manifests stay frozen. The new detector checks whole sheets and overlapping detail views. It uses class-specific thresholds and cross-checks proposals against the existing detectors, fixtures and room masks. Some classes still require confirmation from another detector. Inspect unselected items and stair directions before export.
+The v13 release uses the frozen v12 weights, including `models/phase2/mixed_symbols.pt`. No retraining or extra download is required. It changes scan geometry, window and door screening, object grouping, fixture verification, OCR and CPU execution. Review wall connections, scale, unselected objects and stair direction before export.
 
-See the [training results, limitations and release decision](regression/PHASE2_V12.md). Keep this candidate for local evaluation until the container, live environment and data rights checks are resolved.
+See the [results and remaining release checks](regression/PHASE2_V13.md). Keep this candidate for local evaluation until the container, live environment and data rights checks are resolved.
 
-### Reproduce training
+### Reproduce v12 training or audit the v13 pipeline
 
 The v12 trainer requires the v11 catalog partitions and the existing window study SVG and scan cache. Its training, validation and audit commands use the same split checks. The audit reads the selected scratch checkpoint. The second audit runs the installed pipeline on the separate fixture scans. Training replaces scratch outputs under `ml/training/external_cache/v12` only. The ResPlan audit compares with frozen v11 editor inputs and requires the v11 holdout cache.
 
@@ -59,7 +59,7 @@ The converter checks for a shared sofa back, rejects conflicting structural and 
 
 The container limits decoded images to 16 million pixels. The 15 MB file size and 8000 px edge limits still apply. CI checks cgroup memory, including a 4000 × 4000 input. A Windows process measurement cannot certify the container or Azure budget.
 
-Run the following from the repo root with the local server on port 7437 and the prepared public30, AntPlan and v11 caches. These commands write editor projects, GLBs and per-plan results under `ml/training/external_cache/phase2/plan-symbols-12`. The paired CPU benchmark uses Git revision `739bc25` and psutil. Use `--full` instead of `--scans` for all 49 common inputs and a 16 MP probe.
+Run the following from the repo root with the local server on port 7437 and the prepared public30, AntPlan and v11 caches. The first two commands accept either version. Run them against revision `d8025c7` first if the paired `plan-symbols-12-frozen` cache is absent, then against v13. These commands write editor projects, GLBs and per-plan results under `ml/training/external_cache/phase2/plan-symbols-13`. The paired CPU benchmark uses the same revision and psutil. Use `--full` for all 51 inputs including 16 MP. Set `ENVISIONER_PROFILE_CPU=1` for per-stage CPU logs from the serial CPU server.
 
 ```cmd
 ml_env2\Scripts\python.exe ml\regression\public30\phase2.py 7437
@@ -68,7 +68,8 @@ ml_env2\Scripts\python.exe ml\regression\compare_phase2.py
 ml_env2\Scripts\python.exe ml\regression\phase2_review.py
 node ml/training/check_conversion.mjs --phase2-extra
 ml_env2\Scripts\python.exe ml\training\score_geometry.py --phase2-extra
-ml_env2\Scripts\python.exe ml\regression\paired_cpu.py --scans
+node ml/regression/validate_glbs.mjs
+ml_env2\Scripts\python.exe ml\regression\paired_cpu.py --compact
 ```
 
 See the [v11 benchmark report](regression/PHASE2_V11.md) for the previous measurements.

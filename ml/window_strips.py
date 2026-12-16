@@ -152,8 +152,6 @@ def separate_glazing(items,gray,scale):
                     and l-2/scale<=span[along+"1"]<span[along+"2"]<=r+2/scale
                     and t-1/scale<=other["centroid_orig_px"][across]<=b+1/scale):
                 contained.append(j)
-        if not contained:
-            continue
         patch=(gray if along=="x" else gray.T)[max(0,t):b,max(0,l):r]
         h,w=patch.shape
         if h<5 or w!=r-l:
@@ -164,10 +162,20 @@ def separate_glazing(items,gray,scale):
                 if run.size and min(run.mean(),w-run.mean())>5/scale]
         bounds=[0,*breaks,w]
         widths=np.diff(bounds)
+        # A complete central mullion and two equal bays as wide as another
+        # pane on the same facade do not need a second strip-model proposal.
+        paired=(len(breaks)==1 and w*scale>=55 and max(widths)<1.2*min(widths)
+                and any(o is not item and o["type"]=="window" and
+                    abs(o["centroid_orig_px"][across]-item["centroid_orig_px"][across])*scale<3 and
+                    .41*w<o["bbox_orig_px"][along+"2"]-o["bbox_orig_px"][along+"1"]<.59*w and
+                    abs(o["centroid_orig_px"][along]-item["centroid_orig_px"][along])>.7*w
+                    for o in items))
+        if not contained and not paired:
+            continue
         if not breaks and (patch<175).sum(0).astype(bool).mean()>=.85:
             # One uninterrupted pane with a sub-rectangle from a second pass.
             removed.update(contained)
-        elif (len(breaks)>=2 or (len(breaks)==1 and w*scale>=60 and
+        elif (paired or len(breaks)>=2 or (len(breaks)==1 and w*scale>=60 and
                 len({items[j]["centroid_orig_px"][along]>l+breaks[0] for j in contained})==2)
               ) and min(widths)*scale>=8 and max(widths)<1.45*min(widths):
             # Repeated ink spanning the glazing is stronger evidence than the

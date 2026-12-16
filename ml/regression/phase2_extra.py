@@ -1,4 +1,4 @@
-"""Replay 19 local Phase 2 cases plus a shaded upscale and validate every GLB."""
+"""Replay 21 local Phase 2 cases and validate every GLB."""
 import json
 import subprocess
 import sys
@@ -31,15 +31,21 @@ def cases():
         path = CACHE/"family_upscaled.png"
         im.resize(tuple(round(n*2000/max(im.size)) for n in im.size)).save(path)
         result[path.stem]=path
+    with Image.open(result["stress4000"]) as im:
+        page=Image.new("L",(4000,4000),255)
+        page.paste(im.convert("L"),((4000-im.width)//2,0))
+        path=CACHE/"square16mp.png"
+        page.save(path)
+        result[path.stem]=path
     return result
 
 
 def run(port):
     endpoint = f"http://127.0.0.1:{port}"
     version = json.load(urlopen(endpoint+"/health",timeout=10))["pipeline_version"]
-    if version!="plan-symbols-12":
+    if version not in ("plan-symbols-12","plan-symbols-13"):
         raise ValueError(version)
-    out = CACHE/"phase2"/version/"extra"
+    out = CACHE/"phase2"/(version+"-frozen" if version=="plan-symbols-12" else version)/"extra"
     out.mkdir(exist_ok=True,parents=True)
     times = {}
     for key,path in cases().items():

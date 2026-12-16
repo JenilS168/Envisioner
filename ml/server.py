@@ -56,6 +56,7 @@ from cad_furniture import paper_rgb, production_model, suggestions, supplemental
 from stair_detection import detect_stairs, verify_directions, screen_stairs
 from symbol_model import classifier
 from opening_alignment import align_openings, screen_openings, partition_doors
+from structural_lines import single_wall_tracks, balcony_returns
 from window_strips import classifier as window_classifier, refine_windows, separate_glazing
 from printed_spans import printed_spans
 from wall_alignment import straighten
@@ -90,7 +91,7 @@ NUM_HEATMAPS    = 21
 NUM_ROOMS       = 12
 NUM_ICONS       = 11
 CHECKPOINT_NAME = "model_best_val_loss_var.pkl"
-PIPELINE_VERSION = "plan-symbols-12"
+PIPELINE_VERSION = "plan-symbols-13"
 
 ROOM_CLASSES = [
     "Background", "Outdoor", "Wall", "Kitchen", "Living Room",
@@ -367,7 +368,11 @@ def run_wall_extraction(room_seg: np.ndarray, scale: float, orig_w: int, orig_h:
             kept = supported_tips(graph_segs_proc,gray,icon_seg,wall_mask)
             if scan:
                 kept=remove_scan_frame(kept,gray)
+            if max(orig_w,orig_h)>=850:
+                kept=single_wall_tracks(kept,room_seg,icon_seg,gray)
             extra=scan_repairs(kept,room_seg,icon_seg,gray) if scan else []
+            if scan:
+                extra.extend(balcony_returns(kept,room_seg,gray))
             if extra or len(kept)!=len(graph_segs_proc):
                 _,graph_segs_proc,clean = build_wall_graph([s[:4] for s in kept]+extra,
                     snap_px=2.5 if scan else .25,min_len_px=.25)
@@ -448,9 +453,23 @@ def _build_legacy_seg_list(merged_segs: list, scale: float, orig_w: int, orig_h:
                         "orientation": orientation, "length_px": length})
     return result
 
-def _read_annotations(image,gray,stairs,hints,walls):
+def class_mask(logits):
+    """Read contiguous channel planes on CPU. The first label wins ties."""
+    if logits.device.type!="cpu" or logits.dtype!=torch.float32:
+        return logits.argmax(dim=0).byte().cpu().numpy()
+    channels=logits.detach().numpy()
+    best=channels[0].copy()
+    labels=np.zeros(best.shape,np.uint8)
+    for index,plane in enumerate(channels[1:],1):
+        np.copyto(labels,index,where=plane>best)
+        np.maximum(best,plane,out=best)
+    return labels
+
+
+def _read_annotations(image,gray,stairs,hints,walls,openings=()):
     start = time.perf_counter()
-    result = read_plan_text(image,include_symbols=True,stairs=stairs,stair_hints=hints,gray=gray,walls=walls)
+    result = read_plan_text(image,include_symbols=True,stairs=stairs,stair_hints=hints,gray=gray,walls=walls,
+                            openings=openings)
     return (*result,round((time.perf_counter()-start)*1000))
 
 
@@ -519,8 +538,8 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
         rooms_logits = pred[NUM_HEATMAPS:NUM_HEATMAPS + NUM_ROOMS, :proc_h, :proc_w]
         icons_logits = pred[NUM_HEATMAPS + NUM_ROOMS:, :proc_h, :proc_w]
 
-        room_seg = rooms_logits.argmax(dim=0).byte().cpu().numpy()
-        icon_seg = icons_logits.argmax(dim=0).byte().cpu().numpy()
+        room_seg = class_mask(rooms_logits)
+        icon_seg = class_mask(icons_logits)
 
         # Junction count at thr=0.3
         junction_count = int((heatmaps.amax(dim=0) > 0.3).sum())
@@ -552,8 +571,8 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
         opening_candidates = align_openings(opening_candidates, wall_data["segments"], original_gray, scale)
         opening_candidates = refine_windows(opening_candidates, wall_data["segments"], original_gray, scale)
         opening_candidates = separate_glazing(opening_candidates,original_gray,scale)
-        if max(orig_w,orig_h)>=850 and (gray>230).mean()>.58:
-            opening_candidates=screen_openings(opening_candidates,room_seg,icon_seg,gray)
+        if not inverted and max(orig_w,orig_h)>=850 and (gray>230).mean()>.58:
+            opening_candidates=screen_openings(opening_candidates,room_seg,icon_seg,gray,scale)
             opening_candidates=partition_doors(opening_candidates,wall_data["segments"],room_seg,icon_seg,gray,scale)
     furniture,stairs,labels,dimensions = [],[],[],[]
     text_ms = 0
@@ -565,7 +584,8 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
         # One in-flight HTTP image. Overlap the two independent CPU stages
         # only after releasing the large structural logits and tile buffers.
         with ThreadPoolExecutor(max_workers=1) as text_worker:
-            task = text_worker.submit(_read_annotations,pil_image,original_gray,stairs,hints,wall_data["segments"])
+            task = text_worker.submit(_read_annotations,pil_image,original_gray,stairs,hints,wall_data["segments"],
+                                      opening_candidates)
             furniture,prepared = _objects(pil_image,original_gray,gray,scale,room_seg,icon_seg,compact)
             waited = time.perf_counter()
             try:
@@ -1105,6 +1125,9 @@ def _serve_model(server, device):
         mixed_model()
         band_predictor()
         window_classifier()
+        if device.type=="cpu" and os.environ.get("ENVISIONER_PROFILE_CPU")=="1":
+            from cpu_profile import instrument
+            instrument(globals(),log=True)
     except Exception as exc:
         import traceback
         print(f"[ML Server] ERROR loading model: {exc}", file=sys.stderr)

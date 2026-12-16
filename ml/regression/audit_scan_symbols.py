@@ -9,7 +9,8 @@ import torch
 
 ML=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ML/"training"),str(ML)]
-from train_mixed import partitions, OUT, CACHE, KINDS, scan, score
+from train_mixed import partitions, CACHE, KINDS, scan, score
+OUT=ML/"training/external_cache/v13"
 import onnx_cpu
 import server
 

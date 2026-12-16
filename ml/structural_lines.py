@@ -167,6 +167,150 @@ def scan_repairs(segments,rooms,icons,gray):
     return repairs
 
 
+def balcony_returns(segments,rooms,gray):
+    """Recover inked side rails separating an outside area from paper.
+
+    A balcony can end on the cropped page edge. Its lateral rail may be
+    slanted or too narrow to survive the semantic wall mask.
+    """
+    if np.count_nonzero(rooms==1)<900:
+        return []
+    edges=np.asarray([s[:4] for s in segments],float).reshape(-1,2,2)
+    if not len(edges):
+        return []
+    lines=cv2.HoughLinesP((gray<150).astype(np.uint8),1,np.pi/180,26,
+                           minLineLength=35,maxLineGap=3)
+    if lines is None:
+        return []
+    rails=[]
+    unpaired=[]
+    for x,y,u,v in sorted(lines.reshape(-1,4).tolist(),
+                          key=lambda s:-np.hypot(s[0]-s[2],s[1]-s[3]))[:150]:
+        a,b=np.asarray([[x,y],[u,v]],float)
+        length=np.linalg.norm(b-a)
+        if not 40<length<150:
+            continue
+        normal=np.array([y-v,u-x])/length
+        sample=np.linspace(a,b,32)[4:-4]
+        left,right=(np.rint(sample+normal*t).astype(int) for t in (-8,8))
+        if any(z.min()<0 or (z>=rooms.shape[::-1]).any() for z in (left,right)):
+            continue
+        l,r=(rooms[z[:,1],z[:,0]] for z in (left,right))
+        if max(((l==0)&(r==1)).mean(),((l==1)&(r==0)).mean())<.80:
+            continue
+        # Require an exterior junction and reject another vote along an
+        # existing side. A single leader cannot make a new detached wall.
+        all_edges=np.concatenate((edges,np.asarray(rails).reshape(-1,2,2)))
+        distances=np.linalg.norm(all_edges-[[(a+b)/2]],axis=2)
+        nearest=all_edges.reshape(-1,2)
+        delta=np.linalg.norm(nearest[:,None]-[a,b],axis=2)
+        if delta.min()>22 or distances.min()<12:
+            continue
+        i,j=np.unravel_index(delta.argmin(),delta.shape)
+        start,end=(a,b) if j==0 else (b,a)
+        start=nearest[i]
+        if abs((start-end)@normal)>6:
+            continue
+        # Anchor a single-axis rail with a printed continuation at the
+        # junction. Unsupported free-standing balcony edges stay open.
+        if min(abs(start-end))<7:
+            collinear=False
+            for p,q in edges:
+                if min(np.linalg.norm(p-start),np.linalg.norm(q-start))>2:
+                    continue
+                if abs((p-q)@normal)<3 and np.linalg.norm(p-q)>7:
+                    collinear=True
+                    break
+            if not collinear or np.count_nonzero(np.linalg.norm(nearest-start,axis=1)<2)!=1:
+                if delta.min()<=10:
+                    unpaired.append([*start,*end])
+                continue
+        mids=all_edges.mean(1)-start
+        projection=mids@(end-start)/np.sum((end-start)**2)
+        if ((abs(mids@normal)<7)&(projection>.2)&(projection<1.1)).any():
+            continue
+        rails.append([*start,*end])
+    # Two parallel returns of equal extent can jointly define an open bay.
+    for s in unpaired:
+        p,q=np.array(s).reshape(2,2)
+        for t in unpaired:
+            u,v=np.array(t).reshape(2,2)
+            if (np.linalg.norm(u-p)>35 and np.linalg.norm((q-p)-(v-u))<10 and
+                    abs((q-p)@(u-p))<.1*np.linalg.norm(q-p)*np.linalg.norm(u-p)):
+                if not any(np.linalg.norm(p-r[:2])<12 and np.linalg.norm(q-r[2:])<12 for r in rails):
+                    rails.append(s)
+                break
+    return rails
+
+
+def single_wall_tracks(segments,rooms,icons,gray=None):
+    """Collapse narrow cycles inside one continuous wall band.
+
+    The skeleton normally follows the centre. Printed lines can add a second
+    track on the outside face. Keep the continuing track and move connected
+    vertices together. Even a very narrow strip of room pixels vetoes a merge.
+    """
+    from collections import Counter
+    edges=[(tuple(s[:2]),tuple(s[2:4])) for s in segments]
+    degree=Counter(p for pair in edges for p in pair)
+    core=(rooms==2)|(icons==1)|(icons==2)
+    moves={}
+    directed=edges+[(b,a) for a,b in edges]
+    for axis in (0,1):
+        cross=1-axis
+        strips=core if axis==0 else core.T
+        tracks=[]
+        for p,q in edges:
+            if abs(p[cross]-q[cross])>2 or abs(p[axis]-q[axis])<10:
+                continue
+            if p[axis]>q[axis]:
+                p,q=q,p
+            tracks.append((p,q,round((p[cross]+q[cross])/2)))
+        for p,q,c in tracks:
+            for a,b,d in tracks:
+                if not 4<=abs(c-d)<=12 or max(abs(a[axis]-p[axis]),abs(b[axis]-q[axis]))>3:
+                    continue
+                lo,hi=sorted((c,d))
+                band=strips[lo+2:hi-1,round(p[axis])+1:round(q[axis])-1]
+                if not band.size or band.mean(1).min()<.76:
+                    continue
+                if hi-lo>.32*(q[axis]-p[axis]) and band.mean()<.95:
+                    continue
+                if gray is not None:
+                    # Don't delete the only printed face in favour of a
+                    # skeleton running through the adjacent empty floor.
+                    source=gray if axis==0 else gray.T
+                    section=source[:,round(p[axis])+1:round(q[axis])-1]
+                    if section[c].mean()<150 and section[d].mean()>180:
+                        continue
+                # Both returns must connect, or terminate in the same slab.
+                def rank(u,v,j):
+                    runs=sum(abs(w[cross]-j)<3 and abs(w[axis]-z[axis])>=8
+                             for z,w in directed
+                             if z in (u,v) and w not in (u,v))
+                    support=strips[j,round(u[axis]):round(v[axis])].mean()
+                    return runs,degree[u]+degree[v],support,-j
+                if rank(p,q,c)>=rank(a,b,d):
+                    continue
+                for src,dst in ((p,a),(q,b)):
+                    if src not in moves:
+                        moves[src]=list(dst)
+                    else:
+                        moves[src][cross]=dst[cross]
+    if not moves:
+        return segments
+    result=[]
+    seen=set()
+    for s,(p,q) in zip(segments,edges):
+        a,b=tuple(moves.get(p,p)),tuple(moves.get(q,q))
+        key=tuple(sorted((a,b)))
+        if key in seen or np.hypot(a[0]-b[0],a[1]-b[1])<3:
+            continue
+        seen.add(key)
+        result.append([*a,*b,*s[4:]])
+    return result
+
+
 def remove_scan_frame(segments,gray):
     """Black wedges at the edge of a rotated scan can become four long walls."""
     dark=[(side<30).mean()>.82 for side in (gray[:,0],gray[:,-1],gray[0],gray[-1])]
@@ -177,7 +321,18 @@ def remove_scan_frame(segments,gray):
         x,y,u,v=edge[:4]
         margins=(max(x,u)/w,1-min(x,u)/w,max(y,v)/h,1-min(y,v)/h)
         return any(flag and margin<.045 for flag,margin in zip(dark,margins))
-    return [s for s in segments if not on_frame(s)]
+    from collections import Counter
+    degree=Counter(tuple(p) for s in segments for p in (s[:2],s[2:4]))
+    def wedge(s):
+        for p in (s[:2],s[2:4]):
+            if degree[tuple(p)]>1:
+                continue
+            x,y=map(round,p)
+            if (min(x,w-1-x,y,h-1-y)<.04*min(w,h) and
+                    (gray[max(0,y-3):y+4,max(0,x-3):x+4]<30).mean()>.65):
+                return True
+        return False
+    return [s for s in segments if not on_frame(s) and not wedge(s)]
 
 
 def shaded_perimeter(gray, wall_mask):

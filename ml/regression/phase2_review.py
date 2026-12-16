@@ -1,4 +1,4 @@
-"""Build an offline comparison of 49 paired cases and a candidate-only stress case."""
+"""Build an offline comparison of 51 paired cases."""
 import json
 from pathlib import Path
 from compare_phase2 import RUNS, ROOT, VERSIONS, read
@@ -31,9 +31,6 @@ def build():
             raise FileNotFoundError(image)
         page = dict(image=Path(os.path.relpath(image,dest)).as_posix(),base=domain+"/"+key,versions=[])
         for version,label in zip(VERSIONS,["before","after"]):
-            if key=="family_upscaled" and label=="before":
-                page["versions"].append(None)
-                continue
             folder = RUNS/version/domain
             raw = read(folder/(key+".raw.json"))
             geometry = read(folder/(key+".geometry.json"))

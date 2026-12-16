@@ -139,9 +139,128 @@ def proposals(gray, peaks, known, labels, icons, scale):
         if (ink.mean(1)>.78).mean()>.06:
             continue
         add("wardrobe",(x,y,w,h),"clothes_rail")
+    # A blank tall rectangle alone is not enough evidence for a tub. Look
+    # for a bathroom label and an adjacent basin on the same wet wall.
+    for x,y,w,h,fill in rects:
+        if not (fill>.9 and .09*size<max(w,h)<.22*size and 1.75<max(w,h)/min(w,h)<2.4):
+            continue
+        if not any(p["name"] in ("Bath","Bathroom") and abs(p["cx"]*factor-x)<1.2*w
+                   and abs(p["cy"]*factor-y)<1.2*h for p in labels):
+            continue
+        for p in known:
+            if p["type"]!="sink":
+                continue
+            a,b,c,d=[p[k]*factor for k in ("cx","cy","width","height")]
+            if w>h:
+                a,b,c,d=b,a,d,c
+            u,v,s,t=(y,x,h,w) if w>h else (x,y,w,h)
+            if (.75*s<c<1.65*s and .48*(s+c)<abs(a-u)<.74*(s+c)
+                    and abs(abs(b-v)-(t-d)/2)<.12*t):
+                add("bathtub",(x,y,w,h),"basin_and_bath_frame")
+                break
     items=[item for item in output if not any(overlaps(item,o) for o in known)]
     items.extend(kitchen_frames(rects,labels,known+items,factor))
+    items.extend(modular_seating(rects,labels,known+items,factor,size))
+    items.extend(shaded_islands(view,rects,known+items,factor))
     return items
+
+
+def shaded_islands(view,rects,known,factor):
+    """A pale island with an inset sink and a contrasting floor on both sides."""
+    size=max(view.shape)
+    for x,y,w,h,fill in rects:
+        if not (.86<fill and .025*size<min(w,h)<.075*size and 2.1<max(w,h)/min(w,h)<3.5):
+            continue
+        image=view.T if w>h else view
+        if w>h:
+            x0,y0,b,d=y,x,h,w
+        else:
+            x0,y0,b,d=x,y,w,h
+        patch=image[max(0,round(y0-d/2)):round(y0+d/2),max(0,round(x0-b)):round(x0+b)]
+        if patch.shape[1]<1.9*b or len(patch)<.95*d:
+            continue
+        patch=cv2.resize(patch,(80,100))
+        if not all(125<np.median(zone)<230 for zone in (patch[:,:15],patch[:,-15:])):
+            continue
+        core=patch[6:-6,23:57]
+        if (core>245).mean()<.74:
+            continue
+        # A small framed basin is inset into the long side. Exclude plain
+        # counters, title blocks and repeated marks such as stair treads.
+        holes=cv2.findContours((core>227).astype(np.uint8),cv2.RETR_LIST,cv2.CHAIN_APPROX_SIMPLE)[0]
+        boxes=[cv2.boundingRect(c) for c in holes]
+        if not any(9<=a<=24 and 10<=b<=25 and 4<j<69 for _,j,a,b in boxes):
+            continue
+        item=dict(type="kitchen_island",cx=x/factor,cy=y/factor,width=w/factor,height=h/factor,
+                  rotation=90 if h>w else 0,evidence="inset_basin",needs_review=True)
+        if not any(overlaps(item,p) for p in known):
+            yield item
+
+
+def modular_seating(rects,labels,known,factor,size):
+    """Join adjoining sofa sections, with a media wall and room as context."""
+    results=[]
+    living=[p for p in labels if p["name"]=="Living Room"]
+    consoles=[p for p in known if p["type"]=="tv_console"]
+    if not living or not consoles:
+        return results
+    for x,y,w,h,fill in rects:
+        if not (.48<fill<.82 and .12*size<min(w,h)<=max(w,h)<.29*size):
+            continue
+        if not any(abs(p["cx"]*factor-x)<.6*w and abs(p["cy"]*factor-y)<.85*h for p in living):
+            continue
+        tv=min(consoles,key=lambda p:np.hypot(p["cx"]*factor-x,p["cy"]*factor-y))
+        dx,dy=tv["cx"]*factor-x,tv["cy"]*factor-y
+        if not (.65<max(abs(dx)/w,abs(dy)/h)<1.6 and min(abs(dx)/w,abs(dy)/h)<.4):
+            continue
+        # Project the cluster onto the axis facing the television. The
+        # repeated rows must fill a shared outline without gaps.
+        vertical=abs(dy)>abs(dx)
+        rows={}
+        for a,b,c,d,r in rects:
+            if r<.88 or abs(a-x)+c/2>w/2+2 or abs(b-y)+d/2>h/2+2:
+                continue
+            if vertical:
+                a,b,c,d=b,a,d,c
+            rows.setdefault((round(b),round(d)),[]).append((a-c/2,a+c/2))
+        bands=[]
+        for (cy,depth),cells in rows.items():
+            cells.sort()
+            if not 1<=len(cells)<=4 or any(abs(a[1]-b[0])>2 for a,b in zip(cells,cells[1:])):
+                continue
+            bands.append([cells[0][0],cy-depth/2,cells[-1][1],cy+depth/2,len(cells)])
+        bands.sort(key=lambda b:b[1])
+        if len(bands)!=4 or sum(b[-1] for b in bands)<7:
+            continue
+        if any(abs(a[3]-b[1])>2 for a,b in zip(bands,bands[1:])):
+            continue
+        # Two rows form one continuous cushion group. A narrower back
+        # strip on the end section is part of that sofa, not a second table.
+        if bands[0][-1]==1:
+            bands.reverse()
+        a,b,c,e=bands
+        if (max(abs(a[j]-b[j]) for j in (0,2))>2 or abs((b[3]-b[1])-(a[3]-a[1]))>2
+                or min(a[-1],b[-1],c[-1])<2 or e[-1]!=1 or e[3]-e[1]>.6*(c[3]-c[1])):
+            continue
+        for first,last in ((a,b),(c,e)):
+            l,t=min(first[0],last[0]),min(first[1],last[1])
+            r,u=max(first[2],last[2]),max(first[3],last[3])
+            if vertical:
+                l,t,r,u=t,l,u,r
+            item=dict(type="sofa",cx=(l+r)/(2*factor),cy=(t+u)/(2*factor),
+                      width=(r-l)/factor,height=(u-t)/factor,needs_review=True,
+                      evidence="modular_seating",rotation=round(np.degrees(np.arctan2(-dx,dy))/90)*90%360)
+            blockers=[p for p in known+results if overlaps(p,item)]
+            if any(p["type"]!="table" or not p.get("needs_review") for p in blockers):
+                continue
+            if blockers:
+                # Keep the same record in the caller's list, discarding
+                # the weak table score that does not apply to this class.
+                blockers[0].pop("score",None)
+                blockers[0].update(item)
+            else:
+                results.append(item)
+    return results
 
 
 def kitchen_frames(rects,labels,known,factor):

@@ -144,12 +144,19 @@ def spiral_flights(gray):
         if len(peaks)<8 or len(peaks)>26:
             continue
         spacing = np.diff(np.r_[peaks,peaks[0]+360])
-        if np.max(spacing)>2.2*np.median(spacing) or np.std(spacing)>.29*np.mean(spacing):
+        # A partial turn has one blank sector. Require the remaining spokes
+        # to span at least half a circle at a stable tread pitch.
+        arc=spacing.max()>2.2*np.median(spacing)
+        pitch=np.delete(spacing,spacing.argmax()) if arc else spacing
+        if (arc and (spacing.max()>180 or len(peaks)<10 or np.std(pitch)>.16*np.mean(pitch))
+                or np.std(pitch)>.29*np.mean(pitch)):
             continue
         if any(np.hypot(cx-s["cx"],cy-s["cy"])<r*.3 for s in hits):
             continue
-        hits.append(dict(type="spiral",cx=cx,cy=cy,width=r/.9,run=2*r,rotation=int(peaks[0]),
-                         stepCount=len(peaks),needs_review=True,evidence="radial_treads",
+        start=int(peaks[(spacing.argmax()+1)%len(peaks)]) if arc else int(peaks[0])
+        hits.append(dict(type="spiral",cx=cx,cy=cy,width=r/.9,run=2*r,rotation=start,
+                         stepCount=len(peaks),needs_review=True,direction_verified=False,
+                         evidence="partial_radial_treads" if arc else "radial_treads",
                          sourceBox=dict(x=x,y=y,width=w,height=h)))
     return hits
 
@@ -276,6 +283,23 @@ def faint_pointer(view,x,y,width,run):
     return votes.pop() if len(votes)==1 else None
 
 
+def shaded_pointer(patch,width,run):
+    """Confirm a light leader twice after flattening uneven paper/floor fill."""
+    if min(patch.shape)<20 or width<18 or run<32:
+        return None
+    # Keep the vote within the actual flight, away from fixtures and labels.
+    x=patch.shape[1]//2
+    view=patch[:,max(0,x-round(.48*width)):x+round(.48*width)]
+    low,high=np.percentile(view,(5,90))
+    if not 14<=high-low<=95:
+        return None
+    votes=[]
+    for cutoff in (.75,1.1):
+        contrast=np.clip((high-view.astype(float))*200/((high-low)*cutoff),0,255)
+        votes.append(arrow_sign((255-contrast).astype(np.uint8),width,run))
+    return votes[0] if votes[0]==votes[1] else None
+
+
 def screen_stairs(stairs,rooms,icons,scale,hints):
     """Check unverified tread patterns against semantic and landing evidence."""
     kept=[]
@@ -325,7 +349,8 @@ def verify_directions(gray, stairs, hints):
         elif previous=="unchecked":
             arrow = None
         else:
-            arrow = arrow_sign(patch,width,run) or faint_pointer(view,x,y,width,run)
+            arrow = (arrow_sign(patch,width,run) or faint_pointer(view,x,y,width,run)
+                     or shaded_pointer(patch,width,run))
         item["direction_evidence"] = "unchecked"
         labels = set()
         inline = set()

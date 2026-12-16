@@ -10,7 +10,7 @@ from scipy.optimize import linear_sum_assignment
 
 ROOT = Path(__file__).resolve().parents[1]/"training/external_cache"
 RUNS = ROOT/"phase2"
-VERSIONS = ["plan-symbols-11","plan-symbols-12"]
+VERSIONS = ["plan-symbols-12-frozen","plan-symbols-13"]
 
 
 def read(file):
@@ -34,7 +34,7 @@ def reference_boxes():
     return rows,w,h
 
 
-def ant_score(raw):
+def ant_score(raw,auto=False):
     boxes,w,h = reference_boxes()
     assert (w,h)==(raw["input"]["original_width"],raw["input"]["original_height"])
     def iou(a,b):
@@ -46,7 +46,7 @@ def ant_score(raw):
             end = min(o[center]+o[length]/2 for o in (a,b))
             shared *= max(0,end-start)
         return shared/(a["width"]*a["height"]+b["width"]*b["height"]-shared)
-    found = raw["furniture_candidates"]
+    found = [p for p in raw["furniture_candidates"] if not auto or not p.get("needs_review",False)]
     matrix = np.array([[iou(a,b) for b in found] for a in boxes])
     rows,cols = linear_sum_assignment(np.where(matrix>=.5,1-matrix,1e6))
     hits = [boxes[i]["type"] for i,j in zip(rows,cols) if matrix[i,j]>=.5]
@@ -74,6 +74,7 @@ def summarize(version):
             assert not any("text unavailable" in w for w in raw["warnings"])
             dims = raw["scale_suggestions"]
             pages[key] = dict(domain=domain,seconds=round(time,3),tiles=raw["input"].get("detail_tiles",0),
+                wall_source=raw["input"]["wall_source"],timings=raw["timings"],
                 walls=len(raw["segments_original_px"]),dangling=raw["counts"]["graph_true_dangling"],
                 doors=sum(o["type"]=="door" for o in raw["opening_candidates"]),
                 windows=sum(o["type"]=="window" for o in raw["opening_candidates"]),
@@ -85,13 +86,19 @@ def summarize(version):
                 stair_types=dict(Counter(p.get("type","straight") for p in raw["stair_candidates"])))
             if key=="ant211":
                 pages[key]["boxes"] = ant_score(raw)
-    assert len(pages)==(50 if version==VERSIONS[-1] else 49)
+                pages[key]["auto_boxes"] = ant_score(raw,auto=True)
+    assert len(pages)==51
     for metric in ("furniture","stairs","vertical","tiles"):
         stats["raw_"+metric] = sum(p[metric] for p in pages.values() if p["domain"]=="public30")
     for name,prefix in [("cubi","cc5k"),("resplan","resplan")]:
         sub = [r["candidate"] for r in results["plans"] if r["plan"].startswith(prefix)]
         stats[name] = {metric:np.sum([page[metric] for page in sub],axis=0).tolist()
                        for metric in ("rooms","doors","windows","dangling")}
+        for metric in ("wall_precision","wall_recall"):
+            hit,total=np.sum([page[metric] for page in sub],axis=0)
+            stats[name][metric]=round(float(100*hit/total),4)
+        stats[name]["passes"]=sum(all(len(set(s[k]))==1 for k in ("rooms","doors","windows"))
+            and all(s[k][0]>=.95*s[k][1] for k in ("wall_precision","wall_recall")) for s in sub)
     return dict(stats=stats,pages=pages)
 
 
@@ -102,6 +109,26 @@ def report():
                for row,old in zip(rows,read(RUNS/VERSIONS[0]/"public30/results.json")["plans"]))
     result = dict(before=before,after=after,geometry=rows)
     (RUNS/VERSIONS[1]/"comparison.json").write_text(json.dumps(result,indent=2))
+    # Independent from the speed target. A faster run may still fail parity.
+    assert len(rows)==30 and set(before["pages"])==set(after["pages"])
+    assert after["stats"]["raw_stairs"]==0
+    assert sum(k.startswith("resplan") and p["wall_source"]=="plan_bands"
+               for k,p in after["pages"].items())==12
+    for row in rows:
+        if row["plan"].startswith("resplan"):
+            assert row["candidate"]==row["baseline"],row["plan"]
+    cubi=after["stats"]["cubi"]
+    baseline=before["stats"]["cubi"]
+    assert cubi["wall_precision"]>=baseline["wall_precision"]
+    assert cubi["wall_recall"]>=baseline["wall_recall"]
+    for metric in ("rooms","windows","doors"):
+        assert cubi[metric][0]>=baseline[metric][0]
+    assert after["pages"]["ant211"]["boxes"]["matched"]>=before["pages"]["ant211"]["boxes"]["matched"]
+    for key in ("color","stress1500","stress3500","stress4000","square16mp"):
+        raw=read(RUNS/VERSIONS[1]/"extra"/(key+".raw.json"))
+        assert sorted(r["name"] for r in raw["room_labels"])==["Bedroom","Bedroom","Hall"],key
+        assert any(s["refLine"]["x1"]==s["refLine"]["x2"] and abs(s["refLengthMeters"]-12.8016)<.01
+                   for s in raw["scale_suggestions"]),key
     for data in (before,after):
         print(data["stats"],data["pages"]["ant211"])
     return result
