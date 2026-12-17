@@ -20,9 +20,12 @@ import {
   Link2,
   Loader2,
   LogIn,
+  MoreHorizontal,
   Redo2,
   ScanLine,
   Share2,
+  Smartphone,
+  Sun,
   Trash2,
   Undo2,
   Upload,
@@ -175,6 +178,7 @@ export default function Header({
   onSaveProject,
   onLoadProject,
   onExportGlb,
+  onExportUsdz,
   onExportBlueprintSvg,
   onExportBlueprintPng,
   onExport3dSnapshot,
@@ -206,21 +210,29 @@ export default function Header({
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showHomeConfirm, setShowHomeConfirm] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const displayName = projectName || 'Untitled Project';
   const [nameValue, setNameValue] = useState(displayName);
   const nameInputRef = useRef(null);
   const exportMenuRef = useRef(null);
+  const moreMenuRef = useRef(null);
 
   useEffect(() => {
-    if (!exportMenuOpen) return undefined;
+    if (!exportMenuOpen && !moreMenuOpen) return undefined;
     const onPointerDown = (e) => {
-      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target)) {
+      if (exportMenuOpen && exportMenuRef.current && !exportMenuRef.current.contains(e.target)) {
         setExportMenuOpen(false);
+      }
+      if (moreMenuOpen && moreMenuRef.current && !moreMenuRef.current.contains(e.target)) {
+        setMoreMenuOpen(false);
       }
     };
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') setExportMenuOpen(false);
+      if (e.key === 'Escape') {
+        setExportMenuOpen(false);
+        setMoreMenuOpen(false);
+      }
     };
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
@@ -228,7 +240,7 @@ export default function Header({
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [exportMenuOpen]);
+  }, [exportMenuOpen, moreMenuOpen]);
 
   function startEditingName() {
     setNameValue(displayName);
@@ -363,9 +375,9 @@ export default function Header({
           <div className="hdr-centre">
             <div className="vp-preset-bar" role="tablist" aria-label="Viewport Layout">
               {[
-                { id: '2d', label: '2D Plan', title: '2D Drafting View Only' },
-                { id: 'split', label: 'Split', title: 'Split View (2D + 3D)' },
-                { id: '3d', label: '3D View', title: '3D Spatial View Only' },
+                { id: '2d', label: '2D Plan', shortLabel: '2D', title: '2D Drafting View Only' },
+                { id: 'split', label: 'Split', shortLabel: 'Split', title: 'Split View (2D + 3D)' },
+                { id: '3d', label: '3D View', shortLabel: '3D', title: '3D Spatial View Only' },
               ].map((item) => {
                 const active = viewportMode === item.id;
                 return (
@@ -378,7 +390,8 @@ export default function Header({
                     onClick={() => onSelectViewportPreset(item.id)}
                     title={item.title}
                   >
-                    {item.label}
+                    <span className="vp-label-full">{item.label}</span>
+                    <span className="vp-label-short">{item.shortLabel}</span>
                   </button>
                 );
               })}
@@ -398,13 +411,13 @@ export default function Header({
                 aria-label="AI Floor Plan Converter"
               >
                 <ScanLine size={13} aria-hidden="true" />
-                <span>AI Import</span>
+                <span className="hdr-ai-label">AI Import</span>
               </button>
-              <div className="hdr-sep" />
+              <div className="hdr-sep hdr-desktop-only" />
             </>
           )}
 
-          <div className="hdr-action-group">
+          <div className="hdr-action-group hdr-desktop-only">
             <button
               type="button"
               className="btn btn-secondary btn-sm"
@@ -425,17 +438,19 @@ export default function Header({
             </button>
           </div>
 
-          <div className="hdr-sep" />
+          <div className="hdr-sep hdr-desktop-only" />
 
           <div className="hdr-action-group">
-            {onToggleTheme && <ThemeToggle theme={theme} onToggle={onToggleTheme} compact />}
+            <div className="hdr-desktop-only">
+              {onToggleTheme && <ThemeToggle theme={theme} onToggle={onToggleTheme} compact />}
+            </div>
             {isSharedView ? (
               <>
                 <span className="hdr-shared-pill" title="Read-only client share preview">VIEW ONLY</span>
                 {onForkSharedProject && (
                   <button
                     type="button"
-                    className="btn btn-accent-soft btn-sm"
+                    className="btn btn-accent-soft btn-sm hdr-desktop-only"
                     onClick={onForkSharedProject}
                     title="Copy this shared design into your editable workspace"
                   >
@@ -445,7 +460,7 @@ export default function Header({
                 )}
               </>
             ) : (
-              <>
+              <div className="hdr-action-group hdr-desktop-only">
                 {onShareCurrentProject && (
                   <button
                     type="button"
@@ -471,12 +486,12 @@ export default function Header({
                     )}
                   </button>
                 )}
-              </>
+              </div>
             )}
             {onOpenSchedule && (
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
+                className="btn btn-secondary btn-sm hdr-desktop-only"
                 onClick={onOpenSchedule}
                 title="Room Area & Material Quantity Schedule"
               >
@@ -487,7 +502,7 @@ export default function Header({
             {onToggleGuide && hasTemplateGuide && (
               <button
                 type="button"
-                className={`btn btn-sm ${guideActive ? 'btn-accent-soft' : 'btn-secondary'}`}
+                className={`btn btn-sm hdr-desktop-only ${guideActive ? 'btn-accent-soft' : 'btn-secondary'}`}
                 onClick={onToggleGuide}
                 title={guideActive ? 'Close Blueprint Guide' : 'Open Blueprint Guide'}
                 aria-pressed={guideActive}
@@ -498,7 +513,7 @@ export default function Header({
             )}
             <button
               type="button"
-              className="btn btn-icon btn-xs hdr-clear-btn"
+              className="btn btn-icon btn-xs hdr-clear-btn hdr-desktop-only"
               onClick={onClear}
               title="Clear entire design"
               aria-label="Clear entire design"
@@ -507,13 +522,147 @@ export default function Header({
             </button>
             <button
               type="button"
-              className="btn btn-icon btn-xs"
+              className="btn btn-icon btn-xs hdr-desktop-only"
               onClick={() => setShowShortcuts(true)}
               title="Keyboard shortcuts"
               aria-label="Keyboard shortcuts"
             >
               <HelpCircle size={14} />
             </button>
+
+            {/* Mobile Overflow Actions Menu */}
+            <div className="hdr-more-wrap hdr-mobile-only" ref={moreMenuRef}>
+              <button
+                type="button"
+                className="btn btn-icon btn-xs"
+                onClick={() => setMoreMenuOpen((prev) => !prev)}
+                aria-expanded={moreMenuOpen}
+                aria-haspopup="menu"
+                aria-label="More Studio Actions"
+                title="More actions"
+              >
+                <MoreHorizontal size={15} />
+              </button>
+
+              {moreMenuOpen && (
+                <div className="hdr-export-menu hdr-more-menu" role="menu" aria-label="Studio actions">
+                  {onOpenProjects && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="hdr-export-item"
+                      onClick={() => { setMoreMenuOpen(false); onOpenProjects(); }}
+                    >
+                      <FolderOpen size={14} className="hdr-export-item-icon" aria-hidden="true" />
+                      <div className="hdr-export-item-text">
+                        <span>Saved Projects {savedProjectsCount > 0 ? `(${savedProjectsCount})` : ''}</span>
+                        <small>Cloud &amp; browser project library</small>
+                      </div>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="hdr-export-item"
+                    onClick={() => { setMoreMenuOpen(false); onLoadProject?.(); }}
+                  >
+                    <Upload size={14} className="hdr-export-item-icon" aria-hidden="true" />
+                    <div className="hdr-export-item-text">
+                      <span>Open File (.JSON)</span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="hdr-export-item"
+                    onClick={() => { setMoreMenuOpen(false); onSaveProject?.(); }}
+                  >
+                    <Download size={14} className="hdr-export-item-icon" aria-hidden="true" />
+                    <div className="hdr-export-item-text">
+                      <span>Save Backup (.JSON)</span>
+                    </div>
+                  </button>
+                  {onOpenSchedule && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="hdr-export-item"
+                      onClick={() => { setMoreMenuOpen(false); onOpenSchedule(); }}
+                    >
+                      <ClipboardList size={14} className="hdr-export-item-icon" aria-hidden="true" />
+                      <div className="hdr-export-item-text">
+                        <span>Area &amp; Cost Schedule</span>
+                      </div>
+                    </button>
+                  )}
+                  {!isSharedView && onShareCurrentProject && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="hdr-export-item"
+                      onClick={() => { setMoreMenuOpen(false); onShareCurrentProject(); }}
+                    >
+                      <Share2 size={14} className="hdr-export-item-icon" aria-hidden="true" />
+                      <div className="hdr-export-item-text">
+                        <span>Share Client Link</span>
+                      </div>
+                    </button>
+                  )}
+                  {isSharedView && onForkSharedProject && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="hdr-export-item"
+                      onClick={() => { setMoreMenuOpen(false); onForkSharedProject(); }}
+                    >
+                      <Copy size={14} className="hdr-export-item-icon" aria-hidden="true" />
+                      <div className="hdr-export-item-text">
+                        <span>Make Editable Copy</span>
+                      </div>
+                    </button>
+                  )}
+                  {onToggleGuide && hasTemplateGuide && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="hdr-export-item"
+                      onClick={() => { setMoreMenuOpen(false); onToggleGuide(); }}
+                    >
+                      <BookOpen size={14} className="hdr-export-item-icon" aria-hidden="true" />
+                      <div className="hdr-export-item-text">
+                        <span>{guideActive ? 'Hide Guide' : 'Blueprint Guide'}</span>
+                      </div>
+                    </button>
+                  )}
+                  {onToggleTheme && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="hdr-export-item"
+                      onClick={() => { setMoreMenuOpen(false); onToggleTheme(); }}
+                    >
+                      <Sun size={14} className="hdr-export-item-icon" aria-hidden="true" />
+                      <div className="hdr-export-item-text">
+                        <span>Switch to {theme === 'light' ? 'Dark' : 'Light'} Theme</span>
+                      </div>
+                    </button>
+                  )}
+                  <div className="hdr-export-sep" aria-hidden="true" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="hdr-export-item"
+                    onClick={() => { setMoreMenuOpen(false); onClear?.(); }}
+                  >
+                    <Trash2 size={14} style={{ color: 'var(--danger-ink)' }} aria-hidden="true" />
+                    <div className="hdr-export-item-text">
+                      <span style={{ color: 'var(--danger-ink)' }}>Clear Design</span>
+                    </div>
+                  </button>
+                </div>
+              )}
+            </div>
+
             {onOpenAuth && (
               userProfile ? (
                 <button
@@ -571,6 +720,21 @@ export default function Header({
                     <small>Multi-floor GLTF 2.0 binary scene</small>
                   </div>
                 </button>
+
+                {onExportUsdz && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="hdr-export-item"
+                    onClick={() => { setExportMenuOpen(false); onExportUsdz({ quickLook: false }); }}
+                  >
+                    <Smartphone size={14} className="hdr-export-item-icon" aria-hidden="true" />
+                    <div className="hdr-export-item-text">
+                      <span>Apple AR Scene (.USDZ)</span>
+                      <small>True-scale iOS AR Quick Look package</small>
+                    </div>
+                  </button>
+                )}
 
                 {onExportBlueprintSvg && (
                   <button

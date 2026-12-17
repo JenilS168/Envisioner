@@ -194,6 +194,7 @@ export default function Sidebar({
   onSelectFurnitureType,
   onSelectStairType,
   onToggleDoor,
+  onToggleWindow,
   onFlipDoorHinge,
   onFlipDoorSwing,
 
@@ -254,6 +255,7 @@ export default function Sidebar({
   // Misc
   onToggleSnapRotation,
   isOpen = true,
+  hideMobileFab = false,
   onToggleOpen,
 }) {
   const [activeTab, setActiveTab] = useState('roof');
@@ -332,7 +334,26 @@ export default function Sidebar({
   }
 
   return (
-    <aside className={`sidebar ${isOpen ? 'sidebar-open' : 'sidebar-collapsed'}`} aria-label="Property Inspector">
+    <>
+      {isOpen && (
+        <div
+          className="sidebar-mobile-backdrop"
+          onClick={onToggleOpen}
+          aria-hidden="true"
+        />
+      )}
+      {!isOpen && !hideMobileFab && (
+        <button
+          type="button"
+          className="sidebar-mobile-fab"
+          onClick={onToggleOpen}
+          aria-label="Open Inspector & Library"
+        >
+          <Sliders size={14} aria-hidden="true" />
+          <span>{selectedId ? 'Edit Item' : 'Library'}</span>
+        </button>
+      )}
+      <aside className={`sidebar ${isOpen ? 'sidebar-open' : 'sidebar-collapsed'}`} aria-label="Property Inspector">
       {/* Docked Sidebar Header */}
       <div className="sidebar-top-bar">
         {isOpen && (
@@ -652,6 +673,18 @@ export default function Sidebar({
                             )}
                           </div>
                         )}
+                      </div>
+                    )}
+
+                    {selectedWindow && onToggleWindow && (
+                      <div className="door-actions-stack">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-xs apply-all-btn"
+                          onClick={() => onToggleWindow(selectedWindow.id)}
+                        >
+                          {selectedWindow.isOpen ? 'Close Window' : 'Open / Tilt Window'}
+                        </button>
                       </div>
                     )}
                   </div>
@@ -1467,6 +1500,7 @@ export default function Sidebar({
           )}
         </div>
       )}
-    </aside>
+      </aside>
+    </>
   );
 }

@@ -1,13 +1,33 @@
 import React, { useState, useMemo, useRef, useCallback, useEffect } from 'react';
 import { Canvas, useThree, useFrame } from '@react-three/fiber';
 import { OrbitControls, Grid } from '@react-three/drei';
-import { ArrowDownToLine, Camera, Eye, Footprints, Grid3x3, RotateCcw, Scan, Sun, X } from 'lucide-react';
+import { ArrowDownToLine, Camera, Compass, Eye, Footprints, Glasses, Grid3x3, RotateCcw, Scan, Scissors, Sun, X } from 'lucide-react';
 import * as THREE from 'three';
 import { FURNITURE_CATALOG, furnitureFootprint, checkFurnitureOverlap, checkFurnitureWallOverlap } from '../utils/furniture';
 import { floorRoomLoops, computePolygonOverhang, computeSupportFraction, pointInPolygon } from '../utils/geometry';
 import { STAIR_CATALOG, getStairPolygons, getStairOutline, getSpiralRadius } from '../utils/stairs';
 import { getDoorStyleId, getWindowStyleId } from '../utils/openings';
 import { DEFAULT_SUN_CONFIG, SUN_PRESETS, computeSunLighting, formatSolarTime } from '../utils/lighting';
+import {
+  buildAllFloorRoomTargets,
+  buildRoomCameraTargets,
+  checkXrSupport,
+  computeBuildingBounds,
+  computeWalkMotion,
+  createDoubleTapDetector,
+  detectStaticXrHints,
+} from '../utils/xrStudio';
+import { buildWalkCollider, resolveWalkStep } from '../utils/walkPhysics';
+import { PhoneVrRig, SectionClippingSync, WebXrManager, pickWalkGoalFromPointer } from './SceneXrRig';
+import {
+  ArSessionOverlay,
+  PhoneVrOverlay,
+  RoomPresetsPopover,
+  SectionCutPopover,
+  TouchWalkOverlay,
+  WalkRoomBar,
+  XrStudioPopover,
+} from './StudioXrControls';
 
 
 // ---------------------------------------------------------------------------
@@ -354,7 +374,7 @@ function Door3D({ door, wallStart, wallAngle, wallUx, wallUz, wallLength, wallTh
 // Window3D — frame + style-aware semi-transparent glass panes
 // ---------------------------------------------------------------------------
 function Window3D({ win, wallStart, wallAngle, wallUx, wallUz, wallLength, wallThickness, isSelected, onClick, frameColor, glassColor }) {
-  const { position: tPos, width: winW, height: winH, sillHeight } = win;
+  const { position: tPos, width: winW, height: winH, sillHeight, isOpen = false } = win;
   const style = getWindowStyleId(win);
   const centreMetre = tPos * wallLength;
   const worldX = wallStart.x + wallUx * centreMetre;
@@ -375,6 +395,7 @@ function Window3D({ win, wallStart, wallAngle, wallUx, wallUz, wallLength, wallT
       const frontW = winW * 0.56;
       const wingLen = Math.hypot((winW - frontW) / 2, bayD);
       const wingAngle = Math.atan2(bayD, (winW - frontW) / 2);
+      const frontSwing = isOpen ? -(55 * Math.PI) / 180 : 0;
       return (
         <>
           <mesh position={[0, frameThick / 2, bayD / 2]}>
@@ -385,10 +406,12 @@ function Window3D({ win, wallStart, wallAngle, wallUx, wallUz, wallLength, wallT
             <boxGeometry args={[winW, frameThick, bayD + frameDepth * 0.5]} />
             <meshStandardMaterial color={frameCol} roughness={0.4} />
           </mesh>
-          <mesh position={[0, winH / 2, bayD]}>
-            <boxGeometry args={[frontW, glassH, glassDepth]} />
-            <meshStandardMaterial color={glassCol} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
-          </mesh>
+          <group position={[-frontW / 2, winH / 2, bayD]} rotation={[0, frontSwing, 0]}>
+            <mesh position={[frontW / 2, 0, 0]}>
+              <boxGeometry args={[frontW, glassH, glassDepth]} />
+              <meshStandardMaterial color={glassCol} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
+            </mesh>
+          </group>
           <mesh position={[-frontW / 2, winH / 2, bayD]}>
             <boxGeometry args={[frameThick, winH, frameThick]} /><meshStandardMaterial color={frameCol} roughness={0.4} />
           </mesh>
@@ -409,6 +432,7 @@ function Window3D({ win, wallStart, wallAngle, wallUx, wallUz, wallLength, wallT
 
     if (style === 'sliding') {
       const paneW = glassW * 0.53;
+      const slideOffset = isOpen ? glassW * 0.42 : 0;
       return (
         <>
           <mesh position={[0, winH / 2, 0]}>
@@ -419,7 +443,7 @@ function Window3D({ win, wallStart, wallAngle, wallUx, wallUz, wallLength, wallT
             <boxGeometry args={[paneW, glassH, glassDepth]} />
             <meshStandardMaterial color={glassCol} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
           </mesh>
-          <mesh position={[glassW * 0.24, winH / 2, 0.015]}>
+          <mesh position={[glassW * 0.24 - slideOffset, winH / 2, 0.015]}>
             <boxGeometry args={[paneW, glassH, glassDepth]} />
             <meshStandardMaterial color={glassCol} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
           </mesh>
@@ -428,66 +452,81 @@ function Window3D({ win, wallStart, wallAngle, wallUx, wallUz, wallLength, wallT
     }
 
     if (style === 'picture') {
+      const hopperAngle = isOpen ? (24 * Math.PI) / 180 : 0;
       return (
-        <mesh position={[0, winH / 2, 0]}>
-          <boxGeometry args={[glassW, glassH, glassDepth]} />
-          <meshStandardMaterial color={glassCol} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
-        </mesh>
+        <group position={[0, frameThick, 0]} rotation={[hopperAngle, 0, 0]}>
+          <mesh position={[0, glassH / 2, 0]}>
+            <boxGeometry args={[glassW, glassH, glassDepth]} />
+            <meshStandardMaterial color={glassCol} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
+          </mesh>
+        </group>
       );
     }
 
     if (style === 'clerestory') {
+      const awningTilt = isOpen ? -(42 * Math.PI) / 180 : 0;
       return (
-        <>
-          <mesh position={[-glassW / 6, winH / 2, 0]}>
+        <group position={[0, winH - frameThick, 0]} rotation={[awningTilt, 0, 0]}>
+          <mesh position={[-glassW / 6, -glassH / 2, 0]}>
             <boxGeometry args={[frameThick * 0.7, glassH, frameDepth * 0.75]} /><meshStandardMaterial color={frameCol} roughness={0.4} />
           </mesh>
-          <mesh position={[glassW / 6, winH / 2, 0]}>
+          <mesh position={[glassW / 6, -glassH / 2, 0]}>
             <boxGeometry args={[frameThick * 0.7, glassH, frameDepth * 0.75]} /><meshStandardMaterial color={frameCol} roughness={0.4} />
           </mesh>
-          <mesh position={[0, winH / 2, 0]}>
+          <mesh position={[0, -glassH / 2, 0]}>
             <boxGeometry args={[glassW, glassH, glassDepth]} />
             <meshStandardMaterial color={glassCol} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
           </mesh>
-        </>
+        </group>
       );
     }
 
     if (style === 'arched') {
+      const sashSwing = isOpen ? -(60 * Math.PI) / 180 : 0;
       return (
         <>
-          <mesh position={[0, winH * 0.66, 0]}>
-            <boxGeometry args={[glassW, frameThick * 0.8, frameDepth * 0.85]} /><meshStandardMaterial color={frameCol} roughness={0.4} />
-          </mesh>
-          <mesh position={[0, winH / 2, 0]}>
-            <boxGeometry args={[frameThick * 0.7, glassH, frameDepth * 0.8]} /><meshStandardMaterial color={frameCol} roughness={0.4} />
-          </mesh>
           <mesh position={[0, winH - winW * 0.12, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[1, 1, 0.35]}>
             <cylinderGeometry args={[winW / 2, winW / 2, frameDepth * 0.65, 16]} />
             <meshStandardMaterial color={frameCol} roughness={0.4} />
           </mesh>
-          <mesh position={[0, winH / 2, 0]}>
-            <boxGeometry args={[glassW, glassH, glassDepth]} />
-            <meshStandardMaterial color={glassCol} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
-          </mesh>
+          <group position={[-glassW / 2, winH / 2, 0]} rotation={[0, sashSwing, 0]}>
+            <mesh position={[glassW / 2, winH * 0.16, 0]}>
+              <boxGeometry args={[glassW, frameThick * 0.8, frameDepth * 0.85]} /><meshStandardMaterial color={frameCol} roughness={0.4} />
+            </mesh>
+            <mesh position={[glassW / 2, 0, 0]}>
+              <boxGeometry args={[frameThick * 0.7, glassH, frameDepth * 0.8]} /><meshStandardMaterial color={frameCol} roughness={0.4} />
+            </mesh>
+            <mesh position={[glassW / 2, 0, 0]}>
+              <boxGeometry args={[glassW, glassH, glassDepth]} />
+              <meshStandardMaterial color={glassCol} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
+            </mesh>
+          </group>
         </>
       );
     }
 
+    // Default / Casement — dual swing outward on click
+    const halfPaneW = glassW / 2;
+    const leftAngle = isOpen ? (68 * Math.PI) / 180 : 0;
+    const rightAngle = isOpen ? -(68 * Math.PI) / 180 : 0;
     return (
       <>
-        <mesh position={[0, winH / 2, 0]}>
-          <boxGeometry args={[frameThick * 0.7, glassH, frameDepth * 0.8]} />
-          <meshStandardMaterial color={frameCol} roughness={0.4} />
-        </mesh>
-        <mesh position={[0, winH / 2, 0]}>
-          <boxGeometry args={[glassW, frameThick * 0.7, frameDepth * 0.8]} />
-          <meshStandardMaterial color={frameCol} roughness={0.4} />
-        </mesh>
-        <mesh position={[0, winH / 2, 0]}>
-          <boxGeometry args={[glassW, glassH, glassDepth]} />
-          <meshStandardMaterial color={glassCol} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
-        </mesh>
+        <group position={[-glassW / 2, winH / 2, 0]} rotation={[0, leftAngle, 0]}>
+          <mesh position={[halfPaneW / 2, 0, 0]}>
+            <boxGeometry args={[halfPaneW, glassH, glassDepth]} />
+            <meshStandardMaterial color={glassCol} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
+          </mesh>
+          <mesh position={[halfPaneW, 0, 0]}>
+            <boxGeometry args={[frameThick * 0.6, glassH, frameDepth * 0.7]} />
+            <meshStandardMaterial color={frameCol} roughness={0.4} />
+          </mesh>
+        </group>
+        <group position={[glassW / 2, winH / 2, 0]} rotation={[0, rightAngle, 0]}>
+          <mesh position={[-halfPaneW / 2, 0, 0]}>
+            <boxGeometry args={[halfPaneW, glassH, glassDepth]} />
+            <meshStandardMaterial color={glassCol} transparent opacity={0.35} roughness={0.1} metalness={0.1} />
+          </mesh>
+        </group>
       </>
     );
   };
@@ -1921,6 +1960,7 @@ function Stair3D({ stair, floorHeight, isSelected, isOverlapping, onClick }) {
 // FloorScene — renders a single complete floor (walls, rooms, furniture)
 // ---------------------------------------------------------------------------
 function FloorScene({
+  floorId = null,
   walls = [],
   doors = [],
   windows = [],
@@ -2004,8 +2044,8 @@ function FloorScene({
               wallTransparent={wallTransparent}
               wallWireframe={wallsWireframe}
               onWallClick={() => isActive && onWallClick && onWallClick(wall.id)}
-              onDoorClick={(id) => isActive && onDoorClick && onDoorClick(id)}
-              onWindowClick={(id) => isActive && onWindowClick && onWindowClick(id)}
+              onDoorClick={(id) => onDoorClick && onDoorClick(id, floorId)}
+              onWindowClick={(id) => onWindowClick && onWindowClick(id, floorId)}
             />
           );
         })}
@@ -2189,8 +2229,8 @@ function CameraFocusHelper({ triggerRef, activeFloorWalls, activeBaseY }) {
 
   // Expose a stable trigger function via the ref so the overlay button can call
   // it without needing to be inside Canvas.
-  // The function now accepts a viewType: 'orbit' | 'top'
-  triggerRef.current = useCallback((viewType) => {
+  // Accepts 'orbit' | 'top' | 'dollhouse' | { type: 'room', target }.
+  triggerRef.current = useCallback((viewSpec) => {
     const a = anim.current;
 
     // Compute bounding box of the active floor walls in plan coordinates.
@@ -2209,10 +2249,19 @@ function CameraFocusHelper({ triggerRef, activeFloorWalls, activeBaseY }) {
       size = Math.max(maxX - minX, maxZ - minZ, 4);
     }
 
-    if (viewType === 'top') {
+    if (viewSpec && typeof viewSpec === 'object' && viewSpec.type === 'room' && viewSpec.target) {
+      const [ox, oy, oz] = viewSpec.target.orbitPos;
+      const [tx, ty, tz] = viewSpec.target.orbitTarget;
+      a.endPos.set(ox, oy, oz);
+      a.endLook.set(tx, ty, tz);
+    } else if (viewSpec === 'top') {
       const dist = Math.max(size * 1.5, 14);
       a.endPos.set(cx, activeBaseY + dist, cz + 0.001);
       a.endLook.set(cx, activeBaseY, cz);
+    } else if (viewSpec === 'dollhouse') {
+      const dist = Math.max(size * 1.28, 10);
+      a.endPos.set(cx + dist * 0.72, activeBaseY + dist * 1.05, cz + dist * 0.72);
+      a.endLook.set(cx, activeBaseY + 1.0, cz);
     } else {
       // Default: angled isometric-ish view
       const dist = size * 1.15;
@@ -2274,20 +2323,79 @@ function SnapshotHelper({ snapshotRef }) {
 }
 
 /**
- * First-person eye-level walkthrough camera controller (`WASD`/Arrows + Drag Look).
+ * First-person eye-level walkthrough camera controller (`WASD`/Arrows + Drag Look + Touch Joysticks).
+ * Enforces solid walls/windows/furniture and supports seamless staircase climbing across all floors.
  */
 function WalkthroughControls({
   active,
+  sceneRootRef = null,
   activeFloorLoops = [],
+  roomTargets = [],
   activeWalls = [],
   activeBaseY = 0,
-  onEyeHeightChange,
+  walkCollider = null,
+  virtualInputRef = null,
+  walkCmdRef = null,
+  onWalkHudChange,
 }) {
   const { camera, gl } = useThree();
   const keysRef = useRef(new Set());
   const lookRef = useRef({ yaw: 0, pitch: -0.04, eyeOffset: 1.65 });
+  const bodyRef = useRef({ footY: activeBaseY, smoothY: activeBaseY, floorIdx: 0 });
   const dragRef = useRef(null);
   const wasActiveRef = useRef(false);
+  const hudSyncRef = useRef({ t: 0, floorIdx: -1, eye: -1 });
+  const walkGoalRef = useRef({ active: false, x: 0, z: 0, stallSec: 0, elapsed: 0 });
+  const raycasterRef = useRef(null);
+  if (!raycasterRef.current) raycasterRef.current = new THREE.Raycaster();
+  const latestRef = useRef({ sceneRootRef, walkCollider, activeBaseY, onWalkHudChange });
+
+  useEffect(() => {
+    latestRef.current = { sceneRootRef, walkCollider, activeBaseY, onWalkHudChange };
+  }, [sceneRootRef, walkCollider, activeBaseY, onWalkHudChange]);
+
+  useEffect(() => {
+    if (!walkCmdRef) return undefined;
+    walkCmdRef.current = {
+      teleportTo(target) {
+        if (!target) return;
+        const eye = lookRef.current.eyeOffset;
+        const targetFootY = target.baseY ?? latestRef.current.activeBaseY ?? 0;
+        bodyRef.current.footY = targetFootY;
+        bodyRef.current.smoothY = targetFootY;
+        bodyRef.current.floorIdx = target.floorIdx ?? 0;
+        camera.position.set(target.centerX, targetFootY + eye, target.centerZ);
+        camera.rotation.order = 'YXZ';
+        camera.rotation.set(lookRef.current.pitch, lookRef.current.yaw, 0);
+        latestRef.current.onWalkHudChange?.({
+          footY: targetFootY,
+          floorIdx: bodyRef.current.floorIdx,
+          eyeOffset: eye,
+        });
+      },
+      lookDelta(dx, dy) {
+        const nextYaw = lookRef.current.yaw - dx * 0.005;
+        const nextPitch = Math.max(-1.25, Math.min(1.25, lookRef.current.pitch - dy * 0.005));
+        lookRef.current.yaw = nextYaw;
+        lookRef.current.pitch = nextPitch;
+        camera.rotation.order = 'YXZ';
+        camera.rotation.set(nextPitch, nextYaw, 0);
+      },
+      adjustEye(deltaY) {
+        const nextEye = Math.max(0.75, Math.min(9.0, lookRef.current.eyeOffset + deltaY));
+        lookRef.current.eyeOffset = nextEye;
+        camera.position.y = bodyRef.current.smoothY + nextEye;
+        latestRef.current.onWalkHudChange?.({
+          footY: bodyRef.current.footY,
+          floorIdx: bodyRef.current.floorIdx,
+          eyeOffset: nextEye,
+        });
+      },
+    };
+    return () => {
+      walkCmdRef.current = null;
+    };
+  }, [walkCmdRef, camera]);
 
   useEffect(() => {
     if (!active) {
@@ -2301,8 +2409,21 @@ function WalkthroughControls({
       wasActiveRef.current = true;
       let sx = 0;
       let sz = 4;
-      let yaw = 0;
-      if (activeFloorLoops.length > 0) {
+      let spawnY = latestRef.current.activeBaseY ?? 0;
+      let spawnFloorIdx = 0;
+      const yaw = 0;
+
+      const sameFloorTargets = roomTargets.filter((r) => Math.abs((r.baseY ?? 0) - spawnY) < 0.25);
+      const pool = sameFloorTargets.length > 0 ? sameFloorTargets : roomTargets;
+      if (pool.length > 0) {
+        const largest = [...pool].sort((a, b) => (b.area || 0) - (a.area || 0))[0];
+        if (largest) {
+          sx = largest.centerX;
+          sz = largest.centerZ;
+          spawnY = largest.baseY ?? spawnY;
+          spawnFloorIdx = largest.floorIdx ?? 0;
+        }
+      } else if (activeFloorLoops.length > 0) {
         const largest = [...activeFloorLoops].sort((a, b) => (b.area || 0) - (a.area || 0))[0];
         if (largest?.bounds) {
           sx = largest.bounds.centerX;
@@ -2319,15 +2440,19 @@ function WalkthroughControls({
         sx = (minX + maxX) / 2;
         sz = (minZ + maxZ) / 2 + 4.5;
       }
+
       lookRef.current = { yaw, pitch: -0.04, eyeOffset: 1.65 };
-      camera.position.set(sx, activeBaseY + 1.65, sz);
+      bodyRef.current = { footY: spawnY, smoothY: spawnY, floorIdx: spawnFloorIdx };
+      camera.position.set(sx, spawnY + 1.65, sz);
       camera.rotation.order = 'YXZ';
       camera.rotation.set(-0.04, yaw, 0);
-      onEyeHeightChange?.(1.65);
+      latestRef.current.onWalkHudChange?.({ footY: spawnY, floorIdx: spawnFloorIdx, eyeOffset: 1.65 });
     }
 
     const dom = gl.domElement;
+    const tapDetector = createDoubleTapDetector();
     const onPointerDown = (e) => {
+      tapDetector.onDown(e.clientX, e.clientY);
       dragRef.current = {
         x: e.clientX,
         y: e.clientY,
@@ -2346,8 +2471,23 @@ function WalkthroughControls({
       camera.rotation.order = 'YXZ';
       camera.rotation.set(nextPitch, nextYaw, 0);
     };
-    const onPointerUp = () => {
+    const onPointerUp = (e) => {
       dragRef.current = null;
+      if (tapDetector.onUp(e.clientX, e.clientY, e.timeStamp || performance.now())) {
+        const goal = pickWalkGoalFromPointer({
+          clientX: e.clientX,
+          clientY: e.clientY,
+          domElement: dom,
+          camera,
+          raycaster: raycasterRef.current,
+          sceneRoot: latestRef.current.sceneRootRef?.current,
+          playerX: camera.position.x,
+          playerZ: camera.position.z,
+        });
+        if (goal) {
+          walkGoalRef.current = { active: true, x: goal.x, z: goal.z, stallSec: 0, elapsed: 0 };
+        }
+      }
     };
     const onKeyDown = (e) => {
       const tag = e.target?.tagName;
@@ -2364,48 +2504,115 @@ function WalkthroughControls({
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     return () => {
+      tapDetector.reset();
+      walkGoalRef.current.active = false;
       dom.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [active, activeFloorLoops, activeWalls, activeBaseY, camera, gl, onEyeHeightChange]);
+  }, [active, activeFloorLoops, roomTargets, activeWalls, camera, gl]);
 
   useFrame((_, delta) => {
     if (!active) return;
-    const keys = keysRef.current;
-    if (keys.size === 0) return;
-
     const dt = Math.min(delta, 0.05);
-    const speed = keys.has('shift') ? 5.2 : 2.6;
-    const yaw = lookRef.current.yaw;
-    const fwdX = -Math.sin(yaw);
-    const fwdZ = -Math.cos(yaw);
-    const rightX = Math.cos(yaw);
-    const rightZ = -Math.sin(yaw);
+    const keys = keysRef.current;
+    const vInput = virtualInputRef?.current;
+    const hasStick = Boolean(vInput && (Math.abs(vInput.moveX) > 0.02 || Math.abs(vInput.moveY) > 0.02));
+    const body = bodyRef.current;
+    const goal = walkGoalRef.current;
 
-    let mx = 0;
-    let mz = 0;
-    if (keys.has('w') || keys.has('arrowup')) { mx += fwdX; mz += fwdZ; }
-    if (keys.has('s') || keys.has('arrowdown')) { mx -= fwdX; mz -= fwdZ; }
-    if (keys.has('d') || keys.has('arrowright')) { mx += rightX; mz += rightZ; }
-    if (keys.has('a') || keys.has('arrowleft')) { mx -= rightX; mz -= rightZ; }
+    if (keys.size > 0 || hasStick) {
+      goal.active = false;
+      const speed = keys.has('shift') ? 5.2 : 2.6;
+      let keyMoveX = 0;
+      let keyMoveY = 0;
+      if (keys.has('w') || keys.has('arrowup')) keyMoveY += 1;
+      if (keys.has('s') || keys.has('arrowdown')) keyMoveY -= 1;
+      if (keys.has('d') || keys.has('arrowright')) keyMoveX += 1;
+      if (keys.has('a') || keys.has('arrowleft')) keyMoveX -= 1;
 
-    const mag = Math.hypot(mx, mz);
-    if (mag > 0) {
-      camera.position.x += (mx / mag) * speed * dt;
-      camera.position.z += (mz / mag) * speed * dt;
+      const combinedX = Math.max(-1, Math.min(1, keyMoveX + (vInput?.moveX || 0)));
+      const combinedY = Math.max(-1, Math.min(1, keyMoveY + (vInput?.moveY || 0)));
+
+      const { dx, dz } = computeWalkMotion({
+        yaw: lookRef.current.yaw,
+        moveX: combinedX,
+        moveY: combinedY,
+        deltaSec: dt,
+        speedMps: speed,
+      });
+
+      if (dx !== 0 || dz !== 0) {
+        const resolved = resolveWalkStep({
+          collider: latestRef.current.walkCollider,
+          x: camera.position.x,
+          z: camera.position.z,
+          footY: body.footY,
+          targetX: camera.position.x + dx,
+          targetZ: camera.position.z + dz,
+          deltaSec: dt,
+        });
+        camera.position.x = resolved.x;
+        camera.position.z = resolved.z;
+        body.footY = resolved.footY;
+        body.floorIdx = resolved.floorIdx;
+      }
+
+      let dy = 0;
+      if (keys.has('e')) dy += 1.6 * dt;
+      if (keys.has('q')) dy -= 1.6 * dt;
+      if (dy !== 0) {
+        lookRef.current.eyeOffset = Math.max(0.75, Math.min(9.0, lookRef.current.eyeOffset + dy));
+      }
+    } else if (goal.active) {
+      goal.elapsed += dt;
+      const gx = goal.x - camera.position.x;
+      const gz = goal.z - camera.position.z;
+      const dist = Math.hypot(gx, gz);
+      if (dist <= 0.25 || goal.elapsed > 7.5) {
+        goal.active = false;
+      } else {
+        const travel = Math.min(dist, 2.9 * dt);
+        const resolved = resolveWalkStep({
+          collider: latestRef.current.walkCollider,
+          x: camera.position.x,
+          z: camera.position.z,
+          footY: body.footY,
+          targetX: camera.position.x + (gx / dist) * travel,
+          targetZ: camera.position.z + (gz / dist) * travel,
+          deltaSec: dt,
+        });
+        const moved = Math.hypot(resolved.x - camera.position.x, resolved.z - camera.position.z);
+        camera.position.x = resolved.x;
+        camera.position.z = resolved.z;
+        body.footY = resolved.footY;
+        body.floorIdx = resolved.floorIdx;
+        if (moved < 0.005) {
+          goal.stallSec += dt;
+          if (goal.stallSec > 0.35) goal.active = false;
+        } else {
+          goal.stallSec = 0;
+        }
+      }
     }
 
-    let dy = 0;
-    if (keys.has('e')) dy += 1.6 * dt;
-    if (keys.has('q')) dy -= 1.6 * dt;
-    if (dy !== 0) {
-      const nextEye = Math.max(0.75, Math.min(9.0, lookRef.current.eyeOffset + dy));
-      lookRef.current.eyeOffset = nextEye;
-      camera.position.y = activeBaseY + nextEye;
-      onEyeHeightChange?.(nextEye);
+    body.smoothY += (body.footY - body.smoothY) * (1 - Math.exp(-16 * dt));
+    camera.position.y = body.smoothY + lookRef.current.eyeOffset;
+
+    hudSyncRef.current.t += dt;
+    if (
+      hudSyncRef.current.t >= 0.18 ||
+      hudSyncRef.current.floorIdx !== body.floorIdx ||
+      Math.abs(hudSyncRef.current.eye - lookRef.current.eyeOffset) > 0.04
+    ) {
+      hudSyncRef.current = { t: 0, floorIdx: body.floorIdx, eye: lookRef.current.eyeOffset };
+      latestRef.current.onWalkHudChange?.({
+        footY: body.footY,
+        floorIdx: body.floorIdx,
+        eyeOffset: lookRef.current.eyeOffset,
+      });
     }
   });
 
@@ -2451,12 +2658,14 @@ export default function View3D({
   snapRotation = true,
   onSelect,
   onToggleDoor,
+  onToggleWindow,
   // Furniture rotate handle — three-phase
   onFurnRotateStart,
   onSetFurnitureRotation,
   onCommitFurnitureRotation,
   snapshotRef = null,
   onTakeSnapshot = null,
+  onExportUsdz = null,
   walkMode = false,
   onWalkModeChange = null,
   theme = 'dark',
@@ -2468,20 +2677,60 @@ export default function View3D({
   // ---------------------------------------------------------------------------
   // 3D Viewing Controls — display-only state, never written to design JSON.
   // ---------------------------------------------------------------------------
-  const [viewMode, setViewMode] = useState('normal'); // 'normal' | 'xray' | 'hidden'
+  const [viewMode, setViewMode] = useState('normal'); // 'normal' | 'xray' | 'wireframe'
   const [localWalkMode, setLocalWalkMode] = useState(false);
-  const [walkEyeHeight, setWalkEyeHeight] = useState(1.65);
-  const [sunOpen, setSunOpen] = useState(false);
+  const [walkHud, setWalkHud] = useState({ footY: 0, floorIdx: 0, eyeOffset: 1.65 });
+  const [activePopover, setActivePopover] = useState(null); // null | 'sun' | 'cut' | 'rooms' | 'xr'
   const [sunConfig, setSunConfig] = useState(DEFAULT_SUN_CONFIG);
+  const [sectionCutEnabled, setSectionCutEnabled] = useState(false);
+  const [sectionCutHeight, setSectionCutHeight] = useState(1.2);
+  const [touchPadsEnabled, setTouchPadsEnabled] = useState(() => detectStaticXrHints().isTouchDevice);
+  const [phoneVrActive, setPhoneVrActive] = useState(false);
+  const [phoneVrAutoWalk, setPhoneVrAutoWalk] = useState(false);
+  const [stepSensorEnabled, setStepSensorEnabled] = useState(true);
+  const [phoneVrHud, setPhoneVrHud] = useState({ footY: 0, floorIdx: 0, stepCount: 0, hasGyro: false });
+  const [xrSupport, setXrSupport] = useState(() => ({
+    ...detectStaticXrHints(),
+    vrSupported: false,
+    arSupported: false,
+  }));
+  const [xrState, setXrState] = useState({ active: false, mode: null, arPlaced: false, hasHit: false });
+  const [xrError, setXrError] = useState('');
+  const [arScaleMode, setArScaleMode] = useState('tabletop');
+  const [usdzExporting, setUsdzExporting] = useState(false);
+
+  const studioContainerRef = useRef(null);
   const focusTriggerRef = useRef(null);
   const localSnapshotRef = useRef(null);
   const effectiveSnapshotRef = snapshotRef || localSnapshotRef;
+  const sceneRootRef = useRef(null);
+  const xrApiRef = useRef(null);
+  const arDomOverlayRef = useRef(null);
+  const virtualInputRef = useRef({ moveX: 0, moveY: 0 });
+  const walkCmdRef = useRef(null);
+  const holdWalkRef = useRef({ active: false });
+  const phoneVrCmdRef = useRef(null);
 
   const isWalkActive = onWalkModeChange ? walkMode : localWalkMode;
   const setWalkActive = useCallback((nextVal) => {
     if (onWalkModeChange) onWalkModeChange(nextVal);
     else setLocalWalkMode(nextVal);
   }, [onWalkModeChange]);
+
+  const effectiveShowAllFloors = Boolean(showAllFloors || isWalkActive || xrState.active || phoneVrActive) && allFloors.length > 0;
+
+  const togglePopover = useCallback((panel) => {
+    setXrError('');
+    setActivePopover((prev) => (prev === panel ? null : panel));
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    checkXrSupport().then((caps) => {
+      if (alive) setXrSupport(caps);
+    });
+    return () => { alive = false; };
+  }, []);
 
   const sunLighting = useMemo(
     () => computeSunLighting({ ...sunConfig, theme }),
@@ -2490,10 +2739,15 @@ export default function View3D({
 
   // Determine which floor index is active (for isAboveActive / activeBaseY)
   const activeFloorIdx = allFloors.findIndex((f) => f.id === activeFloorId);
-  const activeBaseY = showAllFloors ? (floorBaseYs[activeFloorIdx] ?? 0) : 0;
-  const activeWalls = showAllFloors
+  const activeBaseY = effectiveShowAllFloors ? (floorBaseYs[activeFloorIdx] ?? 0) : 0;
+  const activeWalls = effectiveShowAllFloors
     ? (allFloors[activeFloorIdx]?.walls || walls)
     : walls;
+
+  const floorLabels = useMemo(
+    () => allFloors.map((f, idx) => f.label || (idx === 0 ? 'Ground Floor' : `${idx}F`)),
+    [allFloors]
+  );
 
   const floorHeights = useMemo(() => {
     return allFloors.map((f, idx) => {
@@ -2506,11 +2760,132 @@ export default function View3D({
 
   const activeFloorHeight = floorHeights[activeFloorIdx] ?? 3;
 
+  const buildingBounds = useMemo(
+    () => computeBuildingBounds({ allFloors, activeFloorId, floorBaseYs, showAllFloors: effectiveShowAllFloors, walls }),
+    [allFloors, activeFloorId, floorBaseYs, effectiveShowAllFloors, walls]
+  );
+
+  const roomTargets = useMemo(
+    () => (
+      effectiveShowAllFloors
+        ? buildAllFloorRoomTargets({ allFloors, floorBaseYs, singleFloorData: { closedLoops, rooms } })
+        : buildRoomCameraTargets({ closedLoops, rooms, activeBaseY })
+    ),
+    [effectiveShowAllFloors, allFloors, floorBaseYs, closedLoops, rooms, activeBaseY]
+  );
+
+  const defaultWalkSpawn = useMemo(() => {
+    const activeFloorRooms = roomTargets.filter((r) => Math.abs((r.baseY ?? 0) - activeBaseY) < 0.25);
+    const pool = activeFloorRooms.length > 0 ? activeFloorRooms : roomTargets;
+    if (pool.length > 0) {
+      const largest = [...pool].sort((a, b) => (b.area || 0) - (a.area || 0))[0];
+      return { x: largest.centerX, z: largest.centerZ };
+    }
+    return { x: buildingBounds.centerX, z: buildingBounds.centerZ + 4 };
+  }, [roomTargets, activeBaseY, buildingBounds]);
+
+  const handleViewportExportUsdz = useCallback(async ({ quickLook = false } = {}) => {
+    if (usdzExporting) return;
+    setUsdzExporting(true);
+    setXrError('');
+    try {
+      if (onExportUsdz) {
+        await onExportUsdz({ quickLook });
+      } else {
+        const fallbackDesign = {
+          floors: allFloors.length > 0
+            ? allFloors
+            : [{ id: activeFloorId || 'floor-1', walls, doors, windows, rooms, materials: materialsProp, furniture, stairs }],
+        };
+        const { exportUsdz } = await import('../utils/exportUsdz');
+        await exportUsdz(fallbackDesign, null, { quickLook });
+      }
+    } catch (err) {
+      setXrError(err?.message || 'Unable to generate USDZ AR file.');
+    } finally {
+      setUsdzExporting(false);
+    }
+  }, [usdzExporting, onExportUsdz, allFloors, activeFloorId, walls, doors, windows, rooms, materialsProp, furniture, stairs]);
+
+  const handleTeleportToRoom = useCallback((target) => {
+    if (!target) return;
+    if (phoneVrActive) {
+      phoneVrCmdRef.current?.teleportTo(target);
+      return;
+    }
+    if (xrState.active && xrState.mode === 'vr') {
+      xrApiRef.current?.teleportVrToRoom(target);
+      return;
+    }
+    if (!isWalkActive) {
+      setWalkActive(true);
+      setTimeout(() => walkCmdRef.current?.teleportTo(target), 60);
+    } else {
+      walkCmdRef.current?.teleportTo(target);
+    }
+  }, [phoneVrActive, xrState, isWalkActive, setWalkActive]);
+
+  const handleStartPhoneVr = useCallback(async () => {
+    setXrError('');
+    // iOS 13+ requires sensor permissions inside the user tap gesture
+    try {
+      if (typeof window !== 'undefined') {
+        if (typeof window.DeviceOrientationEvent?.requestPermission === 'function') {
+          await window.DeviceOrientationEvent.requestPermission();
+        }
+        if (typeof window.DeviceMotionEvent?.requestPermission === 'function') {
+          await window.DeviceMotionEvent.requestPermission();
+        }
+      }
+    } catch {
+      // Fall back smoothly if permission dismissed (drag/auto-walk still works)
+    }
+
+    if (isWalkActive) setWalkActive(false);
+    if (xrState.active) await xrApiRef.current?.endSession();
+    setActivePopover(null);
+    setPhoneVrAutoWalk(false);
+    holdWalkRef.current.active = false;
+    setPhoneVrActive(true);
+
+    try {
+      const targetEl = studioContainerRef.current || document.documentElement;
+      if (targetEl?.requestFullscreen && !document.fullscreenElement) {
+        await targetEl.requestFullscreen();
+      }
+    } catch { /* iOS Safari blocks JS fullscreen */ }
+    try {
+      if (window.screen?.orientation?.lock) {
+        await window.screen.orientation.lock('landscape');
+      }
+    } catch { /* Ignore orientation lock rejection */ }
+  }, [isWalkActive, setWalkActive, xrState.active]);
+
+  const handleExitPhoneVr = useCallback(() => {
+    setPhoneVrActive(false);
+    setPhoneVrAutoWalk(false);
+    holdWalkRef.current.active = false;
+    try {
+      if (document.fullscreenElement) {
+        document.exitFullscreen?.();
+      }
+    } catch { /* noop */ }
+    try {
+      window.screen?.orientation?.unlock?.();
+    } catch { /* noop */ }
+  }, []);
+
+  const handleFocusRoomOrbit = useCallback((target) => {
+    if (phoneVrActive) handleExitPhoneVr();
+    if (isWalkActive) setWalkActive(false);
+    focusTriggerRef.current?.({ type: 'room', target });
+  }, [phoneVrActive, handleExitPhoneVr, isWalkActive, setWalkActive]);
+
   // Pre-compute closed loops for all floors when showing all
   const allFloorLoops = useMemo(() => {
-    if (!showAllFloors) return [];
+    if (!effectiveShowAllFloors) return [];
     return allFloors.map((floor) => floorRoomLoops(floor));
-  }, [showAllFloors, allFloors]);
+  }, [effectiveShowAllFloors, allFloors]);
 
   // ---------------------------------------------------------------------------
   // Cantilever slab data — keyed by lower-floor index.
@@ -2524,7 +2899,7 @@ export default function View3D({
   // floor), fulfilling the "live update" requirement.
   // ---------------------------------------------------------------------------
   const cantileverSlabsByFloor = useMemo(() => {
-    if (!showAllFloors || allFloors.length < 2) return {};
+    if (!effectiveShowAllFloors || allFloors.length < 2) return {};
 
     // Compute loops for every floor (self-contained so this memo is independent)
     const loopsPerFloor = allFloors.map((f) => floorRoomLoops(f));
@@ -2573,13 +2948,32 @@ export default function View3D({
     }
 
     return result;
-  }, [showAllFloors, allFloors]);
+  }, [effectiveShowAllFloors, allFloors]);
+
+  const walkColliderFloors = useMemo(
+    () => (
+      allFloors.length > 0
+        ? allFloors
+        : [{ id: activeFloorId || 'floor-1', walls, doors, windows, rooms, furniture, stairs }]
+    ),
+    [allFloors, activeFloorId, walls, doors, windows, rooms, furniture, stairs]
+  );
+
+  const walkColliderBaseYs = useMemo(
+    () => (allFloors.length > 0 && floorBaseYs.length === allFloors.length ? floorBaseYs : [0]),
+    [allFloors, floorBaseYs]
+  );
+
+  const walkCollider = useMemo(
+    () => buildWalkCollider({ floors: walkColliderFloors, floorBaseYs: walkColliderBaseYs, cantileverSlabsByFloor }),
+    [walkColliderFloors, walkColliderBaseYs, cantileverSlabsByFloor]
+  );
 
   const stairHolesByFloor = useMemo(() => {
     const ceilingHoles = {}; 
     const floorHoles = {};
     
-    if (showAllFloors) {
+    if (effectiveShowAllFloors) {
       for (let i = 0; i < allFloors.length; i++) {
         const floorStairs = allFloors[i].stairs || [];
         const outlines = [];
@@ -2615,7 +3009,7 @@ export default function View3D({
     }
     
     return { ceilingHoles, floorHoles };
-  }, [showAllFloors, allFloors, stairs, activeFloorId]);
+  }, [effectiveShowAllFloors, allFloors, stairs, activeFloorId]);
 
   function handleRoomClick(roomId) {
     if (mode === 'select') onSelect && onSelect(roomId);
@@ -2625,22 +3019,25 @@ export default function View3D({
     if (mode === 'select') onSelect && onSelect(wallId);
   }
 
-  function handleDoorClick(doorId) {
-    if (mode === 'select') {
+  function handleDoorClick(doorId, floorId) {
+    onToggleDoor && onToggleDoor(doorId, floorId);
+    if (mode === 'select' && !isWalkActive && !phoneVrActive && (!floorId || floorId === activeFloorId)) {
       onSelect && onSelect(doorId);
-    } else {
-      onToggleDoor && onToggleDoor(doorId);
     }
   }
 
-  function handleWindowClick(windowId) {
-    if (mode === 'select') onSelect && onSelect(windowId);
+  function handleWindowClick(windowId, floorId) {
+    onToggleWindow && onToggleWindow(windowId, floorId);
+    if (mode === 'select' && !isWalkActive && !phoneVrActive && (!floorId || floorId === activeFloorId)) {
+      onSelect && onSelect(windowId);
+    }
   }
 
   return (
-    <div style={{ width: '100%', height: '100%', position: 'relative' }}>
+    <div ref={studioContainerRef} className="view3d-stage" style={{ width: '100%', height: '100%', position: 'relative' }}>
 
       {/* ---- 3D Viewing Controls overlay (Atelier CAD Pill) ---- */}
+      {!phoneVrActive && (
       <div className="view3d-overlay">
         {/* Segmented 3D Mode Switch */}
         <div className="view3d-seg-control" role="toolbar" aria-label="3D View Mode">
@@ -2671,11 +3068,21 @@ export default function View3D({
             <Grid3x3 size={12} aria-hidden="true" />
             <span>Wire</span>
           </button>
+          <button
+            type="button"
+            className={`view3d-seg-btn${(activePopover === 'cut' || sectionCutEnabled) ? ' active' : ''}`}
+            onClick={() => togglePopover('cut')}
+            aria-expanded={activePopover === 'cut'}
+            title="Horizontal 3D Section Cutaway"
+          >
+            <Scissors size={12} aria-hidden="true" />
+            <span>Cut</span>
+          </button>
         </div>
 
         <div className="view3d-divider" />
 
-        {/* Floating Camera Reset, Walk, Sun & Snapshot */}
+        {/* Floating Camera Presets, Walk, Sun, AR/VR Studio & Snapshot */}
         <div className="view3d-camera-group">
           <button
             type="button"
@@ -2703,23 +3110,43 @@ export default function View3D({
           </button>
           <button
             type="button"
+            className={`view3d-tool-btn${activePopover === 'rooms' ? ' active' : ''}`}
+            onClick={() => togglePopover('rooms')}
+            aria-expanded={activePopover === 'rooms'}
+            title="Dollhouse View & Per-Room Camera Jumps"
+          >
+            <Compass size={12} aria-hidden="true" />
+            <span>Rooms</span>
+          </button>
+          <button
+            type="button"
             className={`view3d-tool-btn${isWalkActive ? ' active' : ''}`}
             onClick={() => setWalkActive(!isWalkActive)}
             aria-pressed={isWalkActive}
-            title="First-Person Walkthrough (WASD + Drag Look)"
+            title="First-Person Walkthrough (WASD + Touch + Room Teleport)"
           >
             <Footprints size={12} aria-hidden="true" />
             <span>Walk</span>
           </button>
           <button
             type="button"
-            className={`view3d-tool-btn${(sunOpen || sunConfig.enabled) ? ' active' : ''}`}
-            onClick={() => setSunOpen((prev) => !prev)}
-            aria-expanded={sunOpen}
+            className={`view3d-tool-btn${(activePopover === 'sun' || sunConfig.enabled) ? ' active' : ''}`}
+            onClick={() => togglePopover('sun')}
+            aria-expanded={activePopover === 'sun'}
             title="Solar Time-of-Day & Shadow Study"
           >
             <Sun size={12} aria-hidden="true" />
             <span>Sun</span>
+          </button>
+          <button
+            type="button"
+            className={`view3d-tool-btn view3d-xr-launch${(activePopover === 'xr' || xrState.active) ? ' active' : ''}`}
+            onClick={() => togglePopover('xr')}
+            aria-expanded={activePopover === 'xr'}
+            title="True AR / VR Mode — WebXR Headset VR, Mobile Camera AR, & iOS AR Quick Look (.USDZ)"
+          >
+            <Glasses size={12} aria-hidden="true" />
+            <span>AR / VR</span>
           </button>
           <button
             type="button"
@@ -2745,9 +3172,10 @@ export default function View3D({
           </button>
         </div>
       </div>
+      )}
 
       {/* Collapsible Sun Time-of-Day & Azimuth Popover */}
-      {sunOpen && (
+      {activePopover === 'sun' && (
         <div className="view3d-sun-popover" role="region" aria-label="Sun and shadow controls">
           <div className="view3d-sun-head">
             <span className="view3d-sun-title">
@@ -2757,7 +3185,7 @@ export default function View3D({
             <button
               type="button"
               className="view3d-sun-close"
-              onClick={() => setSunOpen(false)}
+              onClick={() => setActivePopover(null)}
               aria-label="Close solar controls"
             >
               <X size={13} />
@@ -2834,13 +3262,112 @@ export default function View3D({
         </div>
       )}
 
+      {/* Collapsible 3D Section Cutaway Popover */}
+      {activePopover === 'cut' && (
+        <SectionCutPopover
+          enabled={sectionCutEnabled}
+          cutHeight={sectionCutHeight}
+          maxHeight={buildingBounds.maxHeight}
+          activeBaseY={activeBaseY}
+          onToggle={setSectionCutEnabled}
+          onChangeHeight={setSectionCutHeight}
+          onClose={() => setActivePopover(null)}
+        />
+      )}
+
+      {/* Collapsible Room Camera Presets & Dollhouse Popover */}
+      {activePopover === 'rooms' && (
+        <RoomPresetsPopover
+          roomTargets={roomTargets}
+          onFocusDollhouse={() => {
+            if (isWalkActive) setWalkActive(false);
+            focusTriggerRef.current?.('dollhouse');
+          }}
+          onFocusRoomOrbit={handleFocusRoomOrbit}
+          onTeleportRoomWalk={handleTeleportToRoom}
+          onClose={() => setActivePopover(null)}
+        />
+      )}
+
+      {/* Collapsible AR / VR Studio Popover */}
+      {activePopover === 'xr' && !phoneVrActive && (
+        <XrStudioPopover
+          xrSupport={xrSupport}
+          arScaleMode={arScaleMode}
+          onChangeArScaleMode={setArScaleMode}
+          isWalkActive={isWalkActive}
+          phoneVrActive={phoneVrActive}
+          touchPadsEnabled={touchPadsEnabled}
+          onToggleTouchPads={setTouchPadsEnabled}
+          stepSensorEnabled={stepSensorEnabled}
+          onToggleStepSensor={setStepSensorEnabled}
+          onStartVr={() => xrApiRef.current?.startSession('immersive-vr')}
+          onStartPhoneVr={handleStartPhoneVr}
+          onStartAr={() => xrApiRef.current?.startSession('immersive-ar')}
+          onStartDesktopWalk={() => {
+            setWalkActive(!isWalkActive);
+            setActivePopover(null);
+          }}
+          onExportUsdz={handleViewportExportUsdz}
+          usdzExporting={usdzExporting}
+          xrError={xrError}
+          onClose={() => setActivePopover(null)}
+        />
+      )}
+
+      {/* Live WebXR AR DOM Overlay */}
+      <ArSessionOverlay
+        overlayRef={arDomOverlayRef}
+        xrState={xrState}
+        arScaleMode={arScaleMode}
+        onChangeArScaleMode={setArScaleMode}
+        onPlaceHere={() => xrApiRef.current?.placeAtCurrentHit()}
+        onResetPlacement={() => xrApiRef.current?.resetArPlacement()}
+        onExitAr={() => xrApiRef.current?.endSession()}
+      />
+
+      {/* Live Phone-in-Box Stereo Cardboard VR Overlay */}
+      <PhoneVrOverlay
+        visible={phoneVrActive}
+        hudState={phoneVrHud}
+        autoWalk={phoneVrAutoWalk}
+        stepSensorEnabled={stepSensorEnabled}
+        floorLabels={floorLabels}
+        onToggleAutoWalk={() => setPhoneVrAutoWalk((v) => !v)}
+        onToggleStepSensor={() => setStepSensorEnabled((v) => !v)}
+        onRecenter={() => phoneVrCmdRef.current?.recenter()}
+        onSetHoldWalk={(down) => { holdWalkRef.current.active = down; }}
+        onExit={handleExitPhoneVr}
+      />
+
+      {/* Room quick-teleport strip + Touch Joysticks during First-Person Walk */}
+      <WalkRoomBar
+        visible={isWalkActive && !xrState.active && !phoneVrActive}
+        roomTargets={roomTargets}
+        onTeleportRoom={handleTeleportToRoom}
+      />
+      <TouchWalkOverlay
+        visible={isWalkActive && touchPadsEnabled && !xrState.active && !phoneVrActive}
+        virtualInputRef={virtualInputRef}
+        onAdjustEyeHeight={(dy) => walkCmdRef.current?.adjustEye(dy)}
+        onLookDragDelta={(dx, dy) => walkCmdRef.current?.lookDelta(dx, dy)}
+      />
+
       {/* First-Person Walkthrough HUD Bar */}
-      {isWalkActive && (
+      {isWalkActive && !xrState.active && !phoneVrActive && (
         <div className="view3d-walk-hud" role="status">
           <Footprints size={13} className="view3d-walk-icon" aria-hidden="true" />
           <span className="view3d-walk-text">
-            <strong>WALK</strong> · Eye +{walkEyeHeight.toFixed(2)}m · <kbd>WASD</kbd> Move · Drag Look · <kbd>Q/E</kbd> Elev
+            <strong>{floorLabels[walkHud.floorIdx] || 'WALK'}</strong> · +{(walkHud.footY + walkHud.eyeOffset).toFixed(2)}m · <kbd>WASD</kbd> Move · Stairs Climb
           </span>
+          <button
+            type="button"
+            className="view3d-walk-pad-toggle"
+            onClick={() => setTouchPadsEnabled((v) => !v)}
+            title="Toggle On-Screen Touch Joysticks"
+          >
+            {touchPadsEnabled ? 'Hide Pads' : 'Touch Pads'}
+          </button>
           <button
             type="button"
             className="view3d-walk-exit"
@@ -2856,12 +3383,25 @@ export default function View3D({
 
       <Canvas
         shadows
+        gl={{ alpha: true, antialias: true }}
         camera={{ position: [0, 10, 15], fov: 50 }}
         dpr={Math.min(window.devicePixelRatio, 2)}
         performance={{ min: 1 }}
       >
         <SnapshotHelper snapshotRef={effectiveSnapshotRef} />
-        <color attach="background" args={[sunLighting.skyBg]} />
+        {!(xrState.active && xrState.mode === 'ar') && (
+          <>
+            <color attach="background" args={[sunLighting.skyBg]} />
+            <Grid
+              infiniteGrid
+              fadeDistance={50}
+              sectionColor={isLight ? '#C9C6BC' : '#252B2E'}
+              cellColor={isLight ? '#DCDBD2' : '#181C1F'}
+              sectionSize={1}
+              cellSize={0.5}
+            />
+          </>
+        )}
         <hemisphereLight args={[sunLighting.hemiSkyColor, sunLighting.hemiGroundColor, sunLighting.hemiIntensity]} />
         <ambientLight intensity={sunLighting.ambientIntensity} />
         <directionalLight
@@ -2877,21 +3417,53 @@ export default function View3D({
           shadow-camera-top={24}
           shadow-camera-bottom={-24}
         />
-        <Grid
-          infiniteGrid
-          fadeDistance={50}
-          sectionColor={isLight ? '#C9C6BC' : '#252B2E'}
-          cellColor={isLight ? '#DCDBD2' : '#181C1F'}
-          sectionSize={1}
-          cellSize={0.5}
-        />
 
         <WalkthroughControls
-          active={isWalkActive}
+          active={isWalkActive && !xrState.active && !phoneVrActive}
+          sceneRootRef={sceneRootRef}
           activeFloorLoops={closedLoops}
+          roomTargets={roomTargets}
           activeWalls={activeWalls}
           activeBaseY={activeBaseY}
-          onEyeHeightChange={setWalkEyeHeight}
+          walkCollider={walkCollider}
+          virtualInputRef={virtualInputRef}
+          walkCmdRef={walkCmdRef}
+          onWalkHudChange={setWalkHud}
+        />
+
+        {phoneVrActive && !xrState.active && (
+          <PhoneVrRig
+            sceneRootRef={sceneRootRef}
+            walkCollider={walkCollider}
+            spawnPoint={defaultWalkSpawn}
+            activeBaseY={activeBaseY}
+            holdWalkRef={holdWalkRef}
+            autoWalk={phoneVrAutoWalk}
+            stepSensorEnabled={stepSensorEnabled}
+            vrCmdRef={phoneVrCmdRef}
+            onHudUpdate={setPhoneVrHud}
+          />
+        )}
+
+        <SectionClippingSync
+          sceneRootRef={sceneRootRef}
+          enabled={sectionCutEnabled}
+          cutY={activeBaseY + sectionCutHeight}
+          syncKey={`${viewMode}-${effectiveShowAllFloors}-${activeFloorId}-${walls.length}-${rooms.length}-${furniture.length}-${stairs.length}`}
+        />
+
+        <WebXrManager
+          sceneRootRef={sceneRootRef}
+          xrApiRef={xrApiRef}
+          domOverlayRef={arDomOverlayRef}
+          bounds={buildingBounds}
+          activeBaseY={activeBaseY}
+          spawnPoint={defaultWalkSpawn}
+          arScaleMode={arScaleMode}
+          walkCollider={walkCollider}
+          skyBg={sunLighting.skyBg}
+          onXrStateChange={setXrState}
+          onXrError={setXrError}
         />
 
         {/* Camera focus animation — must be inside Canvas to use useThree/useFrame */}
@@ -2901,7 +3473,9 @@ export default function View3D({
           activeBaseY={activeBaseY}
         />
 
-        {showAllFloors && allFloors.length > 0 ? (
+        <group ref={sceneRootRef}>
+
+        {effectiveShowAllFloors && allFloors.length > 0 ? (
           // ---- Show All Floors: stack every floor at its computed base Y ----
           allFloors.map((floor, idx) => {
             const isActive = floor.id === activeFloorId;
@@ -2912,6 +3486,7 @@ export default function View3D({
             return (
               <FloorScene
                 key={floor.id}
+                floorId={floor.id}
                 walls={floor.walls || []}
                 doors={floor.doors || []}
                 windows={floor.windows || []}
@@ -2950,6 +3525,7 @@ export default function View3D({
         ) : (
           // ---- Single floor: render only the active floor at Y=0 (same as before) ----
           <FloorScene
+            floorId={activeFloorId}
             walls={walls}
             doors={doors}
             windows={windows}
@@ -2982,6 +3558,7 @@ export default function View3D({
             isAboveActive={false}
           />
         )}
+        </group>
 
         {/* Blur fix:
              1. Canvas dpr= pins to the device pixel ratio (max 2) as a fixed value,
@@ -2993,7 +3570,7 @@ export default function View3D({
                 releases the mouse. The default enableDamping=true + dampingFactor=0.05
                 caused the camera to keep easing for ~2-3 s after release, which is
                 what appeared as "blurry for a while after stopping." */}
-        <OrbitControls enabled={!isWalkActive} makeDefault enableDamping={false} />
+        <OrbitControls enabled={!isWalkActive && !xrState.active && !phoneVrActive} makeDefault enableDamping={false} />
       </Canvas>
     </div>
   );

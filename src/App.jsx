@@ -102,12 +102,34 @@ function App() {
   // ---- View routing ----
   const [currentView, setCurrentView]        = useState('home'); // 'home' | 'studio'
 
+  // ---- Compact / Mobile viewport detection (dynamic UI layout) ----
+  const [isCompactViewport, setIsCompactViewport] = useState(() => (
+    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(max-width: 820px)')?.matches)
+  ));
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const mql = window.matchMedia('(max-width: 820px)');
+    const onChange = (e) => {
+      setIsCompactViewport(Boolean(e.matches));
+      if (e.matches) {
+        setSidebarOpen(false);
+        setViewportMode((prev) => (prev === 'split' ? '3d' : prev));
+      }
+    };
+    setIsCompactViewport(Boolean(mql.matches));
+    mql.addEventListener?.('change', onChange);
+    return () => mql.removeEventListener?.('change', onChange);
+  }, []);
+
   // ---- UI state (not part of the design model) ----
   const [activeFloorId, setActiveFloorId]   = useState('floor-0');
   const [showAllFloors, setShowAllFloors]    = useState(false);
   const [mode, setMode]                      = useState('wall');
   const [selectedId, setSelectedId]          = useState(null);
-  const [sidebarOpen, setSidebarOpen]        = useState(true);
+  const [sidebarOpen, setSidebarOpen]        = useState(() => !(
+    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(max-width: 820px)')?.matches)
+  ));
   const [selectedDoorStyle, setSelectedDoorStyle] = useState('single');
   const [selectedWindowStyle, setSelectedWindowStyle] = useState('casement');
   const [selectedFurnitureType, setSelectedFurnitureType] = useState('bed');
@@ -118,7 +140,9 @@ function App() {
   const clipboardRef                         = useRef(null);
 
   // ---- Viewport layout state ----
-  const [viewportMode, setViewportMode]       = useState('split'); // '2d' | 'split' | '3d'
+  const [viewportMode, setViewportMode]       = useState(() => (
+    typeof window !== 'undefined' && window.matchMedia?.('(max-width: 820px)')?.matches ? '2d' : 'split'
+  )); // '2d' | 'split' | '3d'
   const [splitPct, setSplitPct]               = useState(50);      // 15% - 85%
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
   const [walkMode, setWalkMode]               = useState(false);
@@ -464,7 +488,7 @@ function App() {
 
   /** Add a window onto a wall */
   const handleAddWindow = useCallback((windowData) => {
-    const newWindow = { ...windowData, id: `window-${Date.now()}` };
+    const newWindow = { ...windowData, id: `window-${Date.now()}`, isOpen: windowData.isOpen ?? false };
     pushState(withActiveFloor({ windows: [...windows, newWindow] }));
   }, [withActiveFloor, windows, pushState]);
 
@@ -548,12 +572,35 @@ function App() {
     pushState(withActiveFloor({ stairs: [...stairs, item] }));
   }, [design, activeFloorId, withActiveFloor, stairs, pushState]);
 
-  /** Toggle a door open / closed */
-  const handleToggleDoor = useCallback((doorId) => {
-    pushState(withActiveFloor({
-      doors: doors.map((d) => d.id === doorId ? { ...d, isOpen: !d.isOpen } : d),
-    }));
-  }, [withActiveFloor, doors, pushState]);
+  /** Toggle a door open / closed across any stacked floor */
+  const handleToggleDoor = useCallback((doorId, targetFloorId = null) => {
+    const targetId = targetFloorId || activeFloorId;
+    pushState({
+      ...design,
+      floors: (design.floors || []).map((f) => {
+        if (f.id !== targetId && !(f.doors || []).some((d) => d.id === doorId)) return f;
+        return {
+          ...f,
+          doors: (f.doors || []).map((d) => (d.id === doorId ? { ...d, isOpen: !d.isOpen } : d)),
+        };
+      }),
+    });
+  }, [design, activeFloorId, pushState]);
+
+  /** Toggle a window open / closed across any stacked floor */
+  const handleToggleWindow = useCallback((windowId, targetFloorId = null) => {
+    const targetId = targetFloorId || activeFloorId;
+    pushState({
+      ...design,
+      floors: (design.floors || []).map((f) => {
+        if (f.id !== targetId && !(f.windows || []).some((w) => w.id === windowId)) return f;
+        return {
+          ...f,
+          windows: (f.windows || []).map((w) => (w.id === windowId ? { ...w, isOpen: !w.isOpen } : w)),
+        };
+      }),
+    });
+  }, [design, activeFloorId, pushState]);
 
   /** Flip door hinge jamb left <-> right */
   const handleFlipDoorHinge = useCallback((doorId) => {
@@ -992,12 +1039,13 @@ function App() {
       setProjectMeta(hydrated.projectMeta);
       savedDesignRef.current = hydrated.design;
       setCanvas2dCenterTrigger((n) => n + 1);
+      if (isCompactViewport) setViewportMode('3d');
       setCurrentView('studio');
       showToast(`Opened "${hydrated.projectName}"`, 'success');
     } catch (err) {
       showToast(err.message || 'Could not open saved project', 'error');
     }
-  }, [reset, showToast]);
+  }, [reset, showToast, isCompactViewport]);
 
   const handleNewBlankProject = useCallback(() => {
     reset(INITIAL_DESIGN);
@@ -1259,10 +1307,11 @@ function App() {
     savedDesignRef.current = null;
     setHintDismissed(false);
     setActiveTemplateGuide(tpl);   // remember which template
-    setIsGuideOpen(true);           // open the guide drawer
+    setIsGuideOpen(!isCompactViewport); // don't obscure small phone canvas automatically
+    if (isCompactViewport) setViewportMode('3d');
     setCanvas2dCenterTrigger((n) => n + 1); // auto-fit 2D canvas
     setCurrentView('studio');
-  }, [reset]);
+  }, [reset, isCompactViewport]);
 
   /** Close the template guide drawer */
   const handleCloseGuide = useCallback(() => {
@@ -1314,11 +1363,12 @@ function App() {
 
     // Close modal and navigate to studio
     setShowAiModal(false);
+    if (isCompactViewport) setViewportMode('3d');
     setCurrentView('studio');
 
     // Show success toast
     showToast('3D structure generated from 2D floor plan', 'success', 4000);
-  }, [pushState, showToast]);
+  }, [pushState, showToast, isCompactViewport]);
 
   /** Update the project name */
   const handleProjectNameChange = useCallback((name) => {
@@ -1354,6 +1404,26 @@ function App() {
         tone: 'danger',
         title: 'GLB Export Failed',
         message: err.message || 'Unable to serialize 3D scene to GLB.',
+        confirmLabel: 'Close',
+        onConfirm: () => setDialogState(null),
+      });
+    }
+  }, [design, projectMeta, showToast]);
+
+  /**
+   * Export the current design as an Apple AR Quick Look (.usdz) archive.
+   */
+  const handleExportUsdz = useCallback(async (opts = {}) => {
+    try {
+      const { exportUsdz } = await import('./utils/exportUsdz');
+      const res = await exportUsdz(design, projectMeta, opts);
+      showToast(`Exported AR scene "${res.filename}"`, 'success');
+    } catch (err) {
+      setDialogState({
+        mode: 'alert',
+        tone: 'danger',
+        title: 'USDZ Export Failed',
+        message: err.message || 'Unable to serialize 3D scene to USDZ.',
         confirmLabel: 'Close',
         onConfirm: () => setDialogState(null),
       });
@@ -2143,6 +2213,7 @@ function App() {
         onSaveProject={handleSaveProject}
         onLoadProject={handleLoadProject}
         onExportGlb={handleExportGlb}
+        onExportUsdz={handleExportUsdz}
         onExportBlueprintSvg={handleExportBlueprintSvg}
         onExportBlueprintPng={handleExportBlueprintPng}
         onExport3dSnapshot={handleExport3dSnapshot}
@@ -2172,7 +2243,7 @@ function App() {
         onToggleTheme={handleToggleTheme}
       />
 
-      <div className="studio-workspace">
+      <div className={`studio-workspace${isCompactViewport && viewportMode === '3d' ? ' is-mobile-3d' : ''}`}>
         {/* Left Vertical Drafting Tool Rail */}
         <Toolbar
           mode={mode}
@@ -2197,13 +2268,19 @@ function App() {
           />
 
           <main className="main-content">
-            <div className="viewport-split" ref={splitContainerRef}>
+            <div
+              className="viewport-split"
+              ref={splitContainerRef}
+              style={isCompactViewport && viewportMode === 'split' ? { flexDirection: 'column' } : undefined}
+            >
               {/* LEFT — 2D canvas (always shows active floor only) */}
               <div
                 className={`panel panel-left vp-pane ${viewportMode === '3d' ? 'vp-pane-hidden' : ''}`}
                 style={
                   viewportMode === 'split'
-                    ? { width: `${splitPct}%`, flex: 'none' }
+                    ? isCompactViewport
+                      ? { width: '100%', height: `${splitPct}%`, flex: 'none' }
+                      : { width: `${splitPct}%`, flex: 'none' }
                     : viewportMode === '2d'
                     ? { width: '100%', flex: '1 1 0%' }
                     : { display: 'none' }
@@ -2285,7 +2362,9 @@ function App() {
                 className={`panel panel-right vp-pane ${viewportMode === '2d' ? 'vp-pane-hidden' : ''}`}
                 style={
                   viewportMode === 'split'
-                    ? { width: `calc(${100 - splitPct}% - 5px)`, flex: '1 1 0%' }
+                    ? isCompactViewport
+                      ? { width: '100%', height: `calc(${100 - splitPct}% - 5px)`, flex: '1 1 0%' }
+                      : { width: `calc(${100 - splitPct}% - 5px)`, flex: '1 1 0%' }
                     : viewportMode === '3d'
                     ? { width: '100%', flex: '1 1 0%' }
                     : { display: 'none' }
@@ -2313,11 +2392,13 @@ function App() {
                     snapRotation={snapRotation}
                     onSelect={handleSelect}
                     onToggleDoor={handleToggleDoor}
+                    onToggleWindow={handleToggleWindow}
                     onFurnRotateStart={handleFurnRotateStart}
                     onSetFurnitureRotation={handleSetFurnitureRotation}
                     onCommitFurnitureRotation={handleCommitFurnitureRotation}
                     snapshotRef={view3dSnapshotRef}
                     onTakeSnapshot={handleExport3dSnapshot}
+                    onExportUsdz={handleExportUsdz}
                     walkMode={walkMode}
                     onWalkModeChange={setWalkMode}
                     theme={theme}
@@ -2372,6 +2453,7 @@ function App() {
           selectedStairType={selectedStairType}
           onSelectStairType={handleSelectStairType}
           onToggleDoor={handleToggleDoor}
+          onToggleWindow={handleToggleWindow}
           onFlipDoorHinge={handleFlipDoorHinge}
           onFlipDoorSwing={handleFlipDoorSwing}
           onWallMatStart={handleWallMatStart}
@@ -2411,6 +2493,7 @@ function App() {
           stairs={stairs}
           onToggleSnapRotation={() => setSnapRotation((prev) => !prev)}
           isOpen={sidebarOpen}
+          hideMobileFab={walkMode}
           onToggleOpen={() => setSidebarOpen((prev) => !prev)}
         />
       </div>

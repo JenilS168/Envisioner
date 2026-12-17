@@ -1,0 +1,515 @@
+/**
+ * xrStudio.js — Pure helpers for WebXR AR/VR sessions, Apple AR Quick Look detection,
+ * 3D section cutoffs, room camera presets, and virtual/XR locomotion math.
+ */
+
+import { Euler, Quaternion, Vector3 } from 'three';
+import { computePolygonBounds, floorRoomLoops, pointInPolygon } from './geometry.js';
+
+/**
+ * Synchronous capability hints safe to evaluate in React render/effects or JSDOM.
+ */
+export function detectStaticXrHints({ nav, win, doc } = {}) {
+  const safeNav = nav ?? (typeof navigator !== 'undefined' ? navigator : undefined);
+  const safeWin = win ?? (typeof window !== 'undefined' ? window : undefined);
+  const safeDoc = doc ?? (typeof document !== 'undefined' ? document : undefined);
+
+  const ua = safeNav?.userAgent || '';
+  const hasWebXrApi = Boolean(safeNav?.xr && typeof safeNav.xr.isSessionSupported === 'function');
+  const isTouchDevice = Boolean(
+    (safeNav?.maxTouchPoints ?? 0) > 0 ||
+    safeWin?.matchMedia?.('(pointer: coarse)')?.matches
+  );
+
+  let supportsRelAr = false;
+  try {
+    const anchor = safeDoc?.createElement?.('a');
+    supportsRelAr = Boolean(anchor?.relList?.supports?.('ar'));
+  } catch {
+    supportsRelAr = false;
+  }
+
+  const isIosUa = /iPad|iPhone|iPod/i.test(ua) || (/Macintosh/i.test(ua) && (safeNav?.maxTouchPoints ?? 0) > 1);
+  const isIosQuickLook = Boolean(supportsRelAr || isIosUa);
+
+  return {
+    hasWebXrApi,
+    isTouchDevice,
+    isIosQuickLook,
+  };
+}
+
+/**
+ * Queries browser WebXR support for `immersive-vr` and `immersive-ar`.
+ * Never throws in insecure contexts or unsupported browsers.
+ */
+export async function checkXrSupport(nav) {
+  const safeNav = nav ?? (typeof navigator !== 'undefined' ? navigator : undefined);
+  const hints = detectStaticXrHints({ nav: safeNav });
+  if (!safeNav?.xr || typeof safeNav.xr.isSessionSupported !== 'function') {
+    return { ...hints, vrSupported: false, arSupported: false };
+  }
+
+  const probe = async (mode) => {
+    try {
+      return Boolean(await safeNav.xr.isSessionSupported(mode));
+    } catch {
+      return false;
+    }
+  };
+
+  const [vrSupported, arSupported] = await Promise.all([
+    probe('immersive-vr'),
+    probe('immersive-ar'),
+  ]);
+
+  return {
+    ...hints,
+    vrSupported,
+    arSupported,
+  };
+}
+
+/**
+ * Resolves room metadata matching a detected wall loop by exact ID or wall-ID subset.
+ */
+export function resolveRoomMetaForLoop(loop, rooms = []) {
+  if (!loop || !Array.isArray(rooms) || rooms.length === 0) return null;
+  const direct = rooms.find((r) => r.id === loop.id);
+  if (direct) return direct;
+
+  const loopWallSet = new Set(String(loop.id || '').split(',').filter(Boolean));
+  if (loopWallSet.size === 0) return null;
+
+  return (
+    rooms.find((r) => {
+      const rWalls = Array.isArray(r.wallIds) && r.wallIds.length
+        ? r.wallIds
+        : String(r.id || '').replace(/^room-/, '').split(',').filter(Boolean);
+      if (rWalls.length === 0) return false;
+      const rWallSet = new Set(rWalls);
+      return (
+        [...loopWallSet].every((w) => rWallSet.has(w)) ||
+        [...rWallSet].every((w) => loopWallSet.has(w))
+      );
+    }) || null
+  );
+}
+
+/**
+ * Finds an eye/teleport landing point guaranteed inside `loop.points` even for L-shaped rooms.
+ */
+export function findSafeRoomPoint(loop) {
+  const pts = loop?.points;
+  if (!Array.isArray(pts) || pts.length < 3) {
+    return { x: loop?.bounds?.centerX ?? 0, z: loop?.bounds?.centerY ?? 0 };
+  }
+
+  const bounds = loop.bounds || computePolygonBounds(pts);
+  const cx = bounds.centerX;
+  const cz = bounds.centerY;
+  if (pointInPolygon({ x: cx, y: cz }, pts)) {
+    return { x: cx, z: cz };
+  }
+
+  // Grid-probe inside bounding box and pick interior point closest to bbox center.
+  let best = null;
+  let bestDistSq = Infinity;
+  const steps = 6;
+  for (let ix = 1; ix < steps; ix++) {
+    for (let iz = 1; iz < steps; iz++) {
+      const px = bounds.minX + (bounds.width * ix) / steps;
+      const pz = bounds.minY + (bounds.depth * iz) / steps;
+      if (!pointInPolygon({ x: px, y: pz }, pts)) continue;
+      const distSq = (px - cx) ** 2 + (pz - cz) ** 2;
+      if (distSq < bestDistSq) {
+        bestDistSq = distSq;
+        best = { x: px, z: pz };
+      }
+    }
+  }
+  if (best) return best;
+
+  // Fallback: midpoint to centroid
+  const avgX = pts.reduce((acc, p) => acc + p.x, 0) / pts.length;
+  const avgZ = pts.reduce((acc, p) => acc + p.y, 0) / pts.length;
+  return { x: avgX, z: avgZ };
+}
+
+/**
+ * Builds Orbit and First-Person camera waypoints for each enclosed room on the active floor.
+ */
+export function buildRoomCameraTargets({ closedLoops = [], rooms = [], activeBaseY = 0 } = {}) {
+  const list = [];
+  closedLoops.forEach((loop, index) => {
+    const meta = resolveRoomMetaForLoop(loop, rooms);
+    const customName = String(meta?.name || '').trim();
+    const name = customName || `Room ${index + 1}`;
+    const safePt = findSafeRoomPoint(loop);
+    const bounds = loop.bounds || computePolygonBounds(loop.points || []);
+    const diag = Math.max(bounds.width || 3, bounds.depth || 3, 2.5);
+
+    list.push({
+      id: loop.id || `room-${index}`,
+      name,
+      area: Number((loop.area || 0).toFixed(1)),
+      centerX: safePt.x,
+      centerZ: safePt.z,
+      eyePos: [safePt.x, activeBaseY + 1.65, safePt.z],
+      orbitPos: [
+        bounds.centerX + diag * 0.65,
+        activeBaseY + diag * 0.95 + 1.2,
+        bounds.centerY + diag * 0.85,
+      ],
+      orbitTarget: [bounds.centerX, activeBaseY + 0.9, bounds.centerY],
+    });
+  });
+
+  return list;
+}
+
+/**
+ * Computes overall 3D scene bounds for camera framing, AR anchoring, and section cut sliders.
+ */
+export function computeBuildingBounds({
+  allFloors = [],
+  activeFloorId = null,
+  floorBaseYs = [],
+  showAllFloors = false,
+  walls = [],
+} = {}) {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+
+  const floorsToScan =
+    showAllFloors && allFloors.length > 0
+      ? allFloors.map((floor, idx) => ({ floor, baseY: floorBaseYs[idx] ?? 0 }))
+      : [
+          {
+            floor: allFloors.find((f) => f.id === activeFloorId) || { walls },
+            baseY: 0,
+          },
+        ];
+
+  let foundWall = false;
+  for (const { floor, baseY } of floorsToScan) {
+    const fWalls = floor?.walls || [];
+    for (const w of fWalls) {
+      if (!w?.start || !w?.end) continue;
+      foundWall = true;
+      minX = Math.min(minX, w.start.x, w.end.x);
+      maxX = Math.max(maxX, w.start.x, w.end.x);
+      minZ = Math.min(minZ, w.start.y, w.end.y);
+      maxZ = Math.max(maxZ, w.start.y, w.end.y);
+      minY = Math.min(minY, baseY);
+      maxY = Math.max(maxY, baseY + (w.height ?? 3));
+    }
+    const loops = floorRoomLoops(floor || {});
+    for (const loop of loops) {
+      if (!loop?.bounds) continue;
+      foundWall = true;
+      minX = Math.min(minX, loop.bounds.minX);
+      maxX = Math.max(maxX, loop.bounds.maxX);
+      minZ = Math.min(minZ, loop.bounds.minY);
+      maxZ = Math.max(maxZ, loop.bounds.maxY);
+      minY = Math.min(minY, baseY);
+      maxY = Math.max(maxY, baseY + 3);
+    }
+  }
+
+  if (!foundWall) {
+    return {
+      minX: -4,
+      maxX: 4,
+      minZ: -4,
+      maxZ: 4,
+      minY: 0,
+      maxY: 3,
+      centerX: 0,
+      centerZ: 0,
+      width: 8,
+      depth: 8,
+      span: 8,
+      maxHeight: 3,
+    };
+  }
+
+  const width = Math.max(1, maxX - minX);
+  const depth = Math.max(1, maxZ - minZ);
+  return {
+    minX,
+    maxX,
+    minZ,
+    maxZ,
+    minY,
+    maxY,
+    centerX: (minX + maxX) / 2,
+    centerZ: (minZ + maxZ) / 2,
+    width,
+    depth,
+    span: Math.max(width, depth),
+    maxHeight: Math.max(0.5, maxY - minY),
+  };
+}
+
+/**
+ * Computes normalized XR placement transform for Tabletop (~85cm) vs 1:1 Life-Size AR anchoring.
+ */
+export function computeArScenePlacement({
+  bounds,
+  scaleMode = 'tabletop',
+  tabletopTargetM = 0.85,
+} = {}) {
+  const b = bounds || computeBuildingBounds();
+  const scale =
+    scaleMode === 'lifesize'
+      ? 1
+      : tabletopTargetM / Math.max(b.span || 8, 1);
+
+  return {
+    scale,
+    offset: [
+      (-b.centerX * scale) || 0,
+      (-b.minY * scale) || 0,
+      (-b.centerZ * scale) || 0,
+    ],
+    scaleLabel: scaleMode === 'lifesize' ? '1:1 Life-Size' : `Tabletop (~${Math.round(tabletopTargetM * 100)} cm)`,
+  };
+}
+
+/**
+ * Converts virtual joystick / gamepad / directional inputs (`moveX` right, `moveY` forward)
+ * and head/camera yaw angle into world XZ displacement in metres.
+ */
+export function computeWalkMotion({ yaw = 0, moveX = 0, moveY = 0, deltaSec = 0, speedMps = 2.6 } = {}) {
+  const mag = Math.hypot(moveX, moveY);
+  if (mag <= 1e-4 || deltaSec <= 0) return { dx: 0, dz: 0 };
+
+  const clampedMag = Math.min(1, mag);
+  const nx = moveX / mag;
+  const ny = moveY / mag;
+
+  const fwdX = -Math.sin(yaw);
+  const fwdZ = -Math.cos(yaw);
+  const rightX = Math.cos(yaw);
+  const rightZ = -Math.sin(yaw);
+
+  const step = speedMps * clampedMag * Math.min(deltaSec, 0.1);
+  return {
+    dx: (fwdX * ny + rightX * nx) * step,
+    dz: (fwdZ * ny + rightZ * nx) * step,
+  };
+}
+
+/**
+ * Builds camera/teleport room targets across all stacked floors.
+ */
+export function buildAllFloorRoomTargets({
+  allFloors = [],
+  floorBaseYs = [],
+  singleFloorData = null,
+} = {}) {
+  if (!allFloors || allFloors.length === 0) {
+    const fallbackTargets = buildRoomCameraTargets({
+      closedLoops: singleFloorData?.closedLoops || [],
+      rooms: singleFloorData?.rooms || [],
+      activeBaseY: 0,
+    });
+    return fallbackTargets.map((t) => ({ ...t, floorIdx: 0, baseY: 0, floorLabel: 'Ground Floor' }));
+  }
+
+  const multiFloor = allFloors.length > 1;
+  const combined = [];
+  for (let idx = 0; idx < allFloors.length; idx++) {
+    const floor = allFloors[idx];
+    const baseY = floorBaseYs[idx] ?? 0;
+    const loops = floorRoomLoops(floor);
+    const shortTag = idx === 0 ? 'GF' : `${idx}F`;
+    const floorLabel = floor.label || (idx === 0 ? 'Ground Floor' : `${idx}F`);
+    const targets = buildRoomCameraTargets({
+      closedLoops: loops,
+      rooms: floor.rooms || [],
+      activeBaseY: baseY,
+    });
+    for (const t of targets) {
+      combined.push({
+        ...t,
+        id: `${floor.id || idx}:${t.id}`,
+        name: multiFloor ? `${t.name} · ${shortTag}` : t.name,
+        floorIdx: idx,
+        baseY,
+        floorLabel,
+      });
+    }
+  }
+  return combined;
+}
+
+const _zee = new Vector3(0, 0, 1);
+const _q1 = new Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)); // -PI/2 around X
+const _euler = new Euler();
+const _q0 = new Quaternion();
+
+/**
+ * Converts browser `deviceorientation` angles (degrees) + screen orientation angle
+ * into a world-aligned Three.js camera quaternion (`[x, y, z, w]`) safe in portrait & landscape VR.
+ */
+export function computeDeviceOrientationQuaternion({
+  alpha = 0,
+  beta = 0,
+  gamma = 0,
+  screenAngle = 0,
+} = {}) {
+  const degToRad = Math.PI / 180;
+  _euler.set((beta || 0) * degToRad, (alpha || 0) * degToRad, -(gamma || 0) * degToRad, 'YXZ');
+  const q = new Quaternion().setFromEuler(_euler);
+  q.multiply(_q1);
+  q.multiply(_q0.setFromAxisAngle(_zee, -(screenAngle || 0) * degToRad));
+  return [q.x, q.y, q.z, q.w];
+}
+
+/**
+ * Real-life walking / walk-in-place pedometer detector from `devicemotion` samples.
+ * Isolates physical step impulses while ignoring gentle head rotation.
+ */
+export function createStepWalkDetector({
+  thresholdMps2 = 2.1,
+  minIntervalMs = 340,
+  boostDurationSec = 0.68,
+} = {}) {
+  let gBaseline = null;
+  let lastStepMs = -Infinity;
+  let boostRemainingSec = 0;
+  let stepCount = 0;
+  let armed = true;
+
+  return {
+    pushSample(ax, ay, az, timestampMs = 0, hasLinearAccel = false) {
+      if (!Number.isFinite(ax) || !Number.isFinite(ay) || !Number.isFinite(az)) return false;
+      const mag = Math.hypot(ax, ay, az);
+
+      let dynMag;
+      if (hasLinearAccel) {
+        dynMag = mag;
+      } else {
+        if (gBaseline === null) {
+          gBaseline = mag;
+          return false;
+        }
+        gBaseline = gBaseline * 0.88 + mag * 0.12;
+        dynMag = Math.abs(mag - gBaseline);
+      }
+
+      if (dynMag < thresholdMps2 * 0.55) {
+        armed = true;
+      }
+
+      if (armed && dynMag >= thresholdMps2 && timestampMs - lastStepMs >= minIntervalMs) {
+        lastStepMs = timestampMs;
+        boostRemainingSec = boostDurationSec;
+        stepCount += 1;
+        armed = false;
+        return true;
+      }
+      return false;
+    },
+
+    consumeFactor(deltaSec = 0) {
+      if (boostRemainingSec <= 0 || deltaSec <= 0) return 0;
+      const factor = Math.min(1, boostRemainingSec / Math.min(0.28, boostDurationSec));
+      boostRemainingSec = Math.max(0, boostRemainingSec - Math.min(deltaSec, 0.1));
+      return factor;
+    },
+
+    getStepCount() {
+      return stepCount;
+    },
+
+    reset() {
+      gBaseline = null;
+      lastStepMs = -Infinity;
+      boostRemainingSec = 0;
+      stepCount = 0;
+      armed = true;
+    },
+  };
+}
+
+/**
+ * Computes an accessible 2D walk destination from a 3D raycast surface hit.
+ * Horizontal surfaces aim directly at the tapped spot; vertical walls/furniture faces
+ * position the viewer comfortably `standOffDist` metres in front of the surface.
+ */
+export function computeWalkTargetFromHit({
+  point,
+  faceNormal,
+  playerX = 0,
+  playerZ = 0,
+  standOffDist = 0.72,
+} = {}) {
+  if (!point) return { x: playerX, z: playerZ };
+  if (faceNormal && faceNormal.y > 0.55) {
+    return { x: point.x, z: point.z };
+  }
+
+  let nx = faceNormal?.x ?? 0;
+  let nz = faceNormal?.z ?? 0;
+  let hLen = Math.hypot(nx, nz);
+  if (hLen < 1e-4) {
+    nx = playerX - point.x;
+    nz = playerZ - point.z;
+    hLen = Math.hypot(nx, nz);
+  }
+  if (hLen < 1e-4) return { x: point.x, z: point.z };
+
+  return {
+    x: point.x + (nx / hLen) * standOffDist,
+    z: point.z + (nz / hLen) * standOffDist,
+  };
+}
+
+/**
+ * Reliable double-tap / double-click recognizer immune to long drag gestures on touch & mouse.
+ */
+export function createDoubleTapDetector({
+  maxDelayMs = 360,
+  maxDistPx = 48,
+  maxDragPx = 14,
+} = {}) {
+  let downPos = null;
+  let lastTap = null;
+
+  return {
+    onDown(x, y) {
+      downPos = { x, y };
+    },
+    onUp(x, y, nowMs = 0) {
+      const wasClick = downPos
+        ? Math.hypot(x - downPos.x, y - downPos.y) <= maxDragPx
+        : true;
+      downPos = null;
+      if (!wasClick) {
+        lastTap = null;
+        return false;
+      }
+      if (
+        lastTap &&
+        nowMs - lastTap.t <= maxDelayMs &&
+        Math.hypot(x - lastTap.x, y - lastTap.y) <= maxDistPx
+      ) {
+        lastTap = null;
+        return true;
+      }
+      lastTap = { x, y, t: nowMs };
+      return false;
+    },
+    reset() {
+      downPos = null;
+      lastTap = null;
+    },
+  };
+}

@@ -1,0 +1,367 @@
+/**
+ * src/__tests__/xrAndUsdz.test.js — Unit tests for XR studio helpers and Apple .USDZ export.
+ */
+
+import { describe, it, expect } from 'vitest';
+import * as THREE from 'three';
+import {
+  buildAllFloorRoomTargets,
+  buildRoomCameraTargets,
+  checkXrSupport,
+  computeArScenePlacement,
+  computeBuildingBounds,
+  computeDeviceOrientationQuaternion,
+  computeWalkMotion,
+  computeWalkTargetFromHit,
+  createDoubleTapDetector,
+  createStepWalkDetector,
+  detectStaticXrHints,
+  findSafeRoomPoint,
+  resolveRoomMetaForLoop,
+} from '../utils/xrStudio';
+import {
+  prepareSceneForUsdz,
+  buildUsdzBuffer,
+  buildUsdzBlob,
+} from '../utils/exportUsdz';
+import { pointInPolygon } from '../utils/geometry';
+
+const FLOOR0_ROOM_ID = 'w1,w2,w3,w4';
+const FLOOR1_ROOM_ID = 'w5,w6,w7,w8';
+
+const multiFloorDesign = {
+  _projectMeta: { projectName: 'Villa / Prototype!', projectId: 'villa-1' },
+  floors: [
+    {
+      id: 'floor-0',
+      label: 'Ground Floor',
+      walls: [
+        { id: 'w1', start: { x: 0, y: 0 }, end: { x: 6, y: 0 }, height: 3, thickness: 0.2 },
+        { id: 'w2', start: { x: 6, y: 0 }, end: { x: 6, y: 5 }, height: 3, thickness: 0.2 },
+        { id: 'w3', start: { x: 6, y: 5 }, end: { x: 0, y: 5 }, height: 3, thickness: 0.2 },
+        { id: 'w4', start: { x: 0, y: 5 }, end: { x: 0, y: 0 }, height: 3, thickness: 0.2 },
+      ],
+      doors: [
+        { id: 'd1', wallId: 'w1', position: 0.5, width: 0.9, height: 2.1, isOpen: false, sillHeight: 0 },
+      ],
+      windows: [
+        { id: 'win1', wallId: 'w2', position: 0.5, width: 1.0, height: 1.2, sillHeight: 0.9 },
+      ],
+      rooms: [
+        { id: FLOOR0_ROOM_ID, name: 'Living Room', roof: { enabled: true, type: 'flat', color: '#888888' }, floorColor: '#aaaaaa' },
+      ],
+      furniture: [
+        { id: 'f1', type: 'table', x: 2, y: 2, rotation: 0, scale: 1, color: '#8b5a2b' },
+        { id: 'f2', type: 'sofa', x: 4, y: 2, rotation: 90, scale: 1 },
+      ],
+      stairs: [
+        { id: 's1', type: 'l_shape', x: 1.5, y: 1.2, rotation: 0, width: 1.0, run: 2.8, landingLength: 1.0, turnDirection: 'right', stepCount: 15, color: '#7a5c38' },
+      ],
+    },
+    {
+      id: 'floor-1',
+      label: 'Upper Floor',
+      walls: [
+        { id: 'w5', start: { x: 0, y: 0 }, end: { x: 6, y: 0 }, height: 3, thickness: 0.2 },
+        { id: 'w6', start: { x: 6, y: 0 }, end: { x: 6, y: 5 }, height: 3, thickness: 0.2 },
+        { id: 'w7', start: { x: 6, y: 5 }, end: { x: 0, y: 5 }, height: 3, thickness: 0.2 },
+        { id: 'w8', start: { x: 0, y: 5 }, end: { x: 0, y: 0 }, height: 3, thickness: 0.2 },
+      ],
+      doors: [],
+      windows: [],
+      rooms: [
+        { id: FLOOR1_ROOM_ID, name: 'Primary Suite', roof: { enabled: true, type: 'gable', height: 1.4, color: '#666666' }, floorColor: '#bbbbbb' },
+      ],
+      furniture: [
+        { id: 'f3', type: 'bed', x: 3, y: 3, rotation: 0, scale: 1 },
+      ],
+      stairs: [],
+    },
+  ],
+};
+
+describe('detectStaticXrHints() & checkXrSupport()', () => {
+  it('safely returns false hints in environments without navigator.xr or DOM', () => {
+    const hints = detectStaticXrHints({ nav: { userAgent: 'Mozilla/5.0' }, win: {}, doc: {} });
+    expect(hints).toEqual({
+      hasWebXrApi: false,
+      isTouchDevice: false,
+      isIosQuickLook: false,
+    });
+  });
+
+  it('detects touch devices and Apple AR Quick Look support', () => {
+    const mockDoc = {
+      createElement: () => ({ relList: { supports: (rel) => rel === 'ar' } }),
+    };
+    const hints = detectStaticXrHints({
+      nav: {
+        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',
+        maxTouchPoints: 5,
+        xr: { isSessionSupported: async () => true },
+      },
+      win: { matchMedia: () => ({ matches: true }) },
+      doc: mockDoc,
+    });
+    expect(hints.hasWebXrApi).toBe(true);
+    expect(hints.isTouchDevice).toBe(true);
+    expect(hints.isIosQuickLook).toBe(true);
+  });
+
+  it('queries WebXR support cleanly and handles rejections without throwing', async () => {
+    const ok = await checkXrSupport({
+      userAgent: 'Quest Browser',
+      maxTouchPoints: 0,
+      xr: {
+        isSessionSupported: async (mode) => mode === 'immersive-vr',
+      },
+    });
+    expect(ok.vrSupported).toBe(true);
+    expect(ok.arSupported).toBe(false);
+
+    const errFallback = await checkXrSupport({
+      userAgent: 'Blocked Context',
+      xr: {
+        isSessionSupported: async () => {
+          throw new Error('Permissions-Policy disabled');
+        },
+      },
+    });
+    expect(errFallback.vrSupported).toBe(false);
+    expect(errFallback.arSupported).toBe(false);
+  });
+});
+
+describe('Room targets & non-convex safe interior points', () => {
+  it('resolves matching room metadata by direct id or subset wallIds', () => {
+    const rooms = [
+      { id: 'room-custom', wallIds: ['w1', 'w2', 'w3', 'w4'], name: 'Great Hall' },
+    ];
+    expect(resolveRoomMetaForLoop({ id: 'w1,w2,w3,w4' }, rooms)?.name).toBe('Great Hall');
+    expect(resolveRoomMetaForLoop({ id: 'w9,w10' }, rooms)).toBeNull();
+  });
+
+  it('places safe eye/teleport point strictly inside L-shaped polygons', () => {
+    // L-shaped room whose bounding-box center (3, 3) lies OUTSIDE the polygon.
+    const lPolygon = [
+      { x: 0, y: 0 },
+      { x: 6, y: 0 },
+      { x: 6, y: 2 },
+      { x: 2, y: 2 },
+      { x: 2, y: 6 },
+      { x: 0, y: 6 },
+    ];
+    expect(pointInPolygon({ x: 3, y: 3 }, lPolygon)).toBe(false);
+
+    const pt = findSafeRoomPoint({ id: 'l-room', points: lPolygon });
+    expect(pointInPolygon({ x: pt.x, y: pt.z }, lPolygon)).toBe(true);
+  });
+
+  it('builds camera orbit and first-person eye targets respecting activeBaseY', () => {
+    const targets = buildRoomCameraTargets({
+      closedLoops: [
+        {
+          id: FLOOR1_ROOM_ID,
+          area: 30,
+          points: [
+            { x: 0, y: 0 },
+            { x: 6, y: 0 },
+            { x: 6, y: 5 },
+            { x: 0, y: 5 },
+          ],
+          bounds: { minX: 0, maxX: 6, minY: 0, maxY: 5, width: 6, depth: 5, centerX: 3, centerY: 2.5 },
+        },
+        {
+          id: 'unlabeled',
+          area: 12,
+          points: [
+            { x: 0, y: 0 },
+            { x: 4, y: 0 },
+            { x: 4, y: 3 },
+            { x: 0, y: 3 },
+          ],
+        },
+      ],
+      rooms: [{ id: FLOOR1_ROOM_ID, name: 'Primary Suite' }],
+      activeBaseY: 3.15,
+    });
+
+    expect(targets).toHaveLength(2);
+    expect(targets[0].name).toBe('Primary Suite');
+    expect(targets[0].eyePos).toEqual([3, 3.15 + 1.65, 2.5]);
+    expect(targets[0].orbitTarget[1]).toBeCloseTo(3.15 + 0.9, 5);
+    expect(targets[1].name).toBe('Room 2');
+  });
+});
+
+describe('Building bounds, AR placement scaling, & Walk motion', () => {
+  it('computes default bounds for empty floors and stacked bounds across all floors', () => {
+    const fallback = computeBuildingBounds({ walls: [] });
+    expect(fallback.span).toBe(8);
+    expect(fallback.maxHeight).toBe(3);
+
+    const stacked = computeBuildingBounds({
+      allFloors: multiFloorDesign.floors,
+      activeFloorId: 'floor-0',
+      floorBaseYs: [0, 3.15],
+      showAllFloors: true,
+    });
+    expect(stacked.width).toBeCloseTo(6, 5);
+    expect(stacked.depth).toBeCloseTo(5, 5);
+    expect(stacked.span).toBeCloseTo(6, 5);
+    expect(stacked.minY).toBe(0);
+    expect(stacked.maxY).toBeCloseTo(6.15, 5);
+    expect(stacked.maxHeight).toBeCloseTo(6.15, 5);
+  });
+
+  it('computes tabletop (~85 cm) and 1:1 life-size AR transforms', () => {
+    const bounds = { minX: 0, maxX: 10, minZ: 0, maxZ: 6, minY: 0, maxY: 3, centerX: 5, centerZ: 3, width: 10, depth: 6, span: 10, maxHeight: 3 };
+    const tabletop = computeArScenePlacement({ bounds, scaleMode: 'tabletop', tabletopTargetM: 0.85 });
+    expect(tabletop.scale).toBeCloseTo(0.085, 5);
+    expect(tabletop.offset[0]).toBeCloseTo(-0.425, 5);
+    expect(tabletop.offset[1]).toBe(0);
+    expect(tabletop.offset[2]).toBeCloseTo(-0.255, 5);
+    expect(tabletop.scaleLabel).toBe('Tabletop (~85 cm)');
+
+    const lifesize = computeArScenePlacement({ bounds, scaleMode: 'lifesize' });
+    expect(lifesize.scale).toBe(1);
+    expect(lifesize.offset).toEqual([-5, 0, -3]);
+    expect(lifesize.scaleLabel).toBe('1:1 Life-Size');
+  });
+
+  it('computes yaw-aligned directional walk motion with diagonal normalization', () => {
+    const fwd = computeWalkMotion({ yaw: 0, moveX: 0, moveY: 1, deltaSec: 0.1, speedMps: 2.0 });
+    expect(fwd.dx).toBeCloseTo(0, 6);
+    expect(fwd.dz).toBeCloseTo(-0.2, 6);
+
+    const strafe = computeWalkMotion({ yaw: 0, moveX: 1, moveY: 0, deltaSec: 0.1, speedMps: 2.0 });
+    expect(strafe.dx).toBeCloseTo(0.2, 6);
+    expect(strafe.dz).toBeCloseTo(0, 6);
+
+    const diag = computeWalkMotion({ yaw: 0, moveX: 1, moveY: 1, deltaSec: 0.5, speedMps: 2.0 });
+    // deltaSec capped at 0.1s and vector normalized to unit magnitude => distance = 0.2m
+    expect(Math.hypot(diag.dx, diag.dz)).toBeCloseTo(0.2, 5);
+  });
+});
+
+describe('Apple AR .USDZ Export Pipeline', () => {
+  it('prepareSceneForUsdz populates missing vertex normals before USDZExporter serialization', () => {
+    const scene = new THREE.Scene();
+    const geom = new THREE.BoxGeometry(1, 1, 1);
+    geom.deleteAttribute('normal');
+    expect(geom.attributes.normal).toBeUndefined();
+    scene.add(new THREE.Mesh(geom, new THREE.MeshStandardMaterial({ color: '#cccccc' })));
+
+    prepareSceneForUsdz(scene);
+    expect(geom.attributes.normal).toBeDefined();
+    expect(geom.attributes.normal.count).toBeGreaterThan(0);
+  });
+
+  it('builds a valid uncompressed .usdz ZIP archive containing model.usda', async () => {
+    const buf = await buildUsdzBuffer(multiFloorDesign);
+    expect(buf).toBeInstanceOf(Uint8Array);
+    expect(buf.byteLength).toBeGreaterThan(200);
+
+    // ZIP local file header magic: PK\x03\x04 (0x50, 0x4b, 0x03, 0x04)
+    expect(buf[0]).toBe(0x50);
+    expect(buf[1]).toBe(0x4b);
+    expect(buf[2]).toBe(0x03);
+    expect(buf[3]).toBe(0x04);
+
+    // Uncompressed USDZ archive exposes ASCII 'model.usda' header + USD prims directly
+    const ascii = new TextDecoder('latin1').decode(buf);
+    expect(ascii).toContain('model.usda');
+    expect(ascii).toContain('#usda 1.0');
+  });
+
+  it('exports empty designs safely and creates canonical model/vnd.usdz+zip Blob', async () => {
+    const { blob, filename, byteLength } = await buildUsdzBlob(
+      { floors: [] },
+      { projectName: 'Seaside/Concept!' },
+    );
+    expect(filename).toBe('SeasideConcept.usdz');
+    expect(blob.type).toBe('model/vnd.usdz+zip');
+    expect(byteLength).toBeGreaterThan(0);
+  });
+});
+
+describe('Phone Stereo VR — Multi-Floor Room Targets, Orientation Quaternions, & Step Detector', () => {
+  it('builds stacked room targets across all floors with unique composite IDs and baseY', () => {
+    const targets = buildAllFloorRoomTargets({
+      allFloors: multiFloorDesign.floors,
+      floorBaseYs: [0, 3.15],
+    });
+    expect(targets).toHaveLength(2);
+    expect(targets[0].id).toBe(`floor-0:${FLOOR0_ROOM_ID}`);
+    expect(targets[0].name).toBe('Living Room · GF');
+    expect(targets[0].baseY).toBe(0);
+    expect(targets[1].id).toBe(`floor-1:${FLOOR1_ROOM_ID}`);
+    expect(targets[1].name).toBe('Primary Suite · 1F');
+    expect(targets[1].baseY).toBeCloseTo(3.15, 5);
+  });
+
+  it('produces normalized deviceorientation quaternions in both portrait and landscape', () => {
+    const portrait = computeDeviceOrientationQuaternion({ alpha: 0, beta: 90, gamma: 0, screenAngle: 0 });
+    expect(Math.hypot(...portrait)).toBeCloseTo(1, 5);
+    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(...portrait));
+    // Looking forward upright horizontally (-Z) -> vertical y component ~ 0
+    expect(Math.abs(forward.y)).toBeLessThan(1e-5);
+
+    const landscape = computeDeviceOrientationQuaternion({ alpha: 35, beta: 10, gamma: -88, screenAngle: 90 });
+    expect(Math.hypot(...landscape)).toBeCloseTo(1, 5);
+  });
+
+  it('detects real walking step impulses while filtering resting gravity & rapid bounce', () => {
+    const detector = createStepWalkDetector({ thresholdMps2: 2.0, minIntervalMs: 300, boostDurationSec: 0.6 });
+    // Resting gravity baseline initialization -> no step triggered
+    expect(detector.pushSample(0, 9.81, 0, 100, false)).toBe(false);
+    expect(detector.pushSample(0.05, 9.79, 0.02, 150, false)).toBe(false);
+
+    // Physical footstep peak (+3.5 m/s² vertical linear impulse)
+    expect(detector.pushSample(0, 3.5, 0, 500, true)).toBe(true);
+    expect(detector.getStepCount()).toBe(1);
+    expect(detector.consumeFactor(0.1)).toBeGreaterThan(0.5);
+
+    // Rapid bounce within 300ms cooldown does not double-count
+    expect(detector.pushSample(0, 4.0, 0, 620, true)).toBe(false);
+    expect(detector.getStepCount()).toBe(1);
+
+    // After returning near rest & waiting past cooldown, next step fires
+    expect(detector.pushSample(0, 0.1, 0, 800, true)).toBe(false);
+    expect(detector.pushSample(0, 3.2, 0, 950, true)).toBe(true);
+    expect(detector.getStepCount()).toBe(2);
+  });
+
+  it('computes floor & furniture double-tap destination targets safely', () => {
+    // Floor surface hit -> exact target
+    expect(computeWalkTargetFromHit({
+      point: { x: 4.2, y: 0, z: 3.1 },
+      faceNormal: { x: 0, y: 1, z: 0 },
+    })).toEqual({ x: 4.2, z: 3.1 });
+
+    // Vertical sofa front face -> stops 0.72m in front of the sofa
+    const dest = computeWalkTargetFromHit({
+      point: { x: 2.0, y: 0.4, z: 3.0 },
+      faceNormal: { x: 0, y: 0, z: -1 },
+      standOffDist: 0.72,
+    });
+    expect(dest.x).toBeCloseTo(2.0, 5);
+    expect(dest.z).toBeCloseTo(2.28, 5);
+  });
+
+  it('recognizes fast double-taps while ignoring long drags and slow taps', () => {
+    const tap = createDoubleTapDetector({ maxDelayMs: 350, maxDistPx: 45, maxDragPx: 14 });
+    // First quick tap
+    tap.onDown(100, 200);
+    expect(tap.onUp(102, 202, 1000)).toBe(false);
+    // Second quick tap within 220ms and 10px
+    tap.onDown(108, 198);
+    expect(tap.onUp(110, 198, 1220)).toBe(true);
+
+    // Drag-look gesture (> 14px drag) does not trigger tap
+    tap.onDown(100, 200);
+    expect(tap.onUp(150, 200, 1400)).toBe(false);
+    tap.onDown(150, 200);
+    expect(tap.onUp(151, 201, 1550)).toBe(false);
+  });
+});

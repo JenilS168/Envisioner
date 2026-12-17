@@ -4,6 +4,18 @@ import react from '@vitejs/plugin-react'
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
+  server: {
+    host: true,
+    allowedHosts: [
+      '.lhr.life',
+      '.lhrtunnel.link',
+      '.trycloudflare.com',
+      '.loca.lt',
+      '.pinggy.link',
+      '.pinggy-free.link',
+      '.pinggy.net',
+    ],
+  },
   build: {
     chunkSizeWarningLimit: 750,
     rollupOptions: {
