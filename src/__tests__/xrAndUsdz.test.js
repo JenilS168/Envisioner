@@ -332,6 +332,59 @@ describe('Phone Stereo VR — Multi-Floor Room Targets, Orientation Quaternions,
     expect(detector.getStepCount()).toBe(2);
   });
 
+  it('ignores accelerometer spikes while rotating phone and resolves left/right/back step direction', () => {
+    const detector = createStepWalkDetector({
+      thresholdMps2: 2.6,
+      minIntervalMs: 360,
+      boostDurationSec: 0.4,
+      maxRotDegPerSec: 38,
+      rotCooldownMs: 220,
+    });
+
+    // Establish portrait gravity (+9.81 Y) cleanly
+    expect(detector.pushSample(0, 0, 0, 100, true, { gravX: 0, gravY: 9.81, gravZ: 0 })).toBe(false);
+
+    // Turning phone (rotBeta = 85 deg/s) suppresses step even with large acceleration
+    expect(
+      detector.pushSample(0, 4.0, 0, 200, true, {
+        gravX: 0, gravY: 13.81, gravZ: 0,
+        rotAlpha: 0, rotBeta: 85, rotGamma: 0,
+      })
+    ).toBe(false);
+    expect(detector.getStepCount()).toBe(0);
+
+    // Within rotation cooldown (280ms < 200+220ms), still suppressed
+    expect(
+      detector.pushSample(0, 4.0, 0, 280, true, {
+        gravX: 0, gravY: 13.81, gravZ: 0,
+        rotAlpha: 0, rotBeta: 0, rotGamma: 0,
+      })
+    ).toBe(false);
+    expect(detector.getStepCount()).toBe(0);
+
+    // Sideways step RIGHT (+X push-off followed by vertical impact) in landscape-left (+X up, -Y right!)
+    const landDet = createStepWalkDetector({ thresholdMps2: 2.6, minIntervalMs: 360, boostDurationSec: 0.4 });
+    landDet.pushSample(0, 0, 0, 100, true, { gravX: 9.81, gravY: 0, gravZ: 0 });
+    // Push-off toward physical RIGHT in landscape-left (-Y_phone)
+    landDet.pushSample(0.2, -2.1, 0, 160, true, { gravX: 10.01, gravY: -2.1, gravZ: 0 });
+    // Vertical footstep impact (+X_phone)
+    expect(
+      landDet.pushSample(3.2, -1.6, 0, 210, true, { gravX: 13.01, gravY: -1.6, gravZ: 0 })
+    ).toBe(true);
+    const sideMotion = landDet.consumeMotion(0.05);
+    expect(sideMotion.moveX).toBeGreaterThan(0.5);
+    expect(sideMotion.moveY).toBe(0);
+
+    // Step BACKWARD (+Z_phone) moves backward cleanly (moveY < 0, moveX === 0)
+    const backDet = createStepWalkDetector({ thresholdMps2: 2.6, minIntervalMs: 360, boostDurationSec: 0.4 });
+    backDet.pushSample(0, 0, 0, 100, true, { gravX: 0, gravY: 9.81, gravZ: 0 });
+    backDet.pushSample(0, 0.3, 2.2, 160, true, { gravX: 0, gravY: 10.11, gravZ: 2.2 });
+    expect(backDet.pushSample(0, 3.3, 1.4, 210, true, { gravX: 0, gravY: 13.11, gravZ: 1.4 })).toBe(true);
+    const backMotion = backDet.consumeMotion(0.05);
+    expect(backMotion.moveX).toBe(0);
+    expect(backMotion.moveY).toBeLessThan(-0.5);
+  });
+
   it('computes floor & furniture double-tap destination targets safely', () => {
     // Floor surface hit -> exact target
     expect(computeWalkTargetFromHit({

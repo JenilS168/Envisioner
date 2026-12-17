@@ -711,6 +711,7 @@ export function PhoneVrRig({
       if (!latestRef.current.stepSensorEnabled) return;
       const lin = e.acceleration;
       const raw = e.accelerationIncludingGravity;
+      const rot = e.rotationRate;
       const useLin = lin && Number.isFinite(lin.x) && Number.isFinite(lin.y) && Number.isFinite(lin.z);
       const vec = useLin ? lin : raw;
       if (!vec) return;
@@ -719,7 +720,15 @@ export function PhoneVrRig({
         vec.y ?? 0,
         vec.z ?? 0,
         e.timeStamp || performance.now(),
-        Boolean(useLin)
+        Boolean(useLin),
+        {
+          gravX: raw?.x,
+          gravY: raw?.y,
+          gravZ: raw?.z,
+          rotAlpha: rot?.alpha ?? 0,
+          rotBeta: rot?.beta ?? 0,
+          rotGamma: rot?.gamma ?? 0,
+        }
       );
     };
 
@@ -834,14 +843,15 @@ export function PhoneVrRig({
       }
     }
 
-    const stepFactor = latestRef.current.stepSensorEnabled
-      ? (stepDetectorRef.current?.consumeFactor(dt) ?? 0)
-      : 0;
+    const stepVec = latestRef.current.stepSensorEnabled
+      ? (stepDetectorRef.current?.consumeMotion(dt) ?? { moveX: 0, moveY: 0 })
+      : { moveX: 0, moveY: 0 };
     const isHolding = Boolean(holdWalkRef?.current?.active);
     if (latestRef.current.autoWalk || isHolding) {
       moveY += 1;
-    } else if (stepFactor > 0) {
-      moveY += stepFactor;
+    } else if (stepVec.moveX !== 0 || stepVec.moveY !== 0) {
+      moveX += stepVec.moveX;
+      moveY += stepVec.moveY;
     }
 
     const pos = posRef.current;

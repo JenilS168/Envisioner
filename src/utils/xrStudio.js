@@ -373,56 +373,200 @@ export function computeDeviceOrientationQuaternion({
 }
 
 /**
- * Real-life walking / walk-in-place pedometer detector from `devicemotion` samples.
- * Isolates physical step impulses while ignoring gentle head rotation.
+ * Real-life walking / walk-in-place pedometer & direction detector from `devicemotion` samples.
+ * - Uses `rotationRate` (deg/s) gating so turning or rotating the phone NEVER causes phantom steps.
+ * - Uses Earth gravity vector projection so only true vertical footsteps trigger stepping,
+ *   while capturing initial horizontal push-off to distinguish Forward, Backward, Left, and Right steps.
  */
 export function createStepWalkDetector({
-  thresholdMps2 = 2.1,
-  minIntervalMs = 340,
-  boostDurationSec = 0.68,
+  thresholdMps2 = 2.75,
+  minIntervalMs = 380,
+  boostDurationSec = 0.42,
+  maxRotDegPerSec = 38,
+  rotCooldownMs = 240,
 } = {}) {
-  let gBaseline = null;
+  let gMagBaseline = null;
+  let gVec = null; // Proper acceleration gravity vector (+UP in phone coords)
   let lastStepMs = -Infinity;
+  let rotSuppressUntilMs = -Infinity;
   let boostRemainingSec = 0;
+  let activeMoveX = 0;
+  let activeMoveY = 0;
   let stepCount = 0;
   let armed = true;
+  let onset = null; // { fwd, right, t } captured at push-off before braking recoil
+
+  const projectSample = (ax, ay, az, hasLinearAccel, extra = {}) => {
+    const { gravX, gravY, gravZ } = extra;
+    const hasGrav = Number.isFinite(gravX) && Number.isFinite(gravY) && Number.isFinite(gravZ);
+
+    // Derive pure linear acceleration and Earth +UP unit vector in phone space
+    let lx = ax;
+    let ly = ay;
+    let lz = az;
+
+    if (hasLinearAccel && hasGrav) {
+      const gx = gravX - ax;
+      const gy = gravY - ay;
+      const gz = gravZ - az;
+      if (!gVec) gVec = { x: gx, y: gy, z: gz };
+      else {
+        gVec.x = gVec.x * 0.85 + gx * 0.15;
+        gVec.y = gVec.y * 0.85 + gy * 0.15;
+        gVec.z = gVec.z * 0.85 + gz * 0.15;
+      }
+    } else if (!hasLinearAccel) {
+      const rawMag = Math.hypot(ax, ay, az);
+      if (gMagBaseline === null) {
+        gMagBaseline = rawMag;
+        gVec = { x: ax, y: ay, z: az };
+        return null;
+      }
+      gMagBaseline = gMagBaseline * 0.88 + rawMag * 0.12;
+      gVec = {
+        x: gVec.x * 0.9 + ax * 0.1,
+        y: gVec.y * 0.9 + ay * 0.1,
+        z: gVec.z * 0.9 + az * 0.1,
+      };
+      lx = ax - gVec.x;
+      ly = ay - gVec.y;
+      lz = az - gVec.z;
+    }
+
+    if (!gVec) {
+      // Fallback when caller omits gravity vector completely (e.g. unit tests / basic sensors)
+      return {
+        aVert: Math.hypot(lx, ly, lz),
+        aFwd: -lz,
+        aRight: lx,
+      };
+    }
+
+    const gLen = Math.hypot(gVec.x, gVec.y, gVec.z);
+    if (gLen < 2.0) {
+      return {
+        aVert: Math.hypot(lx, ly, lz),
+        aFwd: -lz,
+        aRight: lx,
+      };
+    }
+
+    const ux = gVec.x / gLen;
+    const uy = gVec.y / gLen;
+    const uz = gVec.z / gLen;
+
+    // Vertical bounce component along Earth +UP
+    const aVert = Math.abs(lx * ux + ly * uy + lz * uz);
+
+    // Project camera forward (0, 0, -1) onto horizontal plane orthogonal to upUnit
+    const dotFwdUp = -uz;
+    let fx = -dotFwdUp * ux;
+    let fy = -dotFwdUp * uy;
+    let fz = -1 - dotFwdUp * uz;
+    const fLen = Math.hypot(fx, fy, fz);
+    if (fLen > 0.15) {
+      fx /= fLen;
+      fy /= fLen;
+      fz /= fLen;
+    } else {
+      fx = 0;
+      fy = 0;
+      fz = -1;
+    }
+
+    // Horizontal Right axis = fwdHoriz x upUnit
+    let rx = fy * uz - fz * uy;
+    let ry = fz * ux - fx * uz;
+    let rz = fx * uy - fy * ux;
+    const rLen = Math.hypot(rx, ry, rz);
+    if (rLen > 1e-4) {
+      rx /= rLen;
+      ry /= rLen;
+      rz /= rLen;
+    }
+
+    return {
+      aVert,
+      aFwd: lx * fx + ly * fy + lz * fz,
+      aRight: lx * rx + ly * ry + lz * rz,
+    };
+  };
 
   return {
-    pushSample(ax, ay, az, timestampMs = 0, hasLinearAccel = false) {
+    pushSample(ax, ay, az, timestampMs = 0, hasLinearAccel = false, extra = {}) {
       if (!Number.isFinite(ax) || !Number.isFinite(ay) || !Number.isFinite(az)) return false;
-      const mag = Math.hypot(ax, ay, az);
 
-      let dynMag;
-      if (hasLinearAccel) {
-        dynMag = mag;
-      } else {
-        if (gBaseline === null) {
-          gBaseline = mag;
-          return false;
-        }
-        gBaseline = gBaseline * 0.88 + mag * 0.12;
-        dynMag = Math.abs(mag - gBaseline);
+      const rotAlpha = extra?.rotAlpha ?? 0;
+      const rotBeta = extra?.rotBeta ?? 0;
+      const rotGamma = extra?.rotGamma ?? 0;
+      const rotSpeed = Math.hypot(rotAlpha, rotBeta, rotGamma);
+
+      if (rotSpeed > maxRotDegPerSec) {
+        rotSuppressUntilMs = timestampMs + rotCooldownMs;
+        armed = false;
+        onset = null;
+        return false;
       }
 
-      if (dynMag < thresholdMps2 * 0.55) {
+      const proj = projectSample(ax, ay, az, hasLinearAccel, extra);
+      if (!proj) return false;
+
+      if (timestampMs < rotSuppressUntilMs) {
+        onset = null;
+        return false;
+      }
+
+      const { aVert, aFwd, aRight } = proj;
+      const horizMag = Math.hypot(aFwd, aRight);
+
+      // Capture first push-off direction within a short pre-impact window so braking recoil doesn't flip direction
+      if (horizMag >= 1.1 && (!onset || timestampMs - onset.t > 240)) {
+        onset = { fwd: aFwd, right: aRight, t: timestampMs };
+      }
+
+      if (aVert < thresholdMps2 * 0.5) {
         armed = true;
       }
 
-      if (armed && dynMag >= thresholdMps2 && timestampMs - lastStepMs >= minIntervalMs) {
+      if (armed && aVert >= thresholdMps2 && timestampMs - lastStepMs >= minIntervalMs) {
+        const ref = onset && timestampMs - onset.t <= 240 ? onset : { fwd: aFwd, right: aRight };
+        const absFwd = Math.abs(ref.fwd);
+        const absRight = Math.abs(ref.right);
+
+        if (absRight >= 1.15 && absRight > absFwd * 1.25) {
+          activeMoveX = Math.sign(ref.right);
+          activeMoveY = 0;
+        } else if (ref.fwd <= -1.25 && absFwd > absRight * 1.25) {
+          activeMoveX = 0;
+          activeMoveY = -1;
+        } else {
+          activeMoveX = 0;
+          activeMoveY = 1;
+        }
+
         lastStepMs = timestampMs;
         boostRemainingSec = boostDurationSec;
         stepCount += 1;
         armed = false;
+        onset = null;
         return true;
       }
       return false;
     },
 
-    consumeFactor(deltaSec = 0) {
-      if (boostRemainingSec <= 0 || deltaSec <= 0) return 0;
-      const factor = Math.min(1, boostRemainingSec / Math.min(0.28, boostDurationSec));
+    consumeMotion(deltaSec = 0) {
+      if (boostRemainingSec <= 0 || deltaSec <= 0) return { moveX: 0, moveY: 0 };
+      const factor = Math.min(1, boostRemainingSec / Math.min(0.24, boostDurationSec));
       boostRemainingSec = Math.max(0, boostRemainingSec - Math.min(deltaSec, 0.1));
-      return factor;
+      return {
+        moveX: activeMoveX * factor,
+        moveY: activeMoveY * factor,
+      };
+    },
+
+    consumeFactor(deltaSec = 0) {
+      const m = this.consumeMotion(deltaSec);
+      return Math.hypot(m.moveX, m.moveY);
     },
 
     getStepCount() {
@@ -430,11 +574,16 @@ export function createStepWalkDetector({
     },
 
     reset() {
-      gBaseline = null;
+      gMagBaseline = null;
+      gVec = null;
       lastStepMs = -Infinity;
+      rotSuppressUntilMs = -Infinity;
       boostRemainingSec = 0;
+      activeMoveX = 0;
+      activeMoveY = 0;
       stepCount = 0;
       armed = true;
+      onset = null;
     },
   };
 }
