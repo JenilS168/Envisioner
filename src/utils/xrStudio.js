@@ -662,3 +662,101 @@ export function createDoubleTapDetector({
     },
   };
 }
+
+/**
+ * Computes Three.js sceneRoot position, Y-rotation, and uniform scale so that
+ * building-local `pivot` stays locked onto world `anchor` at any rotation or pinch scale.
+ */
+export function computeArPivotTransform({
+  anchor = { x: 0, y: 0, z: 0 },
+  pivot = { x: 0, y: 0, z: 0 },
+  scale = 1,
+  yawRad = 0,
+} = {}) {
+  const s = Math.max(0.01, scale || 1);
+  const dx = (pivot.x || 0) * s;
+  const dy = (pivot.y || 0) * s;
+  const dz = (pivot.z || 0) * s;
+  const c = Math.cos(yawRad || 0);
+  const si = Math.sin(yawRad || 0);
+  // Three.js rotation.y = yaw transforms (dx, dz) -> (dx*c + dz*si, -dx*si + dz*c)
+  const rotX = dx * c + dz * si;
+  const rotZ = -dx * si + dz * c;
+  return {
+    position: [
+      ((anchor.x || 0) - rotX) || 0,
+      ((anchor.y || 0) - dy) || 0,
+      ((anchor.z || 0) - rotZ) || 0,
+    ],
+    rotationY: yawRad || 0,
+    scale: s,
+  };
+}
+
+/**
+ * Walks upward along an Object3D ancestor chain looking for interactive XR/VR userData tags
+ * (`door`, `window`, or `vr-beacon`).
+ */
+export function findRayTargetUserData(object, maxDepth = 6) {
+  let cur = object;
+  for (let i = 0; i < maxDepth && cur; i++) {
+    const kind = cur.userData?.kind;
+    if (kind === 'door' || kind === 'window' || kind === 'vr-beacon') {
+      return cur.userData;
+    }
+    cur = cur.parent;
+  }
+  return null;
+}
+
+/**
+ * State machine for hands-free VR gaze fuse triggers (doors, windows, room pads).
+ * Fills `progress` `0..1` while dwelling on a target and enforces post-trigger cooldown.
+ */
+export function createGazeFuseController({
+  fuseDurationSec = 1.05,
+  cooldownSec = 2.0,
+} = {}) {
+  let activeKey = null;
+  let elapsedSec = 0;
+  let cooldownMap = new Map();
+
+  return {
+    update({ targetKey = null, payload = null, deltaSec = 0, nowSec = 0 } = {}) {
+      if (!targetKey || deltaSec <= 0) {
+        activeKey = null;
+        elapsedSec = 0;
+        return { progress: 0, triggered: null };
+      }
+
+      const coolUntil = cooldownMap.get(targetKey) ?? -Infinity;
+      if (nowSec < coolUntil) {
+        activeKey = null;
+        elapsedSec = 0;
+        return { progress: 0, triggered: null };
+      }
+
+      if (targetKey !== activeKey) {
+        activeKey = targetKey;
+        elapsedSec = 0;
+      }
+
+      elapsedSec += Math.min(deltaSec, 0.1);
+      const progress = Math.min(1, elapsedSec / Math.max(0.2, fuseDurationSec));
+      if (elapsedSec >= fuseDurationSec) {
+        cooldownMap.set(targetKey, nowSec + cooldownSec);
+        activeKey = null;
+        elapsedSec = 0;
+        return { progress: 1, triggered: payload };
+      }
+
+      return { progress, triggered: null };
+    },
+
+    reset() {
+      activeKey = null;
+      elapsedSec = 0;
+      cooldownMap.clear();
+    },
+  };
+}

@@ -2,12 +2,15 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
+  computeArPivotTransform,
   computeArScenePlacement,
   computeDeviceOrientationQuaternion,
   computeWalkMotion,
   computeWalkTargetFromHit,
   createDoubleTapDetector,
+  createGazeFuseController,
   createStepWalkDetector,
+  findRayTargetUserData,
 } from '../utils/xrStudio';
 import { resolveWalkStep } from '../utils/walkPhysics';
 
@@ -134,6 +137,8 @@ export function WebXrManager({
     arPlaced: false,
     arAnchor: new THREE.Vector3(0, 0, -2.5),
     arScaleMode: 'tabletop',
+    arYaw: 0,
+    arScaleFactor: 1,
     savedBg: null,
     raycaster: new THREE.Raycaster(),
     tempMat: new THREE.Matrix4(),
@@ -165,25 +170,32 @@ export function WebXrManager({
     };
   }, [bounds, activeBaseY, spawnPoint, walkCollider, skyBg, onXrStateChange, onXrError]);
 
+  const applyArTransform = (root) => {
+    if (!root) return;
+    const st = stateRef.current;
+    const { bounds: b, spawnPoint: sp, activeBaseY: baseY } = latestRef.current;
+    const isLifesize = st.arScaleMode === 'lifesize';
+    const baseScale = isLifesize ? 1 : computeArScenePlacement({ bounds: b, scaleMode: 'tabletop' }).scale;
+    const pivot = isLifesize
+      ? { x: sp?.x ?? 0, y: baseY ?? 0, z: sp?.z ?? 4 }
+      : { x: b?.centerX ?? 0, y: b?.minY ?? 0, z: b?.centerZ ?? 0 };
+    const tr = computeArPivotTransform({
+      anchor: st.arAnchor,
+      pivot,
+      scale: baseScale * st.arScaleFactor,
+      yawRad: st.arYaw,
+    });
+    root.scale.setScalar(tr.scale);
+    root.rotation.set(0, tr.rotationY, 0);
+    root.position.set(tr.position[0], tr.position[1], tr.position[2]);
+  };
+
   useEffect(() => {
     stateRef.current.arScaleMode = arScaleMode;
     const st = stateRef.current;
     const root = sceneRootRef?.current;
     if (st.active && st.mode === 'ar' && root) {
-      if (arScaleMode === 'lifesize') {
-        const sp = latestRef.current.spawnPoint;
-        const baseY = latestRef.current.activeBaseY ?? 0;
-        root.scale.setScalar(1);
-        root.position.set(-(sp?.x ?? 0), -baseY, -(sp?.z ?? 4));
-      } else {
-        const { scale, offset } = computeArScenePlacement({ bounds, scaleMode: arScaleMode });
-        root.scale.setScalar(scale);
-        root.position.set(
-          st.arAnchor.x + offset[0],
-          st.arAnchor.y + offset[1],
-          st.arAnchor.z + offset[2]
-        );
-      }
+      applyArTransform(root);
     }
   }, [arScaleMode, bounds, sceneRootRef]);
 
@@ -218,12 +230,15 @@ export function WebXrManager({
       const root = sceneRootRef?.current;
       if (root) {
         root.position.set(0, 0, 0);
+        root.rotation.set(0, 0, 0);
         root.scale.setScalar(1);
         root.visible = true;
       }
+      st.arYaw = 0;
+      st.arScaleFactor = 1;
       if (reticleRef.current) reticleRef.current.visible = false;
       vrBeamGroupRef.current?.clear();
-      latestRef.current.onXrStateChange?.({ active: false, mode: null, arPlaced: false, hasHit: false });
+      latestRef.current.onXrStateChange?.({ active: false, mode: null, arPlaced: false, hasHit: false, arScalePct: 100 });
     };
 
     const anchorArAt = (point) => {
@@ -231,27 +246,16 @@ export function WebXrManager({
       if (!root) return;
       st.arAnchor.copy(point);
       st.arPlaced = true;
-      if (st.arScaleMode === 'lifesize') {
-        const sp = latestRef.current.spawnPoint;
-        const baseY = latestRef.current.activeBaseY ?? 0;
-        root.scale.setScalar(1);
-        root.position.set(
-          point.x - (sp?.x ?? 0),
-          point.y - baseY,
-          point.z - (sp?.z ?? 4)
-        );
-      } else {
-        const { scale, offset } = computeArScenePlacement({ bounds: latestRef.current.bounds, scaleMode: st.arScaleMode });
-        root.scale.setScalar(scale);
-        root.position.set(
-          point.x + offset[0],
-          point.y + offset[1],
-          point.z + offset[2]
-        );
-      }
+      applyArTransform(root);
       root.visible = true;
       if (reticleRef.current) reticleRef.current.visible = false;
-      latestRef.current.onXrStateChange?.({ active: true, mode: 'ar', arPlaced: true, hasHit: st.hasHit });
+      latestRef.current.onXrStateChange?.({
+        active: true,
+        mode: 'ar',
+        arPlaced: true,
+        hasHit: st.hasHit,
+        arScalePct: Math.round(st.arScaleFactor * 100),
+      });
     };
 
     const handleVrTeleport = (controller) => {
@@ -423,7 +427,49 @@ export function WebXrManager({
         if (!st.active || st.mode !== 'ar') return;
         st.arPlaced = false;
         if (reticleRef.current) reticleRef.current.visible = st.hasHit;
-        latestRef.current.onXrStateChange?.({ active: true, mode: 'ar', arPlaced: false, hasHit: st.hasHit });
+        latestRef.current.onXrStateChange?.({
+          active: true,
+          mode: 'ar',
+          arPlaced: false,
+          hasHit: st.hasHit,
+          arScalePct: Math.round(st.arScaleFactor * 100),
+        });
+      },
+
+      rotateAr(deltaYawRad) {
+        const root = sceneRootRef?.current;
+        if (!st.active || st.mode !== 'ar' || !root || !Number.isFinite(deltaYawRad)) return;
+        st.arYaw += deltaYawRad;
+        applyArTransform(root);
+      },
+
+      scaleArBy(multiplier) {
+        const root = sceneRootRef?.current;
+        if (!st.active || st.mode !== 'ar' || !root || !Number.isFinite(multiplier)) return;
+        st.arScaleFactor = Math.max(0.2, Math.min(4.0, st.arScaleFactor * multiplier));
+        applyArTransform(root);
+        latestRef.current.onXrStateChange?.({
+          active: true,
+          mode: 'ar',
+          arPlaced: st.arPlaced,
+          hasHit: st.hasHit,
+          arScalePct: Math.round(st.arScaleFactor * 100),
+        });
+      },
+
+      resetArAdjustments() {
+        const root = sceneRootRef?.current;
+        if (!st.active || st.mode !== 'ar' || !root) return;
+        st.arYaw = 0;
+        st.arScaleFactor = 1;
+        applyArTransform(root);
+        latestRef.current.onXrStateChange?.({
+          active: true,
+          mode: 'ar',
+          arPlaced: st.arPlaced,
+          hasHit: st.hasHit,
+          arScalePct: 100,
+        });
       },
 
       teleportVrToRoom(target) {
@@ -580,6 +626,7 @@ export function PhoneVrRig({
   stepSensorEnabled = true,
   eyeHeight = 1.62,
   vrCmdRef = null,
+  onGazeAction = null,
   onHudUpdate = null,
 }) {
   const { gl, scene, camera } = useThree();
@@ -615,12 +662,18 @@ export function PhoneVrRig({
   const dragRef = useRef(null);
   const hudTimerRef = useRef(0);
   const walkGoalRef = useRef({ active: false, x: 0, z: 0, stallSec: 0, elapsed: 0 });
+  const gazeFuseRef = useRef(null);
+  if (!gazeFuseRef.current) {
+    gazeFuseRef.current = createGazeFuseController({ fuseDurationSec: 1.05, cooldownSec: 2.0 });
+  }
+  const gazeSampleRef = useRef({ t: 0, key: null, payload: null, label: '' });
   const latestRef = useRef({
     sceneRootRef,
     walkCollider,
     autoWalk,
     stepSensorEnabled,
     eyeHeight,
+    onGazeAction,
     onHudUpdate,
   });
 
@@ -631,9 +684,10 @@ export function PhoneVrRig({
       autoWalk,
       stepSensorEnabled,
       eyeHeight,
+      onGazeAction,
       onHudUpdate,
     };
-  }, [sceneRootRef, walkCollider, autoWalk, stepSensorEnabled, eyeHeight, onHudUpdate]);
+  }, [sceneRootRef, walkCollider, autoWalk, stepSensorEnabled, eyeHeight, onGazeAction, onHudUpdate]);
 
   // Temp scratch math objects (zero GC per frame)
   const scratch = useMemo(() => ({
@@ -667,6 +721,7 @@ export function PhoneVrRig({
       pendingRecenter: true,
     };
     stepDetectorRef.current?.reset();
+    gazeFuseRef.current?.reset();
 
     if (vrCmdRef) {
       vrCmdRef.current = {
@@ -915,8 +970,72 @@ export function PhoneVrRig({
     pos.smoothY += (pos.footY - pos.smoothY) * (1 - Math.exp(-16 * dt));
     camera.position.set(pos.x, pos.smoothY + (latestRef.current.eyeHeight ?? 1.62), pos.z);
 
+    // Hands-free VR Gaze raycast against Doors, Windows, and Room Teleport Pads
+    const gazeSample = gazeSampleRef.current;
+    gazeSample.t += dt;
+    const rootObj = latestRef.current.sceneRootRef?.current;
+    if (rootObj && gazeSample.t >= 0.085) {
+      gazeSample.t = 0;
+      scratch.raycaster.setFromCamera({ x: 0, y: 0 }, camera);
+      const hits = scratch.raycaster.intersectObject(rootObj, true);
+      let matched = null;
+      let hitDist = Infinity;
+      for (const h of hits) {
+        if (!h.object?.visible) continue;
+        const tag = findRayTargetUserData(h.object);
+        if (!tag) continue;
+        if (tag.kind === 'vr-beacon' && (h.distance < 1.3 || h.distance > 32)) continue;
+        if ((tag.kind === 'door' || tag.kind === 'window') && h.distance > 5.0) continue;
+        matched = tag;
+        hitDist = h.distance;
+        break;
+      }
+      if (matched && hitDist < Infinity) {
+        if (matched.kind === 'door') {
+          gazeSample.key = `door:${matched.doorId}`;
+          gazeSample.label = 'Door';
+          gazeSample.payload = matched;
+        } else if (matched.kind === 'window') {
+          gazeSample.key = `window:${matched.windowId}`;
+          gazeSample.label = 'Window';
+          gazeSample.payload = matched;
+        } else if (matched.kind === 'vr-beacon' && matched.target) {
+          gazeSample.key = `beacon:${matched.target.id}`;
+          gazeSample.label = matched.target.name;
+          gazeSample.payload = matched;
+        }
+      } else {
+        gazeSample.key = null;
+        gazeSample.label = '';
+        gazeSample.payload = null;
+      }
+    }
+
+    const gazeResult = gazeFuseRef.current?.update({
+      targetKey: gazeSample.key,
+      payload: gazeSample.payload,
+      deltaSec: dt,
+      nowSec: performance.now() / 1000,
+    }) || { progress: 0, triggered: null };
+
+    if (gazeResult.triggered) {
+      const trig = gazeResult.triggered;
+      if (trig.kind === 'vr-beacon' && trig.target) {
+        walkGoalRef.current.active = false;
+        const base = trig.target.baseY ?? 0;
+        pos.x = trig.target.centerX;
+        pos.z = trig.target.centerZ;
+        pos.footY = base;
+        pos.smoothY = base;
+        pos.floorIdx = trig.target.floorIdx ?? 0;
+      } else {
+        latestRef.current.onGazeAction?.(trig);
+      }
+    }
+
     hudTimerRef.current += dt;
-    if (hudTimerRef.current >= 0.2 && latestRef.current.onHudUpdate) {
+    const hudInterval = gazeResult.progress > 0 ? 0.08 : 0.2;
+    if (hudTimerRef.current >= hudInterval && latestRef.current.onHudUpdate) {
       hudTimerRef.current = 0;
       latestRef.current.onHudUpdate({
         footY: pos.footY,
@@ -924,6 +1043,8 @@ export function PhoneVrRig({
         stepCount: stepDetectorRef.current?.getStepCount() ?? 0,
         hasGyro: g.hasGyro,
         movingToSpot: goal.active,
+        gazeProgress: gazeResult.progress,
+        gazeLabel: gazeResult.progress > 0 ? gazeSample.label : '',
       });
     }
 

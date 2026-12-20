@@ -2095,7 +2095,22 @@ kbd {
   display: flex;
 }
 
+.view3d-ar-gesture-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: all;
+  touch-action: none;
+  cursor: grab;
+}
+
+.view3d-ar-gesture-layer:active {
+  cursor: grabbing;
+}
+
 .view3d-ar-pill {
+  position: relative;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -2114,6 +2129,8 @@ kbd {
 }
 
 .view3d-ar-controls {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
@@ -2359,6 +2376,39 @@ kbd {
   pointer-events: none;
 }
 
+.view3d-phonevr-reticle {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 21;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;
+}
+
+.view3d-phonevr-reticle.left {
+  left: 25%;
+}
+
+.view3d-phonevr-reticle.right {
+  left: 75%;
+}
+
+.view3d-phonevr-reticle-label {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(12, 18, 22, 0.8);
+  border: 1px solid rgba(45, 212, 191, 0.48);
+  color: #ccfbf1;
+  font-family: var(--font-mono);
+  font-size: 0.61rem;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
 .view3d-phonevr-bar {
   position: relative;
   z-index: 22;
@@ -2421,6 +2471,105 @@ kbd {
   background: var(--accent-primary);
   border-color: var(--accent-primary);
   color: var(--text-inverse);
+}
+
+/* Walk Mode Corner 2D Mini-Map HUD */
+.view3d-minimap {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 13;
+  display: flex;
+  flex-direction: column;
+  width: 158px;
+  border-radius: var(--radius-md);
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--border-medium);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  pointer-events: all;
+}
+
+.view3d-minimap.is-collapsed {
+  width: auto;
+}
+
+.view3d-minimap-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.view3d-minimap.is-collapsed .view3d-minimap-header {
+  border-bottom: none;
+}
+
+.view3d-minimap-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.view3d-minimap-title svg {
+  color: var(--accent-primary);
+  flex-shrink: 0;
+}
+
+.view3d-minimap-chevron {
+  color: var(--text-muted);
+  font-size: 0.6rem;
+  flex-shrink: 0;
+}
+
+.view3d-minimap-svg {
+  display: block;
+  width: 100%;
+  height: 142px;
+  background: rgba(15, 23, 28, 0.06);
+}
+
+.view3d-minimap-room {
+  fill: rgba(var(--accent-primary-rgb), 0.12);
+  stroke: none;
+}
+
+.view3d-minimap-stair {
+  fill: rgba(245, 158, 11, 0.34);
+  stroke: rgba(217, 119, 6, 0.85);
+  stroke-width: 1;
+}
+
+.view3d-minimap-wall {
+  stroke: var(--text-primary);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  opacity: 0.85;
+}
+
+.view3d-minimap-cone {
+  fill: rgba(20, 184, 166, 0.34);
+}
+
+.view3d-minimap-dot {
+  fill: #0d9488;
+  stroke: #ffffff;
+  stroke-width: 1.6;
 }
 
 /* ==========================================================================
@@ -5397,6 +5546,14 @@ kbd {
     max-width: calc(100% - 16px);
     bottom: 8px;
   }
+  .view3d-minimap {
+    top: 94px;
+    left: 8px;
+    width: 124px;
+  }
+  .view3d-minimap-svg {
+    height: 112px;
+  }
 }
 
 @media (max-width: 560px) {
@@ -5638,6 +5795,7 @@ kbd {
 .view3d-xr-btn:focus-visible,
 .view3d-ar-btn:focus-visible,
 .view3d-phonevr-hold-btn:focus-visible,
+.view3d-minimap-header:focus-visible,
 .view3d-elev-btn:focus-visible,
 .hdr-account-btn:focus-visible,
 .auth-google-btn:focus-visible,

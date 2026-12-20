@@ -366,20 +366,107 @@ export function ArSessionOverlay({
   onChangeArScaleMode,
   onPlaceHere,
   onResetPlacement,
+  onRotateAr,
+  onScaleAr,
+  onResetArAdjust,
   onExitAr,
 }) {
   const isAr = xrState?.active && xrState?.mode === 'ar';
+  const arPlaced = Boolean(xrState?.arPlaced);
+  const scalePct = Math.round(xrState?.arScalePct ?? 100);
+  const gestureRef = useRef({ mode: null, lastX: 0, lastDist: 0 });
+
+  const handleTouchStart = (e) => {
+    if (!arPlaced) return;
+    const touches = e.touches;
+    if (touches.length === 1) {
+      gestureRef.current = { mode: 'rotate', lastX: touches[0].clientX, lastDist: 0 };
+    } else if (touches.length >= 2) {
+      const dist = Math.hypot(
+        touches[1].clientX - touches[0].clientX,
+        touches[1].clientY - touches[0].clientY,
+      );
+      gestureRef.current = { mode: 'pinch', lastX: 0, lastDist: Math.max(10, dist) };
+    }
+  };
+
+  const handleTouchMove = (e) => {
+    if (!arPlaced) return;
+    const touches = e.touches;
+    if (touches.length === 1 && gestureRef.current.mode === 'rotate') {
+      const x = touches[0].clientX;
+      const dx = x - gestureRef.current.lastX;
+      gestureRef.current.lastX = x;
+      if (Math.abs(dx) > 0.2) onRotateAr?.(dx * 0.0085);
+    } else if (touches.length >= 2) {
+      const dist = Math.hypot(
+        touches[1].clientX - touches[0].clientX,
+        touches[1].clientY - touches[0].clientY,
+      );
+      if (gestureRef.current.mode !== 'pinch') {
+        gestureRef.current = { mode: 'pinch', lastX: 0, lastDist: Math.max(10, dist) };
+        return;
+      }
+      if (dist > 10 && gestureRef.current.lastDist > 10) {
+        const mult = dist / gestureRef.current.lastDist;
+        gestureRef.current.lastDist = dist;
+        if (Math.abs(mult - 1) > 0.002) onScaleAr?.(mult);
+      }
+    }
+  };
+
+  const handleTouchEnd = (e) => {
+    if (e.touches.length === 1) {
+      gestureRef.current = { mode: 'rotate', lastX: e.touches[0].clientX, lastDist: 0 };
+    } else if (e.touches.length === 0) {
+      gestureRef.current = { mode: null, lastX: 0, lastDist: 0 };
+    }
+  };
+
+  const handlePointerDown = (e) => {
+    if (!arPlaced || e.pointerType !== 'mouse') return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    gestureRef.current = { mode: 'mouse-rotate', lastX: e.clientX, lastDist: 0 };
+  };
+
+  const handlePointerMove = (e) => {
+    if (!arPlaced || e.pointerType !== 'mouse' || gestureRef.current.mode !== 'mouse-rotate') return;
+    const dx = e.clientX - gestureRef.current.lastX;
+    gestureRef.current.lastX = e.clientX;
+    if (Math.abs(dx) > 0.2) onRotateAr?.(dx * 0.0085);
+  };
+
+  const handlePointerUp = (e) => {
+    if (e.pointerType !== 'mouse') return;
+    gestureRef.current = { mode: null, lastX: 0, lastDist: 0 };
+  };
+
   return (
     <div
       ref={overlayRef}
       className={`view3d-ar-dom-overlay${isAr ? ' active' : ''}`}
       style={{ display: isAr ? 'flex' : 'none' }}
     >
+      {arPlaced && (
+        <div
+          className="view3d-ar-gesture-layer"
+          aria-label="Drag with one finger to rotate model, or pinch with two fingers to resize"
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchEnd}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+        />
+      )}
+
       <div className="view3d-ar-pill">
         <Move3d size={14} className="view3d-walk-icon" aria-hidden="true" />
         <span>
-          {xrState?.arPlaced
-            ? 'AR Anchored'
+          {arPlaced
+            ? `AR Anchored · ${scalePct}% · Drag rotate / Pinch resize`
             : xrState?.hasHit
             ? 'Surface detected — tap Place Model'
             : 'Move phone slowly to scan floor or table'}
@@ -401,14 +488,25 @@ export function ArSessionOverlay({
         >
           1:1 Real Size
         </button>
-        {!xrState?.arPlaced ? (
+        {!arPlaced ? (
           <button type="button" className="view3d-ar-btn primary" onClick={onPlaceHere}>
             Place Model
           </button>
         ) : (
-          <button type="button" className="view3d-ar-btn" onClick={onResetPlacement}>
-            Move Anchor
-          </button>
+          <>
+            <button type="button" className="view3d-ar-btn" onClick={onResetPlacement}>
+              Move Anchor
+            </button>
+            <button
+              type="button"
+              className="view3d-ar-btn"
+              onClick={onResetArAdjust}
+              title="Reset model rotation and scale"
+            >
+              <RotateCcw size={12} aria-hidden="true" />
+              <span>Reset Pose</span>
+            </button>
+          </>
         )}
         <button type="button" className="view3d-ar-btn danger" onClick={onExitAr}>
           Exit AR
@@ -568,6 +666,52 @@ export function TouchWalkOverlay({
   );
 }
 
+function PhoneVrEyeReticle({ sideClass, progress = 0, label = '' }) {
+  const clamped = Math.max(0, Math.min(1, progress));
+  const r = 14;
+  const circ = 2 * Math.PI * r;
+  const active = Boolean(label) || clamped > 0.02;
+
+  return (
+    <div
+      className={`view3d-phonevr-reticle ${sideClass}${active ? ' active' : ''}`}
+      aria-hidden="true"
+    >
+      <svg width="36" height="36" viewBox="0 0 36 36">
+        <circle
+          cx="18"
+          cy="18"
+          r={r}
+          fill="none"
+          stroke={active ? 'rgba(13, 148, 136, 0.28)' : 'rgba(255, 255, 255, 0.25)'}
+          strokeWidth="2.2"
+        />
+        {clamped > 0.01 && (
+          <circle
+            cx="18"
+            cy="18"
+            r={r}
+            fill="none"
+            stroke="#2dd4bf"
+            strokeWidth="2.8"
+            strokeLinecap="round"
+            strokeDasharray={circ.toFixed(2)}
+            strokeDashoffset={(circ * (1 - clamped)).toFixed(2)}
+            transform="rotate(-90 18 18)"
+          />
+        )}
+        <circle
+          cx="18"
+          cy="18"
+          r={active ? 3.2 : 2.1}
+          fill={active ? '#5eead4' : 'rgba(255, 255, 255, 0.85)'}
+        />
+      </svg>
+      {label ? <span className="view3d-phonevr-reticle-label">{label}</span> : null}
+    </div>
+  );
+}
+
 /**
  * Minimal unobtrusive HUD overlay for Phone-in-Box Stereo Cardboard VR mode.
  */
@@ -589,10 +733,14 @@ export function PhoneVrOverlay({
   const floorName = floorLabels[floorIdx] || (floorIdx === 0 ? 'Ground Floor' : `Floor ${floorIdx}`);
   const elevY = (hudState?.footY ?? 0).toFixed(2);
   const steps = hudState?.stepCount ?? 0;
+  const gazeProgress = hudState?.gazeProgress ?? 0;
+  const gazeLabel = hudState?.gazeLabel ?? '';
 
   return (
     <div className="view3d-phonevr-overlay" role="region" aria-label="Phone Stereo VR controls">
       <div className="view3d-phonevr-divider" aria-hidden="true" />
+      <PhoneVrEyeReticle sideClass="left" progress={gazeProgress} label={gazeLabel} />
+      <PhoneVrEyeReticle sideClass="right" progress={gazeProgress} label={gazeLabel} />
 
       <div className="view3d-phonevr-bar">
         <span className="view3d-phonevr-status">
@@ -666,6 +814,168 @@ export function PhoneVrOverlay({
             : 'Double-tap anywhere to go · or Hold here'}
         </span>
       </button>
+    </div>
+  );
+}
+
+/**
+ * Compact collapsible corner 2D floor-plan mini-map rendered during Walk Mode.
+ */
+export function WalkMiniMap({
+  visible,
+  floors = [],
+  loopsByFloor = [],
+  floorIdx = 0,
+  floorLabel = 'Ground Floor',
+  walker = null,
+}) {
+  const [collapsed, setCollapsed] = useState(false);
+  if (!visible) return null;
+
+  const safeIdx = Math.max(0, Math.min(floorIdx ?? 0, Math.max(0, floors.length - 1)));
+  const activeFloor = floors[safeIdx] || floors[0] || {};
+  const walls = activeFloor.walls || [];
+  const stairs = activeFloor.stairs || [];
+  const loops = loopsByFloor[safeIdx] || loopsByFloor[0] || [];
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+
+  const expandPt = (x, y) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  };
+
+  for (const w of walls) {
+    expandPt(w?.start?.x, w?.start?.y);
+    expandPt(w?.end?.x, w?.end?.y);
+  }
+  for (const loop of loops) {
+    for (const pt of loop?.points || []) {
+      expandPt(pt?.x, pt?.y);
+    }
+  }
+  for (const st of stairs) {
+    const hw = (st?.width ?? 1) / 2;
+    const hd = (st?.run ?? 3) / 2;
+    expandPt((st?.x ?? 0) - hw, (st?.y ?? 0) - hd);
+    expandPt((st?.x ?? 0) + hw, (st?.y ?? 0) + hd);
+  }
+  if (walker && Number.isFinite(walker.x) && Number.isFinite(walker.z)) {
+    expandPt(walker.x, walker.z);
+  }
+
+  if (!Number.isFinite(minX)) {
+    minX = -5;
+    maxX = 5;
+    minY = -5;
+    maxY = 5;
+  }
+
+  const rawW = Math.max(2, maxX - minX);
+  const rawH = Math.max(2, maxY - minY);
+  const vb = 140;
+  const pad = 12;
+  const scale = Math.min((vb - pad * 2) / rawW, (vb - pad * 2) / rawH);
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  const toSvgX = (x) => vb / 2 + (x - cx) * scale;
+  const toSvgY = (y) => vb / 2 + (y - cy) * scale;
+
+  const hasWalker = walker && Number.isFinite(walker.x) && Number.isFinite(walker.z);
+  const wx = hasWalker ? toSvgX(walker.x) : vb / 2;
+  const wy = hasWalker ? toSvgY(walker.z) : vb / 2;
+  const yaw = walker?.yaw ?? 0;
+  const fwdX = -Math.sin(yaw);
+  const fwdY = -Math.cos(yaw);
+  const coneLen = 26;
+  const halfFov = 0.56;
+  const cosA = Math.cos(halfFov);
+  const sinA = Math.sin(halfFov);
+  const leg1X = wx + (fwdX * cosA - fwdY * sinA) * coneLen;
+  const leg1Y = wy + (fwdX * sinA + fwdY * cosA) * coneLen;
+  const leg2X = wx + (fwdX * cosA + fwdY * sinA) * coneLen;
+  const leg2Y = wy + (-fwdX * sinA + fwdY * cosA) * coneLen;
+
+  return (
+    <div
+      className={`view3d-minimap${collapsed ? ' is-collapsed' : ''}`}
+      role="region"
+      aria-label={`Walk mini-map: ${floorLabel}`}
+    >
+      <button
+        type="button"
+        className="view3d-minimap-header"
+        onClick={() => setCollapsed((c) => !c)}
+        title={collapsed ? 'Expand 2D Mini-Map' : 'Minimize 2D Mini-Map'}
+      >
+        <span className="view3d-minimap-title">
+          <Compass size={11} aria-hidden="true" />
+          <span>{floorLabel}</span>
+        </span>
+        <span className="view3d-minimap-chevron">{collapsed ? 'Show' : 'Hide'}</span>
+      </button>
+
+      {!collapsed && (
+        <svg
+          className="view3d-minimap-svg"
+          viewBox={`0 0 ${vb} ${vb}`}
+          role="img"
+          aria-label="Live floor plan position and view direction"
+        >
+          {loops.map((loop, idx) => {
+            const pts = (loop?.points || []).map((pt) => `${toSvgX(pt.x).toFixed(1)},${toSvgY(pt.y).toFixed(1)}`).join(' ');
+            if (!pts) return null;
+            return <polygon key={loop.id || `r-${idx}`} points={pts} className="view3d-minimap-room" />;
+          })}
+
+          {stairs.map((st, idx) => {
+            const sx = toSvgX(st.x ?? 0);
+            const sy = toSvgY(st.y ?? 0);
+            const sw = Math.max(3, (st.width ?? 1) * scale);
+            const sd = Math.max(4, (st.run ?? 3) * scale);
+            const deg = st.rotation ?? 0;
+            return (
+              <rect
+                key={st.id || `st-${idx}`}
+                x={sx - sw / 2}
+                y={sy - sd / 2}
+                width={sw}
+                height={sd}
+                rx={1.5}
+                transform={`rotate(${deg} ${sx.toFixed(1)} ${sy.toFixed(1)})`}
+                className="view3d-minimap-stair"
+              />
+            );
+          })}
+
+          {walls.map((w, idx) => (
+            <line
+              key={w.id || `w-${idx}`}
+              x1={toSvgX(w.start.x)}
+              y1={toSvgY(w.start.y)}
+              x2={toSvgX(w.end.x)}
+              y2={toSvgY(w.end.y)}
+              className="view3d-minimap-wall"
+            />
+          ))}
+
+          {hasWalker && (
+            <g className="view3d-minimap-walker">
+              <polygon
+                points={`${wx.toFixed(1)},${wy.toFixed(1)} ${leg1X.toFixed(1)},${leg1Y.toFixed(1)} ${leg2X.toFixed(1)},${leg2Y.toFixed(1)}`}
+                className="view3d-minimap-cone"
+              />
+              <circle cx={wx} cy={wy} r="4.2" className="view3d-minimap-dot" />
+            </g>
+          )}
+        </svg>
+      )}
     </div>
   );
 }

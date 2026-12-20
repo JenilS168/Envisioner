@@ -25,6 +25,7 @@ import {
   RoomPresetsPopover,
   SectionCutPopover,
   TouchWalkOverlay,
+  WalkMiniMap,
   WalkRoomBar,
   XrStudioPopover,
 } from './StudioXrControls';
@@ -207,7 +208,7 @@ function WallSegment({
 // ---------------------------------------------------------------------------
 // Door3D — frame + openable panel
 // ---------------------------------------------------------------------------
-function Door3D({ door, wallStart, wallAngle, wallUx, wallUz, wallLength, wallThickness, isSelected, onClick, frameColor, panelColor }) {
+function Door3D({ door, floorId = null, wallStart, wallAngle, wallUx, wallUz, wallLength, wallThickness, isSelected, onClick, frameColor, panelColor }) {
   const { position: tPos, width: doorW, height: doorH, isOpen, hingeSide = 'left', swingDir = 1 } = door;
   const style = getDoorStyleId(door);
   const centreMetre = tPos * wallLength;
@@ -347,8 +348,12 @@ function Door3D({ door, wallStart, wallAngle, wallUx, wallUz, wallLength, wallTh
   };
 
   return (
-    <group position={[worldX, 0, worldZ]} rotation={[0, -wallAngle, 0]}
-      onClick={(e) => { e.stopPropagation(); onClick && onClick(); }}>
+    <group
+      position={[worldX, 0, worldZ]}
+      rotation={[0, -wallAngle, 0]}
+      userData={{ kind: 'door', doorId: door.id, floorId }}
+      onClick={(e) => { e.stopPropagation(); onClick && onClick(); }}
+    >
       <mesh position={[-doorW / 2 + frameThick / 2, doorH / 2, 0]} castShadow>
         <boxGeometry args={[frameThick, doorH, frameDepth]} />
         <meshStandardMaterial color={frameCol} roughness={0.8} />
@@ -373,7 +378,7 @@ function Door3D({ door, wallStart, wallAngle, wallUx, wallUz, wallLength, wallTh
 // ---------------------------------------------------------------------------
 // Window3D — frame + style-aware semi-transparent glass panes
 // ---------------------------------------------------------------------------
-function Window3D({ win, wallStart, wallAngle, wallUx, wallUz, wallLength, wallThickness, isSelected, onClick, frameColor, glassColor }) {
+function Window3D({ win, floorId = null, wallStart, wallAngle, wallUx, wallUz, wallLength, wallThickness, isSelected, onClick, frameColor, glassColor }) {
   const { position: tPos, width: winW, height: winH, sillHeight, isOpen = false } = win;
   const style = getWindowStyleId(win);
   const centreMetre = tPos * wallLength;
@@ -535,6 +540,7 @@ function Window3D({ win, wallStart, wallAngle, wallUx, wallUz, wallLength, wallT
     <group
       position={[worldX, sillHeight, worldZ]}
       rotation={[0, -wallAngle, 0]}
+      userData={{ kind: 'window', windowId: win.id, floorId }}
       onClick={(e) => { e.stopPropagation(); onClick && onClick(); }}
     >
       <mesh position={[-winW / 2 + frameThick / 2, winH / 2, 0]}>
@@ -793,7 +799,7 @@ function CantileverSlab3D({ strips, wallHeight = 3, roofColor, roofPreset, isExt
 // Resolves per-wall material (wall.material) with fallback to globals.
 // ---------------------------------------------------------------------------
 function Wall3D({
-  wall, wallDoors, wallWindows, isSelected, isUnsupported, selectedId,
+  floorId = null, wall, wallDoors, wallWindows, isSelected, isUnsupported, selectedId,
   onWallClick, onDoorClick, onWindowClick,
   globalMaterials,
   wallOpacity = 1, wallTransparent = false, wallWireframe = false,
@@ -883,6 +889,40 @@ function Wall3D({
     onClick: (e) => { e.stopPropagation(); onWallClick && onWallClick(); },
   };
 
+  const wallOpenings = (
+    <>
+      {wallDoors.map((door) => (
+        <Door3D
+          key={door.id}
+          door={door}
+          floorId={floorId}
+          wallStart={start} wallAngle={geom.angle}
+          wallUx={geom.ux} wallUz={geom.uz}
+          wallLength={geom.length} wallThickness={thickness}
+          isSelected={door.id === selectedId}
+          frameColor={globalMaterials.doorFrameColor}
+          panelColor={globalMaterials.doorPanelColor}
+          onClick={() => onDoorClick && onDoorClick(door.id)}
+        />
+      ))}
+
+      {wallWindows.map((win) => (
+        <Window3D
+          key={win.id}
+          win={win}
+          floorId={floorId}
+          wallStart={start} wallAngle={geom.angle}
+          wallUx={geom.ux} wallUz={geom.uz}
+          wallLength={geom.length} wallThickness={thickness}
+          isSelected={win.id === selectedId}
+          frameColor={globalMaterials.windowFrameColor}
+          glassColor={globalMaterials.windowGlassColor}
+          onClick={() => onWindowClick && onWindowClick(win.id)}
+        />
+      ))}
+    </>
+  );
+
   if (cuts.length === 0) {
     const midX = start.x + (end.x - start.x) / 2;
     const midZ = start.y + (end.y - start.y) / 2;
@@ -894,32 +934,7 @@ function Wall3D({
           height={height}
           {...segmentProps}
         />
-        {wallDoors.map((door) => (
-          <Door3D
-            key={door.id}
-            door={door}
-            wallStart={start} wallAngle={geom.angle}
-            wallUx={geom.ux} wallUz={geom.uz}
-            wallLength={geom.length} wallThickness={thickness}
-            isSelected={door.id === selectedId}
-            frameColor={globalMaterials.doorFrameColor}
-            panelColor={globalMaterials.doorPanelColor}
-            onClick={() => onDoorClick && onDoorClick(door.id)}
-          />
-        ))}
-        {wallWindows.map((win) => (
-          <Window3D
-            key={win.id}
-            win={win}
-            wallStart={start} wallAngle={geom.angle}
-            wallUx={geom.ux} wallUz={geom.uz}
-            wallLength={geom.length} wallThickness={thickness}
-            isSelected={win.id === selectedId}
-            frameColor={globalMaterials.windowFrameColor}
-            glassColor={globalMaterials.windowGlassColor}
-            onClick={() => onWindowClick && onWindowClick(win.id)}
-          />
-        ))}
+        {wallOpenings}
       </>
     );
   }
@@ -935,34 +950,7 @@ function Wall3D({
           {...segmentProps}
         />
       ))}
-
-      {wallDoors.map((door) => (
-        <Door3D
-          key={door.id}
-          door={door}
-          wallStart={start} wallAngle={geom.angle}
-          wallUx={geom.ux} wallUz={geom.uz}
-          wallLength={geom.length} wallThickness={thickness}
-          isSelected={door.id === selectedId}
-          frameColor={globalMaterials.doorFrameColor}
-          panelColor={globalMaterials.doorPanelColor}
-          onClick={() => onDoorClick && onDoorClick(door.id)}
-        />
-      ))}
-
-      {wallWindows.map((win) => (
-        <Window3D
-          key={win.id}
-          win={win}
-          wallStart={start} wallAngle={geom.angle}
-          wallUx={geom.ux} wallUz={geom.uz}
-          wallLength={geom.length} wallThickness={thickness}
-          isSelected={win.id === selectedId}
-          frameColor={globalMaterials.windowFrameColor}
-          glassColor={globalMaterials.windowGlassColor}
-          onClick={() => onWindowClick && onWindowClick(win.id)}
-        />
-      ))}
+      {wallOpenings}
     </>
   );
 }
@@ -2033,6 +2021,7 @@ function FloorScene({
           return (
             <Wall3D
               key={wall.id}
+              floorId={floorId}
               wall={wall}
               wallDoors={wd}
               wallWindows={ww}
@@ -2344,7 +2333,7 @@ function WalkthroughControls({
   const bodyRef = useRef({ footY: activeBaseY, smoothY: activeBaseY, floorIdx: 0 });
   const dragRef = useRef(null);
   const wasActiveRef = useRef(false);
-  const hudSyncRef = useRef({ t: 0, floorIdx: -1, eye: -1 });
+  const hudSyncRef = useRef({ t: 0, floorIdx: -1, eye: -1, x: Infinity, z: Infinity, yaw: Infinity });
   const walkGoalRef = useRef({ active: false, x: 0, z: 0, stallSec: 0, elapsed: 0 });
   const raycasterRef = useRef(null);
   if (!raycasterRef.current) raycasterRef.current = new THREE.Raycaster();
@@ -2368,6 +2357,9 @@ function WalkthroughControls({
         camera.rotation.order = 'YXZ';
         camera.rotation.set(lookRef.current.pitch, lookRef.current.yaw, 0);
         latestRef.current.onWalkHudChange?.({
+          x: target.centerX,
+          z: target.centerZ,
+          yaw: lookRef.current.yaw,
           footY: targetFootY,
           floorIdx: bodyRef.current.floorIdx,
           eyeOffset: eye,
@@ -2386,6 +2378,9 @@ function WalkthroughControls({
         lookRef.current.eyeOffset = nextEye;
         camera.position.y = bodyRef.current.smoothY + nextEye;
         latestRef.current.onWalkHudChange?.({
+          x: camera.position.x,
+          z: camera.position.z,
+          yaw: lookRef.current.yaw,
           footY: bodyRef.current.footY,
           floorIdx: bodyRef.current.floorIdx,
           eyeOffset: nextEye,
@@ -2446,7 +2441,14 @@ function WalkthroughControls({
       camera.position.set(sx, spawnY + 1.65, sz);
       camera.rotation.order = 'YXZ';
       camera.rotation.set(-0.04, yaw, 0);
-      latestRef.current.onWalkHudChange?.({ footY: spawnY, floorIdx: spawnFloorIdx, eyeOffset: 1.65 });
+      latestRef.current.onWalkHudChange?.({
+        x: sx,
+        z: sz,
+        yaw,
+        footY: spawnY,
+        floorIdx: spawnFloorIdx,
+        eyeOffset: 1.65,
+      });
     }
 
     const dom = gl.domElement;
@@ -2602,21 +2604,83 @@ function WalkthroughControls({
     camera.position.y = body.smoothY + lookRef.current.eyeOffset;
 
     hudSyncRef.current.t += dt;
-    if (
-      hudSyncRef.current.t >= 0.18 ||
-      hudSyncRef.current.floorIdx !== body.floorIdx ||
-      Math.abs(hudSyncRef.current.eye - lookRef.current.eyeOffset) > 0.04
-    ) {
-      hudSyncRef.current = { t: 0, floorIdx: body.floorIdx, eye: lookRef.current.eyeOffset };
-      latestRef.current.onWalkHudChange?.({
-        footY: body.footY,
-        floorIdx: body.floorIdx,
-        eyeOffset: lookRef.current.eyeOffset,
-      });
+    if (hudSyncRef.current.t >= 0.06) {
+      const movedEnough =
+        hudSyncRef.current.floorIdx !== body.floorIdx ||
+        Math.abs(hudSyncRef.current.eye - lookRef.current.eyeOffset) > 0.04 ||
+        Math.hypot(hudSyncRef.current.x - camera.position.x, hudSyncRef.current.z - camera.position.z) > 0.03 ||
+        Math.abs(hudSyncRef.current.yaw - lookRef.current.yaw) > 0.02;
+      if (movedEnough) {
+        hudSyncRef.current = {
+          t: 0,
+          floorIdx: body.floorIdx,
+          eye: lookRef.current.eyeOffset,
+          x: camera.position.x,
+          z: camera.position.z,
+          yaw: lookRef.current.yaw,
+        };
+        latestRef.current.onWalkHudChange?.({
+          x: camera.position.x,
+          z: camera.position.z,
+          yaw: lookRef.current.yaw,
+          footY: body.footY,
+          floorIdx: body.floorIdx,
+          eyeOffset: lookRef.current.eyeOffset,
+        });
+      } else {
+        hudSyncRef.current.t = 0;
+      }
     }
   });
 
   return null;
+}
+
+/**
+ * Subtle floor teleport ring pads displayed only during Phone Stereo VR for hands-free gaze hopping.
+ */
+function VrTeleportBeacons({ visible, roomTargets = [], activeFloorIdx = 0 }) {
+  if (!visible || !roomTargets || roomTargets.length < 2) return null;
+  return (
+    <group name="vr-teleport-beacons">
+      {roomTargets.map((room) => {
+        const sameFloor = room.floorIdx === activeFloorIdx;
+        return (
+          <group
+            key={room.id}
+            position={[room.centerX, (room.baseY ?? 0) + 0.025, room.centerZ]}
+            userData={{ kind: 'vr-beacon', target: room }}
+          >
+            {/* Invisible generous hit cylinder so gaze ray hits reliably without clutter */}
+            <mesh position={[0, 0.35, 0]}>
+              <cylinderGeometry args={[0.52, 0.52, 0.7, 16]} />
+              <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} />
+            </mesh>
+            <mesh rotation={[-Math.PI / 2, 0, 0]}>
+              <ringGeometry args={[0.32, 0.48, 28]} />
+              <meshBasicMaterial
+                color={sameFloor ? '#2dd4bf' : '#38bdf8'}
+                transparent
+                opacity={0.78}
+                side={THREE.DoubleSide}
+                depthWrite={false}
+              />
+            </mesh>
+            <mesh rotation={[-Math.PI / 2, 0, 0]}>
+              <circleGeometry args={[0.24, 24]} />
+              <meshBasicMaterial
+                color="#0d9488"
+                transparent
+                opacity={0.28}
+                side={THREE.DoubleSide}
+                depthWrite={false}
+              />
+            </mesh>
+          </group>
+        );
+      })}
+    </group>
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -2679,7 +2743,7 @@ export default function View3D({
   // ---------------------------------------------------------------------------
   const [viewMode, setViewMode] = useState('normal'); // 'normal' | 'xray' | 'wireframe'
   const [localWalkMode, setLocalWalkMode] = useState(false);
-  const [walkHud, setWalkHud] = useState({ footY: 0, floorIdx: 0, eyeOffset: 1.65 });
+  const [walkHud, setWalkHud] = useState({ x: 0, z: 4, yaw: 0, footY: 0, floorIdx: 0, eyeOffset: 1.65 });
   const [activePopover, setActivePopover] = useState(null); // null | 'sun' | 'cut' | 'rooms' | 'xr'
   const [sunConfig, setSunConfig] = useState(DEFAULT_SUN_CONFIG);
   const [sectionCutEnabled, setSectionCutEnabled] = useState(false);
@@ -2688,13 +2752,26 @@ export default function View3D({
   const [phoneVrActive, setPhoneVrActive] = useState(false);
   const [phoneVrAutoWalk, setPhoneVrAutoWalk] = useState(false);
   const [stepSensorEnabled, setStepSensorEnabled] = useState(true);
-  const [phoneVrHud, setPhoneVrHud] = useState({ footY: 0, floorIdx: 0, stepCount: 0, hasGyro: false });
+  const [phoneVrHud, setPhoneVrHud] = useState({
+    footY: 0,
+    floorIdx: 0,
+    stepCount: 0,
+    hasGyro: false,
+    gazeProgress: 0,
+    gazeLabel: '',
+  });
   const [xrSupport, setXrSupport] = useState(() => ({
     ...detectStaticXrHints(),
     vrSupported: false,
     arSupported: false,
   }));
-  const [xrState, setXrState] = useState({ active: false, mode: null, arPlaced: false, hasHit: false });
+  const [xrState, setXrState] = useState({
+    active: false,
+    mode: null,
+    arPlaced: false,
+    hasHit: false,
+    arScalePct: 100,
+  });
   const [xrError, setXrError] = useState('');
   const [arScaleMode, setArScaleMode] = useState('tabletop');
   const [usdzExporting, setUsdzExporting] = useState(false);
@@ -3033,6 +3110,15 @@ export default function View3D({
     }
   }
 
+  const handleVrGazeAction = useCallback((action) => {
+    if (!action) return;
+    if (action.kind === 'door' && action.doorId) {
+      onToggleDoor && onToggleDoor(action.doorId, action.floorId ?? null);
+    } else if (action.kind === 'window' && action.windowId) {
+      onToggleWindow && onToggleWindow(action.windowId, action.floorId ?? null);
+    }
+  }, [onToggleDoor, onToggleWindow]);
+
   return (
     <div ref={studioContainerRef} className="view3d-stage" style={{ width: '100%', height: '100%', position: 'relative' }}>
 
@@ -3323,6 +3409,9 @@ export default function View3D({
         onChangeArScaleMode={setArScaleMode}
         onPlaceHere={() => xrApiRef.current?.placeAtCurrentHit()}
         onResetPlacement={() => xrApiRef.current?.resetArPlacement()}
+        onRotateAr={(dYaw) => xrApiRef.current?.rotateAr(dYaw)}
+        onScaleAr={(mult) => xrApiRef.current?.scaleArBy(mult)}
+        onResetArAdjust={() => xrApiRef.current?.resetArAdjustments()}
         onExitAr={() => xrApiRef.current?.endSession()}
       />
 
@@ -3353,7 +3442,16 @@ export default function View3D({
         onLookDragDelta={(dx, dy) => walkCmdRef.current?.lookDelta(dx, dy)}
       />
 
-      {/* First-Person Walkthrough HUD Bar */}
+      {/* First-Person Walkthrough HUD Bar + Live 2D Corner Mini-Map */}
+      <WalkMiniMap
+        visible={isWalkActive && !xrState.active && !phoneVrActive}
+        floors={walkColliderFloors}
+        loopsByFloor={effectiveShowAllFloors && allFloorLoops.length > 0 ? allFloorLoops : [closedLoops]}
+        floorIdx={walkHud.floorIdx}
+        floorLabel={floorLabels[walkHud.floorIdx] || 'Ground Floor'}
+        walker={walkHud}
+      />
+
       {isWalkActive && !xrState.active && !phoneVrActive && (
         <div className="view3d-walk-hud" role="status">
           <Footprints size={13} className="view3d-walk-icon" aria-hidden="true" />
@@ -3441,6 +3539,7 @@ export default function View3D({
             autoWalk={phoneVrAutoWalk}
             stepSensorEnabled={stepSensorEnabled}
             vrCmdRef={phoneVrCmdRef}
+            onGazeAction={handleVrGazeAction}
             onHudUpdate={setPhoneVrHud}
           />
         )}
@@ -3474,6 +3573,28 @@ export default function View3D({
         />
 
         <group ref={sceneRootRef}>
+        {xrState.active && xrState.mode === 'ar' && (
+          <mesh
+            name="ar-shadow-catcher"
+            rotation={[-Math.PI / 2, 0, 0]}
+            position={[buildingBounds.centerX, buildingBounds.minY - 0.004, buildingBounds.centerZ]}
+            receiveShadow
+          >
+            <planeGeometry
+              args={[
+                Math.max(12, buildingBounds.width * 2.2),
+                Math.max(12, buildingBounds.depth * 2.2),
+              ]}
+            />
+            <shadowMaterial transparent opacity={0.34} />
+          </mesh>
+        )}
+
+        <VrTeleportBeacons
+          visible={phoneVrActive && !xrState.active}
+          roomTargets={roomTargets}
+          activeFloorIdx={phoneVrHud.floorIdx ?? 0}
+        />
 
         {effectiveShowAllFloors && allFloors.length > 0 ? (
           // ---- Show All Floors: stack every floor at its computed base Y ----

@@ -8,14 +8,17 @@ import {
   buildAllFloorRoomTargets,
   buildRoomCameraTargets,
   checkXrSupport,
+  computeArPivotTransform,
   computeArScenePlacement,
   computeBuildingBounds,
   computeDeviceOrientationQuaternion,
   computeWalkMotion,
   computeWalkTargetFromHit,
   createDoubleTapDetector,
+  createGazeFuseController,
   createStepWalkDetector,
   detectStaticXrHints,
+  findRayTargetUserData,
   findSafeRoomPoint,
   resolveRoomMetaForLoop,
 } from '../utils/xrStudio';
@@ -416,5 +419,82 @@ describe('Phone Stereo VR — Multi-Floor Room Targets, Orientation Quaternions,
     expect(tap.onUp(150, 200, 1400)).toBe(false);
     tap.onDown(150, 200);
     expect(tap.onUp(151, 201, 1550)).toBe(false);
+  });
+
+  it('keeps AR pivot world anchor stationary across rotation and pinch scaling', () => {
+    const anchor = { x: 1.5, y: 0.8, z: -2.2 };
+    const pivot = { x: 4.0, y: 0.0, z: 3.0 };
+    const applyRoot = (t, lx, ly, lz) => {
+      const sx = lx * t.scale;
+      const sy = ly * t.scale;
+      const sz = lz * t.scale;
+      const c = Math.cos(t.rotationY);
+      const s = Math.sin(t.rotationY);
+      return {
+        x: t.position[0] + sx * c + sz * s,
+        y: t.position[1] + sy,
+        z: t.position[2] - sx * s + sz * c,
+      };
+    };
+
+    for (const [scale, yawRad] of [[0.2, 0], [0.5, 1.1], [1.6, -2.35], [0.85, Math.PI]]) {
+      const tr = computeArPivotTransform({ anchor, pivot, scale, yawRad });
+      const worldPivot = applyRoot(tr, pivot.x, pivot.y, pivot.z);
+      expect(worldPivot.x).toBeCloseTo(anchor.x, 5);
+      expect(worldPivot.y).toBeCloseTo(anchor.y, 5);
+      expect(worldPivot.z).toBeCloseTo(anchor.z, 5);
+    }
+  });
+
+  it('walks Object3D ancestors to resolve door, window, and VR beacon ray targets', () => {
+    const doorGroup = new THREE.Group();
+    doorGroup.userData = { kind: 'door', doorId: 'd-1', floorId: 'f-1' };
+    const handleMesh = new THREE.Mesh();
+    const leafGroup = new THREE.Group();
+    leafGroup.add(handleMesh);
+    doorGroup.add(leafGroup);
+
+    expect(findRayTargetUserData(handleMesh)).toEqual({
+      kind: 'door',
+      doorId: 'd-1',
+      floorId: 'f-1',
+    });
+
+    const plainWall = new THREE.Mesh();
+    expect(findRayTargetUserData(plainWall)).toBeNull();
+  });
+
+  it('drives gaze dwell fuse progress, triggers once per cooldown, and resets cleanly on target switch', () => {
+    const gaze = createGazeFuseController({ fuseDurationSec: 1.0, cooldownSec: 2.0 });
+    const payload = { kind: 'door', doorId: 'd-1' };
+
+    // Single huge deltaSec is clamped to 0.1s so frame hitches cannot misfire
+    let state = gaze.update({ targetKey: 'door:d-1', payload, deltaSec: 2.5, nowSec: 0.1 });
+    expect(state.progress).toBeCloseTo(0.1, 5);
+    expect(state.triggered).toBeNull();
+
+    // Switching targets restarts dwell from 0
+    state = gaze.update({ targetKey: 'window:w-1', payload: { kind: 'window', windowId: 'w-1' }, deltaSec: 0.1, nowSec: 0.2 });
+    expect(state.progress).toBeCloseTo(0.1, 5);
+
+    // Dwell on door across steady frames until fuse fires at 1.0s
+    let triggered = null;
+    for (let i = 1; i <= 12; i++) {
+      state = gaze.update({ targetKey: 'door:d-1', payload, deltaSec: 0.1, nowSec: 1.0 + i * 0.1 });
+      if (state.triggered) {
+        triggered = state.triggered;
+        break;
+      }
+    }
+    expect(triggered).toEqual(payload);
+    expect(state.progress).toBe(1);
+
+    // Cooldown suppresses re-trigger immediately afterwards, then recovers after cooldown expires
+    const cooled = gaze.update({ targetKey: 'door:d-1', payload, deltaSec: 0.1, nowSec: 2.5 });
+    expect(cooled).toEqual({ progress: 0, triggered: null });
+
+    const rearmed = gaze.update({ targetKey: 'door:d-1', payload, deltaSec: 0.1, nowSec: 4.5 });
+    expect(rearmed.progress).toBeGreaterThan(0);
+    expect(rearmed.triggered).toBeNull();
   });
 });
