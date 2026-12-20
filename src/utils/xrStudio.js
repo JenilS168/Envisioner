@@ -379,11 +379,11 @@ export function computeDeviceOrientationQuaternion({
  *   while capturing initial horizontal push-off to distinguish Forward, Backward, Left, and Right steps.
  */
 export function createStepWalkDetector({
-  thresholdMps2 = 2.75,
-  minIntervalMs = 380,
-  boostDurationSec = 0.42,
-  maxRotDegPerSec = 38,
-  rotCooldownMs = 240,
+  thresholdMps2 = 1.32,
+  minIntervalMs = 330,
+  boostDurationSec = 0.58,
+  maxRotDegPerSec = 110,
+  rotCooldownMs = 140,
 } = {}) {
   let gMagBaseline = null;
   let gVec = null; // Proper acceleration gravity vector (+UP in phone coords)
@@ -503,7 +503,6 @@ export function createStepWalkDetector({
 
       if (rotSpeed > maxRotDegPerSec) {
         rotSuppressUntilMs = timestampMs + rotCooldownMs;
-        armed = false;
         onset = null;
         return false;
       }
@@ -518,25 +517,26 @@ export function createStepWalkDetector({
 
       const { aVert, aFwd, aRight } = proj;
       const horizMag = Math.hypot(aFwd, aRight);
+      const stepImpulse = Math.max(aVert, aVert * 0.78 + horizMag * 0.35);
 
       // Capture first push-off direction within a short pre-impact window so braking recoil doesn't flip direction
-      if (horizMag >= 1.1 && (!onset || timestampMs - onset.t > 240)) {
+      if (horizMag >= 0.7 && (!onset || timestampMs - onset.t > 260)) {
         onset = { fwd: aFwd, right: aRight, t: timestampMs };
       }
 
-      if (aVert < thresholdMps2 * 0.5) {
+      if (stepImpulse < thresholdMps2 * 0.52) {
         armed = true;
       }
 
-      if (armed && aVert >= thresholdMps2 && timestampMs - lastStepMs >= minIntervalMs) {
-        const ref = onset && timestampMs - onset.t <= 240 ? onset : { fwd: aFwd, right: aRight };
+      if (armed && stepImpulse >= thresholdMps2 && timestampMs - lastStepMs >= minIntervalMs) {
+        const ref = onset && timestampMs - onset.t <= 260 ? onset : { fwd: aFwd, right: aRight };
         const absFwd = Math.abs(ref.fwd);
         const absRight = Math.abs(ref.right);
 
-        if (absRight >= 1.15 && absRight > absFwd * 1.25) {
+        if (absRight >= 0.7 && absRight > absFwd * 1.2) {
           activeMoveX = Math.sign(ref.right);
           activeMoveY = 0;
-        } else if (ref.fwd <= -1.25 && absFwd > absRight * 1.25) {
+        } else if (ref.fwd <= -0.75 && absFwd > absRight * 1.2) {
           activeMoveX = 0;
           activeMoveY = -1;
         } else {

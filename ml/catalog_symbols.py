@@ -5,6 +5,63 @@ import numpy as np
 from dense_symbols import overlaps
 
 
+def closet_panels(icons, gray, scale, rooms=None):
+    """Split a solid closet mask only on a printed cross-panel joint.
+
+    Use the long axis of each component, with coordinates in graph pixels.
+    No guessed number of units from the length of a cabinet run.
+    """
+    for x,y,w,h,area in cv2.connectedComponentsWithStats((icons==3).astype(np.uint8))[2][1:]:
+        if min(w,h)<9 or max(w,h)>160 or min(w,h)>44 or area<.70*w*h:
+            continue
+        crop=gray[y:y+h,x:x+w]
+        vertical=h>w
+        if vertical:
+            crop=crop.T
+        depth,length=crop.shape
+        trim=max(1,depth//6)
+        core=crop[trim:-trim]
+        # Reject plain fills and weak unframed responses.
+        if np.mean(core<195)>.58 or np.std(core)<18:
+            continue
+        strength=(core<199).mean(axis=0)
+        edge=max(3,depth//4)
+        if min(strength[:edge].max(),strength[-edge:].max())<.54:
+            continue
+        points=np.flatnonzero(strength>=.75)
+        cuts=[0]
+        for run in np.split(points,np.flatnonzero(np.diff(points)>1)+1):
+            if run.size==0 or run.size>depth*.3:
+                continue
+            center=round(float(np.median(run)))
+            if min(center-cuts[-1],length-center)>=depth*.60:
+                cuts.append(center)
+        cuts.append(length)
+        spans=np.diff(cuts)
+        uniform=len(spans)>1 and spans.min()>=.70*spans.max()
+        for a,b in zip(cuts,cuts[1:]):
+            if b-a>2.6*depth:
+                continue
+            u,v,l,t=(0,a,w,b-a) if vertical else (a,0,b-a,h)
+            obj=dict(type="wardrobe",cx=float((x+u+l/2)/scale),cy=float((y+v+t/2)/scale),
+                       width=float(l/scale),height=float(t/scale),rotation=90 if vertical else 0,
+                       evidence="closet_mask_and_joints",needs_review=True)
+            if rooms is not None and uniform and area>=.87*w*h and .75*depth<=b-a<=2.1*depth:
+                # The back must meet a wall on one side only. A solid mask
+                # alone cannot tell which way the doors should face.
+                grid=rooms.T if vertical else rooms
+                i,j=(y,x) if vertical else (x,y)
+                if j>=5 and j+depth+5<=len(grid):
+                    near=grid[j-5:j,i+a:i+b]
+                    far=grid[j+depth:j+depth+5,i+a:i+b]
+                    for back,front,flip in ((near,far,False),(far,near,True)):
+                        if (np.any(back==2,axis=0).mean()>=.9 and (front>=3).mean()>.92
+                                and strength[a:a+edge].max()>=.74 and strength[b-edge:b+1].max()>=.74):
+                            obj.update(rotation=(90 if flip else 270) if vertical else (180 if flip else 0),
+                                       needs_review=False,evidence="closet_joints_and_back_wall")
+            yield obj
+
+
 def fixtures(icons, rooms, scale):
     hits = []
     for cls,kind in ((5,"toilet"),(6,"sink"),(9,"bathtub")):

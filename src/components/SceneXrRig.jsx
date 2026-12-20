@@ -658,6 +658,7 @@ export function PhoneVrRig({
   if (!stepDetectorRef.current) {
     stepDetectorRef.current = createStepWalkDetector();
   }
+  const linActiveRef = useRef(false);
   const keysRef = useRef(new Set());
   const dragRef = useRef(null);
   const hudTimerRef = useRef(0);
@@ -721,6 +722,7 @@ export function PhoneVrRig({
       pendingRecenter: true,
     };
     stepDetectorRef.current?.reset();
+    linActiveRef.current = false;
     gazeFuseRef.current?.reset();
 
     if (vrCmdRef) {
@@ -767,7 +769,13 @@ export function PhoneVrRig({
       const lin = e.acceleration;
       const raw = e.accelerationIncludingGravity;
       const rot = e.rotationRate;
-      const useLin = lin && Number.isFinite(lin.x) && Number.isFinite(lin.y) && Number.isFinite(lin.z);
+      const linValid = Boolean(
+        lin && Number.isFinite(lin.x) && Number.isFinite(lin.y) && Number.isFinite(lin.z)
+      );
+      if (linValid && Math.hypot(lin.x, lin.y, lin.z) > 0.015) {
+        linActiveRef.current = true;
+      }
+      const useLin = (linActiveRef.current && linValid) || (linValid && !raw);
       const vec = useLin ? lin : raw;
       if (!vec) return;
       stepDetectorRef.current?.pushSample(

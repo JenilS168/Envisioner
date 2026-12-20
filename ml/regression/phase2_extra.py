@@ -43,9 +43,9 @@ def cases():
 def run(port):
     endpoint = f"http://127.0.0.1:{port}"
     version = json.load(urlopen(endpoint+"/health",timeout=10))["pipeline_version"]
-    if version not in ("plan-symbols-12","plan-symbols-13"):
+    if version !="plan-symbols-14":
         raise ValueError(version)
-    out = CACHE/"phase2"/(version+"-frozen" if version=="plan-symbols-12" else version)/"extra"
+    out = CACHE/"phase2"/version/"extra"
     out.mkdir(exist_ok=True,parents=True)
     times = {}
     for key,path in cases().items():

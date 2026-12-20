@@ -10,7 +10,7 @@ from scipy.optimize import linear_sum_assignment
 
 ROOT = Path(__file__).resolve().parents[1]/"training/external_cache"
 RUNS = ROOT/"phase2"
-VERSIONS = ["plan-symbols-12-frozen","plan-symbols-13"]
+VERSIONS = ["plan-symbols-13","plan-symbols-14"]
 
 
 def read(file):
@@ -119,6 +119,9 @@ def report():
             assert row["candidate"]==row["baseline"],row["plan"]
     cubi=after["stats"]["cubi"]
     baseline=before["stats"]["cubi"]
+    assert after["stats"]["passes"]>=before["stats"]["passes"]
+    assert cubi["passes"]>=baseline["passes"]
+    assert cubi["windows"][2]-cubi["windows"][0]<=baseline["windows"][2]-baseline["windows"][0]
     assert cubi["wall_precision"]>=baseline["wall_precision"]
     assert cubi["wall_recall"]>=baseline["wall_recall"]
     for metric in ("rooms","windows","doors"):

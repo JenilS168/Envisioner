@@ -15,10 +15,11 @@ def structural_predictor(checkpoint):
         raise ValueError("The FP32 export requires the frozen envisioner_review.pkl checkpoint")
     options = ort.SessionOptions()
     options.intra_op_num_threads = max(1,int(os.environ.get("ENVISIONER_CPU_THREADS","2")))
-    options.enable_cpu_mem_arena = False
-    # Batch is fixed at one. Use serial, variable-sized global/ROI passes.
+    # Fixed batch and bounded shapes (<=512 px). Reuse allocations across
+    # the serial full sheet and the two identical 384px crop shapes.
+    options.enable_cpu_mem_arena = True
     options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-    options.enable_mem_pattern = False
+    options.enable_mem_pattern = True
     session = ort.InferenceSession(str(Path(__file__).with_name("models")/"phase2"/"structure.onnx"),
                                    sess_options=options,providers=["CPUExecutionProvider"])
     def predict(tensor):

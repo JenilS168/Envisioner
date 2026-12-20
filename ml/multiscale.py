@@ -48,7 +48,7 @@ def detail_regions(detail, rooms, tile):
 
 
 @torch.inference_mode()
-def refine_masks(image, rooms, icons, predict, device):
+def refine_masks(image, rooms, icons, predict, device, *, tile_limit=2):
     if max(image.size)<1500:
         return 0
     h,w = rooms.shape
@@ -60,7 +60,7 @@ def refine_masks(image, rooms, icons, predict, device):
     taper = np.minimum(1,(np.minimum(np.arange(tile),np.arange(tile)[::-1])+1)/32)
     blend = (taper[:,None]*taper).astype(np.float32)
     count = 0
-    for x,y in detail_regions(detail,rooms,tile):
+    for x,y in detail_regions(detail,rooms,tile)[:tile_limit]:
         tw,th = min(tile,detail.width-x),min(tile,detail.height-y)
         crop = detail.crop((x,y,x+tw,y+th))
         if crop.convert("L").getextrema()[0]>240:

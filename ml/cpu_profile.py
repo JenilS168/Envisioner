@@ -23,7 +23,8 @@ def instrument(namespace, log=False):
 
     for name in ("_model","detect_furniture","suggestions","cad_details","mixed_items",
                  "supplemental_items","read_plan_text","run_wall_extraction","detect_stairs",
-                 "refine_windows","align_openings","resolve_seating","class_mask"):
+                 "refine_windows","align_openings","resolve_seating","class_mask",
+                 "sheet_items","reconcile_openings","reconcile_symbols"):
         if name in namespace:
             namespace[name]=measure(name,namespace[name])
     if log:

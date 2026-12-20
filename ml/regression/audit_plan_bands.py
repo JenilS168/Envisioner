@@ -1,4 +1,4 @@
-"""Compare v13 against frozen v11 band exports independently of the shared fallback."""
+"""Compare v14 against frozen v11 band exports independently of the shared fallback."""
 import json
 import subprocess
 import sys
@@ -15,7 +15,7 @@ from plan_bands import band_plan
 from server import run_wall_extraction
 
 CACHE=ML/"training/external_cache/v11"
-OUT=CACHE.parent/"v13/holdout"
+OUT=CACHE.parent/"v14/holdout"
 
 
 def audit():

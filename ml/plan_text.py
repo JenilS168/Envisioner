@@ -410,17 +410,72 @@ def module_dimension(words,openings):
             pairs.append((w,h,l,r,cy,unit,conf))
 
 
-def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=(), gray=None, walls=(), openings=()):
+def interrupted_rule(view, box, token, confidence, openings):
+    """A vertical dimension split by a three-digit label. Infer cm only when
+    at least two separate door spans independently support that reading.
+    """
+    if confidence<90 or not re.fullmatch(r"[1-9]\d{2}",token):
+        return
+    h,w=view.shape
+    x,y,u,v=box
+    font=u-x
+    if font<5 or min(x,w-u)>.095*w or not 1.4*font<v-y<4*font:
+        return
+    mid=(y+v)//2
+    if y<3*font or h-v<3*font:
+        return
+    ink=view[:,x:u]<210
+    support=np.minimum(ink[y-3*font:y-2*font].mean(0),ink[v+2*font:v+3*font].mean(0))
+    if not support.size or support.max()<.8:
+        return
+    col=x+int(np.rint(np.median(np.flatnonzero(support>=.8))))
+    half=max(4,round(.7*font))
+    if not half<=col<w-half:
+        return
+    strip=view[:,col-half:col+half+1]<210
+    cross=(strip[:,:half].mean(1)>=.48)&(strip[:,half+1:].mean(1)>=.48)
+    ticks=np.flatnonzero(cross)
+    a=ticks[ticks<y-2*font]
+    b=ticks[ticks>v+2*font]
+    if not a.size or not b.size:
+        return
+    top,bottom=int(a[-1]),int(b[0])
+    length=bottom-top
+    if length<10*font or abs(mid-(top+bottom)/2)>.045*length:
+        return
+    if min(strip[top:y-2*font,half].mean(),strip[v+2*font:bottom,half].mean())<.78:
+        return
+    metres_per_px=int(token)/100/length
+    spans=[]
+    for o in openings:
+        if o.get("type")!="door" or o.get("ambiguous"):
+            continue
+        p=o["bbox_orig_px"]
+        dx,dy=p["x2"]-p["x1"],p["y2"]-p["y1"]
+        if min(dx,dy)>0 and max(dx,dy)>3*min(dx,dy) and .68<=max(dx,dy)*metres_per_px<=1.12:
+            spans.append((p["x1"],p["y1"]))
+    if not any(np.hypot(a-c,b-d)*metres_per_px>1.2 for a,b in spans for c,d in spans):
+        return
+    return dict(text=token,refLine=dict(x1=col,y1=top,x2=col,y2=bottom),
+                refLengthMeters=int(token)/100,confidence=.8)
+
+
+def soft_monochrome(image,view):
+    return (max(image.size)>=1500 and min(image.size)>=400 and
+            np.percentile(view[::8,::8],.5)<100 and
+            (np.abs(np.diff(view[::8].astype(np.int16),axis=1))>70).mean()<.002 and
+            np.ptp(np.asarray(image.resize((64,64)).convert("RGB")),axis=2).max()<4)
+
+
+def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=(), gray=None, walls=(), openings=(),
+                   *, normalize=None):
     from tesserocr import PyTessBaseAPI, PSM, RIL
     labels, suggestions, symbols = [], {}, []
     view = np.asarray(image.convert("L")) if gray is None else gray
-    # OCR normalization is independent of structural tiling. Soft monochrome
-    # enlargements still need the full detail pass for walls.
-    mono_soft=(max(image.size)>=1500 and min(image.size)>=400 and
-               np.percentile(view[::8,::8],.5)<100 and
-               (np.abs(np.diff(view[::8].astype(np.int16),axis=1))>70).mean()<.002 and
-               np.ptp(np.asarray(image.resize((64,64)).convert("RGB")),axis=2).max()<4)
-    if mono_soft or enlarged_print(image,view):
+    # The HTTP worker already sampled image detail for the tile budget.
+    if normalize is None:
+        normalize=soft_monochrome(image,view) or enlarged_print(image,view)
+    if normalize:
         size=tuple(round(n*640/max(image.size)) for n in image.size)
         small=image.resize(size,Image.Resampling.LANCZOS)
         sx,sy=image.width/small.width,image.height/small.height
@@ -430,7 +485,8 @@ def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=(), gr
         hints=[]
         result=read_plan_text(small,include_symbols,hints if stair_hints is not None else None,
                               list(map(scaled,stairs)),walls=list(map(scaled,walls)),
-                              openings=[dict(bbox_orig_px=scaled(o["bbox_orig_px"])) for o in openings])
+                              openings=[dict(o,bbox_orig_px=scaled(o["bbox_orig_px"])) for o in openings],
+                              normalize=False)
         if stair_hints is not None:
             stair_hints.extend((t,x*sx,y*sy) for t,x,y in hints)
         for row in result[0]+(result[2] if include_symbols else []):
@@ -480,6 +536,15 @@ def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=(), gr
                     key=tuple(dim["refLine"].values())
                     if key not in suggestions or dim["confidence"]>suggestions[key]["confidence"]:
                         suggestions[key]=dim
+            else:
+                for token,q,x,y,u,v in words:
+                    if turn==1:
+                        box=(left+tile.shape[0]-v,x,left+tile.shape[0]-y,u)
+                    else:
+                        box=(left+y,tile.shape[1]-u,left+v,tile.shape[1]-x)
+                    dim=interrupted_rule(view,box,token,q,openings)
+                    if dim:
+                        suggestions.setdefault(tuple(dim["refLine"].values()),dim)
             for word,token,conf,a,b,c,d in phrases(words):
                 if conf<65 or a>=c or b>=d:
                     continue

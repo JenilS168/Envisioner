@@ -17,7 +17,7 @@ import time
 
 ML = Path(__file__).resolve().parents[1]
 CACHE = ML/"training/external_cache"
-BASE = "d8025c7"
+BASE = "d9ec134"
 
 
 def worker(folder, reverse, full=False):
@@ -48,11 +48,12 @@ def worker(folder, reverse, full=False):
     if os.environ.get("ENVISIONER_BENCH_COMPACT")=="1":
         paths={key:path for key,path in paths.items() if isinstance(key,str)}
     if not full and os.environ.get("ENVISIONER_BENCH_SCANS")=="1":
-        paths.update({str(n):CACHE/f"public30/cc5k_{n}.scan.png" for n in (287,6483,7980)})
+        paths.update({str(n):CACHE/f"public30/cc5k_{n}.scan.png" for n in (287,6483,7037,7980)})
+        paths["square16mp"]=CACHE/"square16mp.png"
     if full:
         from phase2_review import source
         import numpy as np
-        report = json.loads((CACHE/"phase2/plan-symbols-13/comparison.json").read_bytes())
+        report = json.loads((CACHE/"phase2/plan-symbols-14/comparison.json").read_bytes())
         pages = report["after"]["pages"]
         paths = {name:source(name,p["domain"]) for name,p in pages.items()}
     ordered = list(reversed(paths)) if reverse else list(paths)
@@ -93,8 +94,8 @@ def compare():
                 (frozen/path).write_bytes(git("show",BASE+":ml/"+path))
         for folder in ("models","ocrdata"):
             shutil.copytree(ML/folder,frozen/folder)
-        (CACHE/"v13").mkdir(exist_ok=True)
-        (CACHE/"phase2/plan-symbols-13").mkdir(parents=True,exist_ok=True)
+        (CACHE/"v14").mkdir(exist_ok=True)
+        (CACHE/"phase2/plan-symbols-14").mkdir(parents=True,exist_ok=True)
         results = {}
         env = dict(os.environ,OMP_NUM_THREADS="1",OMP_THREAD_LIMIT="1",ENVISIONER_CPU_THREADS="1",ENVISIONER_BACKEND="onnx",
                    ENVISIONER_BENCH_SCANS="1" if "--scans" in sys.argv else "0",
@@ -107,7 +108,7 @@ def compare():
             print({version:{k:v for k,v in row.items() if k!="cases"} for version,row in data.items()},flush=True)
         name = "paired_full.json" if "--full" in sys.argv else (
             "paired_compact.json" if "--compact" in sys.argv else "paired_cpu.json")
-        (CACHE/"phase2/plan-symbols-13"/name).write_text(json.dumps(results,indent=2))
+        (CACHE/"phase2/plan-symbols-14"/name).write_text(json.dumps(results,indent=2))
 
 
 if __name__=="__main__":

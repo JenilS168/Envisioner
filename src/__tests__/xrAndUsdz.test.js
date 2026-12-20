@@ -378,6 +378,14 @@ describe('Phone Stereo VR — Multi-Floor Room Targets, Orientation Quaternions,
     expect(sideMotion.moveX).toBeGreaterThan(0.5);
     expect(sideMotion.moveY).toBe(0);
 
+    // Gentle indoor Phone-VR walking step (~1.45 m/s²) with natural head bob (~55 deg/s) triggers smoothly with defaults
+    const gentleDet = createStepWalkDetector();
+    gentleDet.pushSample(0, 0, 0, 100, true, { gravX: 0, gravY: 9.81, gravZ: 0, rotBeta: 20 });
+    expect(
+      gentleDet.pushSample(0, 1.48, -0.3, 250, true, { gravX: 0, gravY: 11.29, gravZ: -0.3, rotBeta: 55 })
+    ).toBe(true);
+    expect(gentleDet.consumeMotion(0.05).moveY).toBeGreaterThan(0.5);
+
     // Step BACKWARD (+Z_phone) moves backward cleanly (moveY < 0, moveX === 0)
     const backDet = createStepWalkDetector({ thresholdMps2: 2.6, minIntervalMs: 360, boostDurationSec: 0.4 });
     backDet.pushSample(0, 0, 0, 100, true, { gravX: 0, gravY: 9.81, gravZ: 0 });

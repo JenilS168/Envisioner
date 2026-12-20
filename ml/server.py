@@ -52,7 +52,7 @@ from hg_furukawa_original_raw import hg_furukawa_original
 from structural_lines import host_lines, supported_bridges, supported_tips, printed_partitions, shaded_perimeter
 from structural_lines import scan_spans, scan_repairs, remove_scan_frame
 from furniture_detection import detect_furniture, merge_suggestions
-from cad_furniture import paper_rgb, production_model, suggestions, supplemental_items, catalog_model, catalog_plus
+from cad_furniture import paper_rgb, production_model, suggestions, supplemental_items, catalog_model
 from stair_detection import detect_stairs, verify_directions, screen_stairs
 from symbol_model import classifier
 from opening_alignment import align_openings, screen_openings, partition_doors
@@ -62,7 +62,7 @@ from printed_spans import printed_spans
 from wall_alignment import straighten
 from dense_symbols import filters as dense_filters, overlaps
 from preprocessing import normalize_rgb
-from plan_text import read_plan_text, enlarged_print
+from plan_text import read_plan_text, enlarged_print, soft_monochrome
 from seating_groups import resolve_seating
 from multiscale import refine_masks
 from line_drawing import vector_plan, bare_linework
@@ -71,6 +71,8 @@ from preprocessing import normalize_canvas
 from catalog_symbols import fixtures, catalog_variants, cad_details, orient_cad
 from cad_furniture import infer as infer_cad, plan_input
 from cad_furniture import mixed_items, mixed_model
+from unified_symbols import sheet_items, load_sheet
+from sheet_fusion import reconcile_openings, reconcile_symbols
 from wallgraph import (
     build_wall_graph,
     extract_opening_candidates,
@@ -91,7 +93,7 @@ NUM_HEATMAPS    = 21
 NUM_ROOMS       = 12
 NUM_ICONS       = 11
 CHECKPOINT_NAME = "model_best_val_loss_var.pkl"
-PIPELINE_VERSION = "plan-symbols-13"
+PIPELINE_VERSION = "plan-symbols-14"
 
 ROOM_CLASSES = [
     "Background", "Outdoor", "Wall", "Kitchen", "Living Room",
@@ -466,15 +468,15 @@ def class_mask(logits):
     return labels
 
 
-def _read_annotations(image,gray,stairs,hints,walls,openings=()):
+def _read_annotations(image,gray,stairs,hints,walls,openings=(),normalize=None):
     start = time.perf_counter()
     result = read_plan_text(image,include_symbols=True,stairs=stairs,stair_hints=hints,gray=gray,walls=walls,
-                            openings=openings)
+                            openings=openings,normalize=normalize)
     return (*result,round((time.perf_counter()-start)*1000))
 
 
 def _objects(image,original_gray,gray,scale,room_seg,icon_seg,compact=False):
-    prepared = plan_input(image)
+    prepared = plan_input(image,original_gray)
     cad = suggestions(image,prepared)
     if not compact:
         cad = cad_details(image,cad,production_model(),infer_cad)
@@ -514,6 +516,7 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
     t0 = time.perf_counter()
     original_gray = np.asarray(pil_image.convert("L"))
     compact = enlarged_print(pil_image,original_gray)
+    soft_gray = not compact and soft_monochrome(pil_image,original_gray)
     bands = band_plan(original_gray,scale)
     vector = bands if bands is not None else vector_plan(original_gray,scale)
     bare = bare_linework(original_gray,scale,vector)
@@ -545,7 +548,8 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
         junction_count = int((heatmaps.amax(dim=0) > 0.3).sum())
         del heatmaps, rooms_logits, icons_logits, pred, output, tensor
         with _inference_lock:
-            tiles = 0 if compact else refine_masks(pil_image,room_seg,icon_seg,_model,_device)
+            tiles = 0 if compact else refine_masks(pil_image,room_seg,icon_seg,_model,_device,
+                                                    tile_limit=1 if soft_gray else 2)
         inference_ms += round((time.perf_counter()-t0)*1000)
     t0 = time.perf_counter()
 
@@ -578,14 +582,21 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
     text_ms = 0
     wait_ms = 0
     if not bare:
-        stairs = detect_stairs(pil_image)
+        # Avoid redundant furniture crops on low-detail enlargements.
+        compact = compact or soft_gray
+        peaks = sheet_items(original_gray)
+        if vector is None:
+            opening_candidates=reconcile_openings(opening_candidates,peaks,original_gray,scale,
+                                                  not inverted and max(orig_w,orig_h)>=850,room_seg,gray)
+        stairs = detect_stairs(Image.fromarray(original_gray))
         hints = []
         printed_items = []
         # One in-flight HTTP image. Overlap the two independent CPU stages
         # only after releasing the large structural logits and tile buffers.
         with ThreadPoolExecutor(max_workers=1) as text_worker:
-            task = text_worker.submit(_read_annotations,pil_image,original_gray,stairs,hints,wall_data["segments"],
-                                      opening_candidates)
+            text_image=Image.fromarray(original_gray) if soft_gray else pil_image
+            task = text_worker.submit(_read_annotations,text_image,original_gray,stairs,hints,wall_data["segments"],
+                                      opening_candidates,compact)
             furniture,prepared = _objects(pil_image,original_gray,gray,scale,room_seg,icon_seg,compact)
             waited = time.perf_counter()
             try:
@@ -603,6 +614,7 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
         furniture.extend(supplemental_items(pil_image,furniture,prepared,
                                           (original_gray,labels,icon_seg,scale)))
         furniture=mixed_items(pil_image,furniture,prepared,room_seg,icon_seg,scale,compact)
+        reconcile_symbols(peaks,furniture,stairs,original_gray,gray,icon_seg,room_seg,scale)
         for stair in stairs:
             width, height = stair["width"], stair["run"]
             if stair["rotation"] % 180:
@@ -1121,8 +1133,8 @@ def _serve_model(server, device):
         dense_filters()
         production_model()
         catalog_model()
-        catalog_plus()
         mixed_model()
+        load_sheet()
         band_predictor()
         window_classifier()
         if device.type=="cpu" and os.environ.get("ENVISIONER_PROFILE_CPU")=="1":

@@ -49,7 +49,7 @@ def check(endpoint,container):
             if attempt==89:
                 raise
             time.sleep(1)
-    assert health["pipeline_version"]=="plan-symbols-13"
+    assert health["pipeline_version"]=="plan-symbols-14"
     verify_clean(endpoint)
     times = []
     for case in ("complex-color","symbol-stepped","symbol-compact","style-plan1","style-plan2"):
@@ -83,6 +83,7 @@ def check(endpoint,container):
         assert not any("Plan text unavailable" in s for s in response["warnings"])
         if square:
             assert 0<response["input"]["detail_tiles"]<=2
+            assert sorted(r["name"] for r in response["room_labels"])==["Bedroom","Bedroom","Hall"]
             assert any(s["refLine"]["x1"]==s["refLine"]["x2"] and
                        abs(s["refLengthMeters"]-12.8016)<.01 for s in response["scale_suggestions"])
         if size>=1500 and not square:
@@ -104,6 +105,7 @@ def check(endpoint,container):
         assert len(stages)>=len(times)
         for sample,profile in zip(times,stages[-len(times):]):
             sample.update(profile)
+            assert profile["calls"].get("sheet_items")==1,profile
     if os.getenv("GITHUB_ACTIONS"):
         assert stages
     report = dict(health=health,requests=times,peak_bytes=peak,peak_MiB=peak/2**20,

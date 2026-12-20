@@ -24,8 +24,9 @@ def paper_rgb(image):
     return image.convert("RGB")
 
 
-def plan_input(image):
-    gray = np.asarray((image if image.mode=="RGB" else paper_rgb(image)).convert("L"))
+def plan_input(image, gray=None):
+    if gray is None:
+        gray = np.asarray((image if image.mode=="RGB" else paper_rgb(image)).convert("L"))
     h, w = gray.shape
     scale = SIZE / max(w, h)
     size = (max(1, round(w*scale)), max(1, round(h*scale)))
@@ -279,15 +280,6 @@ def supplemental_items(image,existing,prepared=None,context=None):
         from visual_catalog import proposals
         gray,labels,icons,ratio = context
         new.extend(proposals(gray,peaks,existing+new,labels,icons,ratio))
-        extra,classes,limits = catalog_plus()
-        for item in infer(extra,canvas,scale,limits,classes):
-            if not (0<=item["cx"]<image.width and 0<=item["cy"]<image.height):
-                continue
-            if not fixture_supported(canvas,scale,item):
-                continue
-            if any(overlaps(item,other) for other in (*existing,*new)):
-                continue
-            item.update(evidence="catalog_plus",needs_review=True,
-                        rotation=90 if item["height"]>item["width"] else 0)
-            new.append(item)
+        # The joint sheet detector supersedes catalog_plus in online inference.
+        # Keep the historical loader for reproducibility of offline experiments.
     return new
