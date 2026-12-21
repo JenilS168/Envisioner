@@ -4,7 +4,9 @@ import numpy as np
 
 from dense_symbols import overlaps
 from catalog_symbols import closet_panels
+from appliance_marks import electrical_fixtures
 from stair_detection import arrow_sign
+from window_strips import unsupported_pane, recover_bays
 
 DOORS=("swing","double","sliding","pocket","passage")
 WINDOWS=("single","multi_bay","recessed")
@@ -63,6 +65,9 @@ def reconcile_openings(items,peaks,gray,scale,scan=True,rooms=None,graph_gray=No
         w,h=b["x2"]-b["x1"],b["y2"]-b["y1"]
         length,depth=max(w,h),min(w,h)
         match=next((p for p in eligible if jamb_match(p,o)),None)
+        if (scan and o["type"]=="window" and not o.get("ambiguous") and not match
+                and rooms is not None and graph_gray is not None and unsupported_pane(o,rooms,graph_gray)):
+            continue
         if (scan and not match and o["type"]=="door" and o.get("evidence")=="icon_segmentation_argmax"
                 and length*scale<min(8,.36*typical) and rooms is not None and graph_gray is not None):
             # A disconnected response smaller than a third of a typical
@@ -95,7 +100,7 @@ def reconcile_openings(items,peaks,gray,scale,scan=True,rooms=None,graph_gray=No
         if match and ((o["type"]=="door")==(match["kind"] in DOORS)):
             o=dict(o,subtype=match["kind"],symbol_score=round(match["score"],4))
         result.append(o)
-    return merge_pane_halves(result) if scan else result
+    return recover_bays(merge_pane_halves(result),gray,scale) if scan else result
 
 
 def merge_pane_halves(items):
@@ -183,6 +188,7 @@ def closed_frame(gray):
 def reconcile_symbols(peaks,furniture,stairs,original,gray,icons,rooms,scale):
     """Validate joint predictions in page space. Never auto-import an isolated peak."""
     confirm_stairs(peaks,stairs,original)
+    furniture.extend(electrical_fixtures(icons,rooms,original,scale,furniture))
     for item in closet_panels(icons,gray,scale,rooms):
         if not any(overlaps(item,o) for o in furniture):
             furniture.append(item)

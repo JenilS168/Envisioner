@@ -14,6 +14,7 @@ from vector_pages import KINDS, STYLES
 # Entries are evidence statuses, not a grant of rights. Use an explicit allow
 # list so adding an unreviewed checkpoint cannot silently permit distribution.
 STATUS={
+    "unified_v15.pt":"resplan_attribution_review",
     "unified_v14.pt":"original_generated_only",
     "eng.traineddata":"apache_license_in_ocrdata",
     "plan_bands.pt":"resplan_attribution_review",
@@ -84,7 +85,56 @@ def audit():
         require(kinds==data["splits"][split]["instances"],"annotation counts")
         positives=sum(kinds[k] for k in KINDS)
         counts[split]=dict(groups=n,styles=styles,positive=positives,negative=sum(kinds.values())-positives)
-    return dict(references=len(current),corpus=bundle["corpus"],counts=counts)
+    return dict(references=len(current),corpus=bundle["corpus"],counts=counts,
+                transfer=audit_transfer(index))
+
+
+def audit_transfer(index):
+    """Reconstruct source and rendered fingerprints, including all negative controls."""
+    import cv2
+    import scan_pages as pages
+    from train_transfer import BASE, BASE_SHA, digest, provenance
+    path=ML/"models/phase2/unified_v15.pt"
+    data=torch.load(path,map_location="cpu",weights_only=True)
+    require(digest(BASE)==BASE_SHA,"v14 checkpoint changed")
+    require(all(data[k]==v for k,v in provenance().items()),"unverified transfer source")
+    require(data["kinds"]==KINDS and set(data["cuts"])==set(KINDS),"v15 class contract")
+    for name in ("validation","test"):
+        results=json.loads((pages.OUT/(name+".json")).read_bytes())
+        for dataset in ("generated","layouts"):
+            result=results["v15_"+dataset]
+            require(result["sha256"]==digest(path),"stale transfer measurements")
+            require(all(result["classes"][k]["cut"]==data["cuts"][k] for k in KINDS),"stale cut")
+    meta=json.loads((pages.ROOT/"audit.json").read_bytes())
+    require(digest(pages.OLD/"train.jsonl")==meta["annotation_sha256"]==pages.FILES["train.jsonl"],
+            "changed source annotations")
+    source=json.loads((pages.OLD/"bands-split.json").read_bytes())
+    allowed={r["id"]:r for r in source["train"]}
+    reserved={r["id"] for s in ("validation","holdout") for r in source[s]}
+    reserved.update(r["id"] for r in json.loads((ML/"regression/public30/manifest.json").read_bytes()))
+    bands=np.load(pages.OLD/"bands.npy",mmap_mode="r")
+    counts={}
+    for split,n in pages.COUNTS.items():
+        kinds=Counter()
+        groups=set()
+        for im,row in pages.rows(split):
+            key=row["group"]
+            require(key in allowed and key not in reserved,"reserved layout "+key)
+            mark=allowed[key]
+            gray=255-bands[mark["index"],0]
+            require(sha256(gray.tobytes()).hexdigest()==mark["digest"],"wrong footprint "+key)
+            raw,ph=fingerprints(cv2.cvtColor(gray,cv2.COLOR_GRAY2BGR))
+            require(raw==row["source"] and row["source_phash"]==f"{ph[0]:016x}","source "+key)
+            require(index.add(key,raw,ph),"duplicate source "+key)
+            rendered,hashes=fingerprints(im)
+            require(rendered==row["pixels"] and row["phash"]==f"{hashes[0]:016x}","pixels "+key)
+            require(index.add("page/"+key,rendered,hashes),"duplicate rendering "+key)
+            check(row["objects"])
+            kinds.update(o["kind"] for o in row["objects"])
+            groups.add(key)
+        require(len(groups)==n and kinds==meta["splits"][split]["instances"],"wrong split "+split)
+        counts[split]=dict(layouts=n,instances=sum(kinds.values()))
+    return dict(counts=counts,epoch=data["epoch"],sha256=digest(path),**provenance())
 
 
 if __name__=="__main__":

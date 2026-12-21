@@ -17,6 +17,16 @@ function convert(overrides = {}) {
 }
 
 describe('Phase 2 source coordinates and import defaults', () => {
+  it('preserves a measured open passage without adding a swinging leaf', () => {
+    const { openings } = convert({ opening_candidates: [{
+      type: 'door', evidence: 'opposed_jamb_passage', area_proc_px: 220,
+      centroid_proc_px: { x: 250, y: 50 }, centroid_orig_px: { x: 500, y: 100 },
+      bbox_orig_px: { x1: 350, y1: 96, x2: 650, y2: 104 },
+    }] });
+    expect(openings).toHaveLength(1);
+    expect(openings[0]).toMatchObject({ type: 'door', isOpen: true, passage: true, width: 3 });
+  });
+
   it('accepts only an explicitly verified straight flight with no outstanding review', () => {
     const flight = { cx:500,cy:400,run:300,width:100,stepCount:12,rotation:270 };
     const raw = [true,false,undefined,'false'].map(direction_verified => ({ ...flight,direction_verified }));

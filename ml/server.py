@@ -60,6 +60,7 @@ from structural_lines import single_wall_tracks, balcony_returns
 from window_strips import classifier as window_classifier, refine_windows, separate_glazing
 from printed_spans import printed_spans
 from wall_alignment import straighten
+from junctions import clean_junctions, junction_repairs, add_passages
 from dense_symbols import filters as dense_filters, overlaps
 from preprocessing import normalize_rgb
 from plan_text import read_plan_text, enlarged_print, soft_monochrome
@@ -93,7 +94,7 @@ NUM_HEATMAPS    = 21
 NUM_ROOMS       = 12
 NUM_ICONS       = 11
 CHECKPOINT_NAME = "model_best_val_loss_var.pkl"
-PIPELINE_VERSION = "plan-symbols-14"
+PIPELINE_VERSION = "plan-symbols-15"
 
 ROOM_CLASSES = [
     "Background", "Outdoor", "Wall", "Kitchen", "Living Room",
@@ -337,6 +338,7 @@ def run_wall_extraction(room_seg: np.ndarray, scale: float, orig_w: int, orig_h:
     # snap_px=10 handles typical HoughLinesP endpoint drift at 512-box resolution.
     # T-junction snap uses same radius so T-corners are detected and split.
     scan = gray is not None and max(orig_w,orig_h)>=850 and (gray>230).mean()>.58
+    portals = []
     if vector is not None:
         _, graph_segs_proc, graph_stats = build_wall_graph(vector[0],snap_px=2,min_len_px=2)
     else:
@@ -375,7 +377,12 @@ def run_wall_extraction(room_seg: np.ndarray, scale: float, orig_w: int, orig_h:
             extra=scan_repairs(kept,room_seg,icon_seg,gray) if scan else []
             if scan:
                 extra.extend(balcony_returns(kept,room_seg,gray))
-            if extra or len(kept)!=len(graph_segs_proc):
+            edited=False
+            if icon_seg is not None:
+                kept,edited=clean_junctions(kept,room_seg,icon_seg,gray)
+                joins, portals = junction_repairs(kept,room_seg,icon_seg,gray)
+                extra.extend(joins)
+            if edited or extra or len(kept)!=len(graph_segs_proc):
                 _,graph_segs_proc,clean = build_wall_graph([s[:4] for s in kept]+extra,
                     snap_px=2.5 if scan else .25,min_len_px=.25)
                 graph_stats = graph_stats._replace(vertices=clean.vertices,edges=clean.edges,
@@ -436,6 +443,7 @@ def run_wall_extraction(room_seg: np.ndarray, scale: float, orig_w: int, orig_h:
 
         # Segments
         "segments":             graph_segs_orig,          # graph-corrected (primary)
+        "portals":              portals,
         "segments_raw_merged":  _build_legacy_seg_list(merged_segs_legacy, scale, orig_w, orig_h),
     }
 
@@ -500,7 +508,10 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
     # --- Preprocess ---
     t0 = time.perf_counter()
     with Image.open(io.BytesIO(image_bytes)) as source:
-        pil_image = paper_rgb(source)
+        # Keep opaque grayscale scans single-channel until each network's
+        # input has been resized. Transparent pixels still need white paper.
+        pil_image = (source.copy() if source.mode=="L" and "transparency" not in source.info
+                     else paper_rgb(source))
     pil_image,inverted = normalize_canvas(pil_image)
     tensor, scale_info = preprocess(pil_image)
     tensor = tensor.to(_device)
@@ -514,7 +525,7 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
 
     # --- Inference ---
     t0 = time.perf_counter()
-    original_gray = np.asarray(pil_image.convert("L"))
+    original_gray = np.asarray(pil_image if pil_image.mode=="L" else pil_image.convert("L"))
     compact = enlarged_print(pil_image,original_gray)
     soft_gray = not compact and soft_monochrome(pil_image,original_gray)
     bands = band_plan(original_gray,scale)
@@ -578,6 +589,7 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
         if not inverted and max(orig_w,orig_h)>=850 and (gray>230).mean()>.58:
             opening_candidates=screen_openings(opening_candidates,room_seg,icon_seg,gray,scale)
             opening_candidates=partition_doors(opening_candidates,wall_data["segments"],room_seg,icon_seg,gray,scale)
+        add_passages(opening_candidates,wall_data["portals"],scale)
     furniture,stairs,labels,dimensions = [],[],[],[]
     text_ms = 0
     wait_ms = 0

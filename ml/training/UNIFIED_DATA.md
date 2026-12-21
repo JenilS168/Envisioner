@@ -1,6 +1,16 @@
 # Joint detector data and rights
 
-## Scope
+## v15 transfer corpus
+
+[ResPlan-FP](https://huggingface.co/datasets/Tristan12138/resplan-fp) by [He Zhang](https://arxiv.org/abs/2608.25608) derives from [ResPlan by Abouagour and colleagues](https://arxiv.org/abs/2508.14006). The data card identifies [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). We used revision `6c1feb7592621280b68fe752e2118b2908e189c3`. The source annotations file has SHA-256 `b80e5d364fb6c39a4f5325d1944bc4f48e13b4e84ea6b6f995aa013a17758e62`.
+
+[scan_pages.py](scan_pages.py) renders walls and opening locations from the v11 band training pool. It adds generated, room-conditioned furniture, fixtures, doors, windows and occluding text. It simulates shadows, uneven illumination, damaged ink, halftones, compression, varied stroke widths and oblique clutter. The new object positions and glyphs are synthetic. These examples contain real house geometry but do not provide real scanned fixture labels. The 300 new held-out sheets measure transfer to new layouts inside this renderer. They are independent for this head only. Earlier band models used this pool.
+
+The [layout manifest](external_cache/v15/layouts/audit.json) covers 2,400 training, 300 validation and 300 test drawings. The index checks each source raster and its rendered sheet against all earlier splits, all 6,120 procedural sheets, Public30, Ant211, the 12 audit scans and review controls. It excludes the band validation and holdout groups. The [verification script](verify_unified.py) recomputes the fingerprints, checks group membership, source and image identities, class counts, thresholds and checkpoint provenance. This is a bounded near-duplicate check. It cannot rule out every edited derivative.
+
+[train_transfer.py](train_transfer.py) initializes from frozen v14 and mixes the 2,400 new training sheets with 2,400 original training sheets. Epoch selection uses 300 validation sheets per source. [evaluate_transfer.py](evaluate_transfer.py) calibrates with all 600 original and 300 new validation sheets. [sweep_transfer.py](../regression/sweep_transfer.py) compares 15 input treatments on the separate 12-scan validation partition. The new weights and cutoffs do not use audit-scan or Public30 supervision. Public30 and review fixtures informed geometry development and are regression sets. Keep their results separate from the 12 real audit scans.
+
+## v14 parent corpus
 
 The [generator](vector_pages.py) authors the training shapes procedurally. It uses numeric geometry, OpenCV drawing primitives, its built-in stroke font for short negative labels, NumPy noise and solid fills. No CAD crop, customer upload, SVG, screenshot, pretrained network output or third-party floor plan is pasted into a training image. The detector starts from random weights. The real examples used to assess conversion quality and refine post-processing are separate.
 
@@ -8,7 +18,7 @@ Each generated drawing is a packed collection of symbol and wall fragments. It i
 
 ## Corpus contract
 
-The installed detector uses the second, supersampled corpus. An earlier pilot used a separate seed range and scratch path. The pilot did not initialize the final network. Training uses 4,800 drawings, validation 600 and test 720. The counts are balanced equally across six styles within each partition. All final annotations and PNGs are under [multiscale/sheets](external_cache/v14/multiscale/sheets/). The [build audit](external_cache/v14/multiscale/sheets/audit.json) records the reference set, the instance totals and each partition's SHA-256. The generator is tracked in the project. The local training and regression caches are excluded from Git and Docker.
+The v14 parent uses the second, supersampled corpus. An earlier pilot used a separate seed range and scratch path. The pilot did not initialize the final network. Training uses 4,800 drawings, validation 600 and test 720. The counts are balanced equally across six styles within each partition. All final annotations and PNGs are under [multiscale/sheets](external_cache/v14/multiscale/sheets/). The [build audit](external_cache/v14/multiscale/sheets/audit.json) records the reference set, the instance totals and each partition's SHA-256. The generator is tracked in the project. The local training and regression caches are excluded from Git and Docker.
 
 - Each JSONL record stores a stable drawing group, rendering style, decoded RGB SHA-256, perceptual hash and annotations. The image file is the group with a PNG extension.
 - Symbol polygons are the four ordered footprint corners in image coordinates. The first edge establishes local +x. Positive angles advance clockwise from +x in quarter turns. Stroke antialiasing, line weight, connected wall continuations and surrounding seats may extend outside that footprint. These are design labels generated from the same primitives as the drawing. A separate geometry check validates the annotations. No human redrawing or independent real-image annotation is claimed.
@@ -37,6 +47,7 @@ The [AntPlan data card](https://huggingface.co/datasets/OldDelorean/AntPlan) als
 
 | Files | Evidence and remaining work |
 |---|---|
+| `unified_v15.pt` | Adapted from the frozen v14 detector using the ResPlan-FP derivatives described above. Retain attribution, modification details and license links. The rights check still requires review. |
 | `unified_v14.pt` | Created here from original procedural drawings. No earlier detector weights or third-party plan pixels enter training. The [OpenCV license](https://github.com/opencv/opencv/blob/4.x/LICENSE) covers the drawing library. Retain applicable library notices. |
 | `envisioner_review.pkl`, `structure.onnx` | The structural pathway depends on CubiCasa. The [upstream project license](https://github.com/CubiCasa/CubiCasa5k/blob/master/LICENSE) is noncommercial. Confirm the rights for the specific upstream code, data and checkpoint or replace the restricted components. Export to ONNX does not establish clearance. |
 | `cad_furniture.pt`, `catalog_cad.pt`, `catalog_plus.pt`, `mixed_symbols.pt` | [FloorPlanCAD](https://floorplancad.github.io/) specifies noncommercial annotation terms and disclaims ownership of the drawings. The mixed model also used scans. These inherited files remain restricted for this release. The service no longer runs the catalog-plus forward pass. |
@@ -44,4 +55,4 @@ The [AntPlan data card](https://huggingface.co/datasets/OldDelorean/AntPlan) als
 | Older NPZ detectors and `window_strips.pt` | A complete commercial chain of title for the source materials has not been established. |
 | `ocrdata/eng.traineddata` | The project includes the [Apache 2.0 notice](../ocrdata/LICENSE). |
 
-[Verification results](external_cache/v14/verification.json) include all weight fingerprints, unresolved entries and corpus counts. Run `verify_unified.py --require-commercial` as an explicit release check. A matching hash establishes file integrity only. The complete service is **blocked for commercial release**. The local audit cannot establish whether the upstream pretrained structural network saw any benchmark layouts.
+[Verification results](external_cache/v15/verification.json) include all weight fingerprints, unresolved entries and corpus counts. Run `verify_unified.py --require-commercial` as an explicit release check. A matching hash establishes file integrity only. The complete service is **blocked for commercial release**. The local audit cannot establish whether the upstream pretrained structural network saw any benchmark layouts.

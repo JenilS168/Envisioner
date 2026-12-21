@@ -24,7 +24,7 @@ RUN pip install --no-cache-dir -r requirements-cpu.txt
 
 COPY . .
 RUN cd /app/models && sha256sum --check SHA256SUMS && cd phase2 && \
-    sha256sum --check SHA256SUMS SHA256SUMS.v11 SHA256SUMS.v12 SHA256SUMS.v14
+    sha256sum --check SHA256SUMS SHA256SUMS.v11 SHA256SUMS.v12 SHA256SUMS.v14 SHA256SUMS.v15
 
 EXPOSE 7860
 

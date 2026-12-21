@@ -56,7 +56,7 @@ def decode(pred,kinds,floor=.01):
 
 @lru_cache(maxsize=1)
 def load_sheet():
-    path=Path(__file__).parent/"models/phase2/unified_v14.pt"
+    path=Path(__file__).parent/"models/phase2/unified_v15.pt"
     data=torch.load(path,map_location="cpu",weights_only=True)
     model=SheetNet(len(data["kinds"]))
     model.load_state_dict(data["state"])
@@ -69,9 +69,13 @@ def sheet_items(gray):
     """Fit the whole page without stretching. No tiled forwards or TTA."""
     model,kinds,cuts=load_sheet()
     h,w=gray.shape
-    scale=min(1.5,512/max(w,h))
+    # The frozen validation sweep favors a smaller input and lighter
+    # strokes for large scanned pages. Preserve thin original CAD strokes.
+    scale=min(1.5,448/max(w,h))
     width,height=max(1,round(w*scale)),max(1,round(h*scale))
     view=cv2.resize(gray,(width,height),interpolation=cv2.INTER_AREA if scale<1 else cv2.INTER_LINEAR)
+    if scale<1:
+        view=cv2.addWeighted(view,.65,cv2.dilate(view,np.ones((3,3),np.uint8)),.35,0)
     page=np.zeros(((height+7)//8*8,(width+7)//8*8),np.uint8)
     page[:height,:width]=pixels(view)
     out=model(torch.from_numpy(page)[None,None].float()/255)

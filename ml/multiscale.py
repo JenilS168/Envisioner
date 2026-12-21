@@ -55,6 +55,8 @@ def refine_masks(image, rooms, icons, predict, device, *, tile_limit=2):
     # Exactly two detail pixels per graph pixel. Only four scalar accumulators
     # survive a tile, independent of upload resolution and neural channel count.
     detail = image.resize((2*w,2*h),Image.Resampling.LANCZOS)
+    if detail.mode=="L":
+        detail=detail.convert("RGB")
     accum = np.zeros((4,h,w),np.float32)
     tile = 384
     taper = np.minimum(1,(np.minimum(np.arange(tile),np.arange(tile)[::-1])+1)/32)

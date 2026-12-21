@@ -241,6 +241,7 @@ function buildDoorMeshes(door, wallStart, wallAngle, wallUx, wallUz, wallLength,
     boxMesh(doorW, frameThick, frameDepth,  0, frameThick / 2, 0, 0, fMat)
   );
 
+  if (door.passage) return group;
   if (style === 'sliding') {
     const sashW = panelW * 0.52;
     const slideShift = isOpen ? panelW * 0.36 : 0;

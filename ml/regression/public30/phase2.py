@@ -1,4 +1,4 @@
-"""Compare installed Phase 2 HTTP conversions with the frozen v13 editor exports."""
+"""Compare installed Phase 2 HTTP conversions with the frozen v14 editor exports."""
 import json
 from pathlib import Path
 import subprocess
@@ -18,13 +18,13 @@ from test_server import _multipart_body
 
 def run(port):
     cache = score.CACHE
-    previous = cache.parent/"phase2/plan-symbols-13/public30"
-    out = cache.parent/"phase2/plan-symbols-14/public30"
+    previous = cache.parent/"phase2/plan-symbols-14/public30"
+    out = cache.parent/"phase2/plan-symbols-15/public30"
     key_path = cache.parent/"window_study/public30/keys.json"
     keys = json.loads(key_path.read_bytes())
     endpoint = f"http://127.0.0.1:{port}"
     version = json.load(urlopen(endpoint+"/health"))["pipeline_version"]
-    if version!="plan-symbols-14":
+    if version!="plan-symbols-15":
         raise ValueError(version)
     out.mkdir(parents=True,exist_ok=True)
     times = []

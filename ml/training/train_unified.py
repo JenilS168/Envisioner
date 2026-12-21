@@ -17,12 +17,12 @@ from unified_symbols import SheetNet, pixels
 WEIGHT=OUT/"trained.pt"
 
 
-def dataset(split,device,limit=None):
+def dataset(split,device,limit=None,source=rows,capacity=40):
     images=[]
     targets=[]
-    for im,row in rows(split):
+    for im,row in source(split):
         images.append(pixels(cv2.cvtColor(im,cv2.COLOR_BGR2GRAY)))
-        target=np.zeros((40,9),dtype=np.float32)
+        target=np.zeros((capacity,9),dtype=np.float32)
         for j,o in enumerate(row["objects"]):
             if o["negative"]:
                 continue

@@ -398,7 +398,9 @@ export function _assignOpeningsToWalls(candidates, walls) {
       });
     } else {
       const defaultWidth = cand.type === 'door' ? 0.9 : 1.2;
-      const observedWidth = projectedWidth >= 0.45 ? Math.min(projectedWidth, cand.type === 'door' ? 2.4 : 3.5) : defaultWidth;
+      const passage = cand.evidence === 'opposed_jamb_passage';
+      const observedWidth = passage ? projectedWidth :
+        projectedWidth >= 0.45 ? Math.min(projectedWidth, cand.type === 'door' ? 2.4 : 3.5) : defaultWidth;
       const width = Math.min(observedWidth, 2 * wallLen * Math.min(bestT, 1-bestT));
 
       if (cand.type === 'door') {
@@ -411,7 +413,8 @@ export function _assignOpeningsToWalls(candidates, walls) {
           width:      Math.round(width * 100) / 100,
           height:     2.1,
           sillHeight: 0,
-          isOpen:     false,
+          isOpen:     passage,
+          ...(passage && { passage: true }),
           _detected:  true,
           _evidence:  cand.evidence,
         });

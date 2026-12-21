@@ -1,8 +1,8 @@
 # Envisioner local model
 
-## Phase 2 local candidate · plan-symbols-14
+## Phase 2 local candidate · plan-symbols-15
 
-Run `ml\start_review_model.cmd` in the repository root. The launcher chooses CUDA when available. Close a previous version before reusing port 7437. Check that `http://127.0.0.1:7437/health` reports `plan-symbols-14`. To use the CPU configuration in the report, run the following in CMD.
+Run `ml\start_review_model.cmd` in the repository root. The launcher chooses CUDA when available. Close a previous version before reusing port 7437. Check that `http://127.0.0.1:7437/health` reports `plan-symbols-15`. To use the CPU configuration in the report, run the following in CMD.
 
 ```cmd
 set ENVISIONER_BACKEND=onnx
@@ -13,20 +13,43 @@ set OMP_THREAD_LIMIT=1
 ml_env2\Scripts\python.exe -B -X utf8 ml\server.py --device cpu --checkpoint ml\models\envisioner_review.pkl --port 7437
 ```
 
-The v14 candidate loads the new [joint detector](models/phase2/unified_v14.pt) alongside the frozen v13 structural and supporting models. No training or separate weight download is required for local inference. Review room connections, proposed scale, unchecked objects and stair ascent before export. This is a supervised evaluation build. See the [v14 report](regression/PHASE2_V14.md) and [data and rights inventory](training/UNIFIED_DATA.md).
+The v15 candidate loads the [adapted joint detector](models/phase2/unified_v15.pt) alongside the frozen structural and supporting models. The full project contains everything needed for local inference in the existing environment. Keep review enabled for room connections, proposed scale, appliance identities and unverified stair directions. The checkpoint is one part of the service. See the [v15 report](regression/PHASE2_V15.md) and [data and rights inventory](training/UNIFIED_DATA.md).
 
-### Reproduce the v14 checks
+### Reproduce the v15 checks
 
-Use the training environment with the original review, public30, window-study, AntPlan and v13 result caches. The replay starts and stops its own private CPU server on a free loopback port. It needs Node, psutil and the installed project dependencies. The two audit commands score distinct sets of real layouts. The commercial check intentionally fails until unresolved upstream rights are documented.
+Use the training environment with the original review, public30, window-study, AntPlan, v11 band cache, v14 baseline and v15 training caches. The replay starts and stops a private CPU server on a free loopback port. It needs Node, psutil and the installed project dependencies. Both symbol audits use the same 12 reserved real fixture scans. The band audit checks an independent layout partition. The commercial check stays blocked until unresolved rights are cleared.
 
 ```cmd
 ml_env2\Scripts\python.exe -B ml\training\verify_unified.py --check-data
-ml_env2\Scripts\python.exe -B ml\regression\replay_v14.py
+ml_env2\Scripts\python.exe -B ml\regression\replay_v15.py
+ml_env2\Scripts\python.exe -B ml\regression\replay_v15.py --probe
 ml_env2\Scripts\python.exe -B ml\regression\audit_scan_symbols.py
 ml_env2\Scripts\python.exe -B ml\regression\audit_joint_transfer.py
 ml_env2\Scripts\python.exe -B ml\regression\audit_plan_bands.py
 ml_env2\Scripts\python.exe -B ml\regression\paired_cpu.py --scans
 ml_env2\Scripts\python.exe -B ml\training\verify_unified.py --require-commercial
+```
+
+The host probe exercises the container HTTP requests only. The [CI job](../.github/workflows/build-ml-image.yml) builds the Linux image and runs the quota, memory, OOM, call-count and latency checks. A local equivalent on a Docker host is
+
+```cmd
+docker build -t envisioner-verification ./ml
+docker run -d --memory=2g --memory-swap=2g --cpus=1 -e ENVISIONER_PROFILE_CPU=1 --name phase2-check -p 127.0.0.1:17860:7860 envisioner-verification
+ml_env2\Scripts\python.exe ml\regression\container_peak.py http://127.0.0.1:17860 phase2-check
+docker stop phase2-check
+```
+
+### Reproduce v15 training
+
+These commands use the existing band train cache, the original v14 sheets and the frozen v14 checkpoint. Training and evaluation rewrite their own scratch records in `ml/training/external_cache/v15`. They leave the installed checkpoints alone. The validation sweep reads the installed candidate. Compare its digest to the newly calibrated file before using those results for another release.
+
+```cmd
+ml_env2\Scripts\python.exe -B ml\training\scan_pages.py
+ml_env2\Scripts\python.exe -B ml\training\train_transfer.py --feasibility_test
+ml_env2\Scripts\python.exe -B ml\training\train_transfer.py
+ml_env2\Scripts\python.exe -B ml\training\evaluate_transfer.py --calibrate
+ml_env2\Scripts\python.exe -B ml\training\evaluate_transfer.py --test
+ml_env2\Scripts\python.exe -B ml\regression\sweep_transfer.py
 ```
 
 ### Reproduce the historical v12 training or audit the installed pipeline

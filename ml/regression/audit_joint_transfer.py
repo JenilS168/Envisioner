@@ -45,7 +45,7 @@ def run():
                 mAP50=float(np.mean([c["AP50"] for c in labelled])),
                 mAP=float(np.mean([c["AP"] for c in labelled])),
                 score_floor=.14)
-    path=CACHE/"v14"/"joint-transfer.json"
+    path=CACHE/"v15"/"joint-transfer.json"
     path.parent.mkdir(exist_ok=True,parents=True)
     path.write_text(json.dumps(result,indent=2))
     print(counts,result["mAP50"],result["mAP"])

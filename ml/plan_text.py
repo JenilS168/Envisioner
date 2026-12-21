@@ -12,7 +12,8 @@ ROOMS = {"BEDROOM":"Bedroom", "KITCHEN":"Kitchen", "BATH":"Bath", "BATHROOM":"Ba
          "KEITTIÖ":"Kitchen","KEITTIO":"Kitchen","MAKUUHUONE":"Bedroom",
          "KPH":"Bathroom","PARVEKE":"Balcony"}
 DATA = Path(__file__).with_name("ocrdata")
-SYMBOL_TEXT = {"REF":"fridge","REFRIGERATOR":"fridge","FRIDGE":"fridge","W/D":"washer_dryer",
+SYMBOL_TEXT = {"JK":"fridge","JK/PK":"fridge","PPK":"washer_dryer","AMME":"bathtub",
+               "REF":"fridge","REFRIGERATOR":"fridge","FRIDGE":"fridge","W/D":"washer_dryer",
                "WASHER":"washer_dryer","DRYER":"washer_dryer","DESK":"desk","PIANO":"piano",
                "DRESSER":"dresser","WARDROBE":"wardrobe","RUG":"rug","STOVE":"stove",
                "TV":"tv_console","ISLAND":"kitchen_island","BOOKCASE":"bookshelf"}
@@ -464,7 +465,7 @@ def soft_monochrome(image,view):
     return (max(image.size)>=1500 and min(image.size)>=400 and
             np.percentile(view[::8,::8],.5)<100 and
             (np.abs(np.diff(view[::8].astype(np.int16),axis=1))>70).mean()<.002 and
-            np.ptp(np.asarray(image.resize((64,64)).convert("RGB")),axis=2).max()<4)
+            (image.mode=="L" or np.ptp(np.asarray(image.resize((64,64)).convert("RGB")),axis=2).max()<4))
 
 
 def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=(), gray=None, walls=(), openings=(),

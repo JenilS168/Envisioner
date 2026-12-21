@@ -10,7 +10,7 @@ from scipy.optimize import linear_sum_assignment
 
 ROOT = Path(__file__).resolve().parents[1]/"training/external_cache"
 RUNS = ROOT/"phase2"
-VERSIONS = ["plan-symbols-13","plan-symbols-14"]
+VERSIONS = ["plan-symbols-14","plan-symbols-15"]
 
 
 def read(file):
@@ -110,7 +110,7 @@ def report():
     result = dict(before=before,after=after,geometry=rows)
     (RUNS/VERSIONS[1]/"comparison.json").write_text(json.dumps(result,indent=2))
     # Independent from the speed target. A faster run may still fail parity.
-    assert len(rows)==30 and set(before["pages"])==set(after["pages"])
+    assert len(rows)==30 and len(after["pages"])==51 and set(before["pages"])==set(after["pages"])
     assert after["stats"]["raw_stairs"]==0
     assert sum(k.startswith("resplan") and p["wall_source"]=="plan_bands"
                for k,p in after["pages"].items())==12
@@ -119,13 +119,22 @@ def report():
             assert row["candidate"]==row["baseline"],row["plan"]
     cubi=after["stats"]["cubi"]
     baseline=before["stats"]["cubi"]
-    assert after["stats"]["passes"]>=before["stats"]["passes"]
-    assert cubi["passes"]>=baseline["passes"]
-    assert cubi["windows"][2]-cubi["windows"][0]<=baseline["windows"][2]-baseline["windows"][0]
+    assert after["stats"]["passes"]>before["stats"]["passes"]
+    assert cubi["passes"]>baseline["passes"]
+    assert cubi["dangling"]<baseline["dangling"]
+    assert cubi["windows"][2]-cubi["windows"][0]<baseline["windows"][2]-baseline["windows"][0]
     assert cubi["wall_precision"]>=baseline["wall_precision"]
     assert cubi["wall_recall"]>=baseline["wall_recall"]
     for metric in ("rooms","windows","doors"):
-        assert cubi[metric][0]>=baseline[metric][0]
+        assert cubi[metric][1]==baseline[metric][1]
+        assert cubi[metric][0]>baseline[metric][0]
+    for key in ("shaded","family_upscaled","style-plan5","style-plan6"):
+        raw=read(RUNS/VERSIONS[1]/"extra"/(key+".raw.json"))
+        flight,=raw["stair_candidates"]
+        assert flight["type"]==("u_shape" if key=="style-plan6" else "straight"),key
+        assert flight.get("needs_review") or flight.get("direction_verified"),key
+        if key.startswith("style-"):
+            assert flight.get("direction_verified"),key
     assert after["pages"]["ant211"]["boxes"]["matched"]>=before["pages"]["ant211"]["boxes"]["matched"]
     for key in ("color","stress1500","stress3500","stress4000","square16mp"):
         raw=read(RUNS/VERSIONS[1]/"extra"/(key+".raw.json"))

@@ -26,7 +26,7 @@ def box(o):
     return np.array([x-w/2,y-h/2,x+w/2,y+h/2])
 
 
-def predictions(net,split):
+def predictions(net,split,source=rows):
     batch=[]
     examples=[]
     def flush():
@@ -36,7 +36,7 @@ def predictions(net,split):
         for (_,row),detections in zip(batch,result):
             examples.append((row["style"],row["objects"],detections))
         batch.clear()
-    for im,row in rows(split):
+    for im,row in source(split):
         batch.append((im,row))
         if len(batch)==24:
             flush()

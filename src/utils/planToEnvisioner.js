@@ -267,7 +267,13 @@ export function detectRooms(walls, options = {}) {
   const candidates = loops.filter(loop => loop.area >= minArea);
   const validLoops = (options.primitiveOnly ? candidates.filter(outer =>
     !candidates.some(inner => inner.area < outer.area &&
-      inner.points.every(point => pointInPolygon(point, outer.points)))
+      inner.points.every(point => pointInPolygon(point, outer.points)) &&
+      // Adjacent faces can share every vertex around a rectangular recess.
+      // A shared boundary alone is insufficient evidence of containment.
+      inner.points.every((a, i) => {
+        const b = inner.points[(i + 1) % inner.points.length];
+        return pointInPolygon({ x: (a.x + b.x)/2, y: (a.y + b.y)/2 }, outer.points);
+      }))
   ) : candidates).slice(0, maxRooms);
 
   const rooms = validLoops.map((loop, i) => ({

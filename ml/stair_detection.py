@@ -283,6 +283,51 @@ def faint_pointer(view,x,y,width,run):
     return votes.pop() if len(votes)==1 else None
 
 
+def shaded_flight_evidence(patch,width,run):
+    """Remove transverse nosings before matching an axial leader at two scales.
+
+    A diagonal break across a tread is useful for review but is not directional.
+    Require a signed arrow at both scales to confirm an ascent.
+    """
+    if min(patch.shape)<14 or width<12 or run<23:
+        return None,False
+    cx=patch.shape[1]//2
+    half=round(width*.47)
+    crop=patch[:,max(0,cx-half):cx+half]
+    if crop.shape[1]<.8*width:
+        return None,False
+    # Bounded working size keeps cost independent of source resolution.
+    ratio=min(64/width,224/run)
+    if ratio*width<24:
+        return None,False
+    sample=cv2.resize(crop,None,fx=ratio,fy=ratio,interpolation=cv2.INTER_LINEAR)
+    background=cv2.morphologyEx(sample,cv2.MORPH_CLOSE,np.ones((11,11),np.uint8))
+    dark=cv2.subtract(background,sample)
+    # Remove the horizontal part of each tread while preserving diagonal edges.
+    bars=cv2.morphologyEx(dark,cv2.MORPH_OPEN,np.ones((1,max(9,round(width*ratio*.45))),np.uint8))
+    signal=cv2.subtract(dark,bars)
+    level=float(np.percentile(signal,99))
+    if level<10:
+        return None,False
+    mask=(signal>max(8,level*.35)).astype(np.uint8)
+    lines=cv2.HoughLinesP(mask,1,np.pi/180,14,minLineLength=max(14,round(.58*sample.shape[1])),maxLineGap=3)
+    cut=False
+    for x,y,u,v in (() if lines is None else lines.reshape(-1,4)):
+        if (abs(x-u)>.56*sample.shape[1] and .25*abs(x-u)<abs(y-v)<1.4*abs(x-u)
+                and abs(y+v-len(sample))<.82*run*ratio):
+            cut=True
+    if mask.mean()<.014 or mask.mean()>.39:
+        return None,cut
+    votes=[]
+    for size,cutoff in ((1.,.75),(.72,1.)):
+        view=cv2.resize(signal,None,fx=size,fy=size,interpolation=cv2.INTER_AREA)
+        ink=np.clip(view.astype(np.float32)*225/(level*cutoff),0,255).astype(np.uint8)
+        # Reconnect a narrow shaft interrupted where treads cross it.
+        ink=cv2.morphologyEx(ink,cv2.MORPH_CLOSE,np.ones((max(2,round(size*4)),1),np.uint8))
+        votes.append(arrow_sign(255-ink,width*ratio*size,run*ratio*size))
+    return (votes[0] if votes[0]==votes[1] else None),cut
+
+
 def shaded_pointer(patch,width,run):
     """Confirm a light leader twice after flattening uneven paper/floor fill."""
     if min(patch.shape)<20 or width<18 or run<32:
@@ -331,6 +376,7 @@ def screen_stairs(stairs,rooms,icons,scale,hints):
 def verify_directions(gray, stairs, hints):
     for item in stairs:
         kind=item.get("type","straight")
+        item.setdefault("type",kind)
         if kind not in ("straight","l_shape"):
             continue
         previous = item.get("direction_evidence")
@@ -352,6 +398,10 @@ def verify_directions(gray, stairs, hints):
             arrow = (arrow_sign(patch,width,run) or faint_pointer(view,x,y,width,run)
                      or shaded_pointer(patch,width,run))
         item["direction_evidence"] = "unchecked"
+        if not arrow and previous!="unchecked":
+            arrow,cut=shaded_flight_evidence(patch,width,run)
+            if cut:
+                item["cut_line_detected"]=True
         labels = set()
         inline = set()
         for token,cx,cy in hints:

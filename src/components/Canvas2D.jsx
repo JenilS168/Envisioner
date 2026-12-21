@@ -1101,7 +1101,7 @@ export default function Canvas2D({
             );
           })()}
 
-          {(style === 'single' || style === 'entry') && (() => {
+          {!door.passage && (style === 'single' || style === 'entry') && (() => {
             const leafW = style === 'entry' ? iconW * 0.65 : iconW;
             const lx0 = -leafW / 2;
             const ex = lx0 + leafW * Math.cos(arcAngle);

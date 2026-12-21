@@ -370,7 +370,7 @@ function Door3D({ door, floorId = null, wallStart, wallAngle, wallUx, wallUz, wa
         <boxGeometry args={[doorW, frameThick, frameDepth]} />
         <meshStandardMaterial color={frameCol} roughness={0.8} />
       </mesh>
-      {renderDoorLeaves()}
+      {!door.passage && renderDoorLeaves()}
     </group>
   );
 }

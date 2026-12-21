@@ -127,6 +127,91 @@ def refine_windows(existing, walls, gray, scale):
     return result
 
 
+def unsupported_pane(item,rooms,gray):
+    """Reject detached exterior rails and blank mask slivers on solid walls."""
+    b=item["bbox_proc_px"]
+    w,h=b["x2"]-b["x1"],b["y2"]-b["y1"]
+    x,y=(round(item["centroid_proc_px"][k]) for k in ("x","y"))
+    along,across=(x,y) if w>=h else (y,x)
+    grid=rooms if w>=h else rooms.T
+    view=gray if w>=h else gray.T
+    radius=max(2,round(.35*max(w,h)))
+    if not (10<=across<len(grid)-10 and radius<=along<grid.shape[1]-radius):
+        return False
+    sides=grid[[across-9,across+9],along-radius:along+radius]
+    core=view[across-3:across+4,along-radius:along+radius]
+    if (sides<=1).mean()>.90 and (core.min()>200 or item.get("evidence")!="icon_segmentation_argmax"):
+        return True
+    return min(w,h)>=5 and core.min()>=240 and (sides==2).mean()>.8
+
+
+def _framed_runs(strip,scale):
+    """Contiguous triple glazing strokes with a solid post at each end."""
+    ink=strip<180
+    rails=(ink[0]+(ink[1:]&~ink[:-1]).sum(0))>=3
+    pad=round(2/scale)
+    core=strip[pad:-pad]
+    posts=(core<175).mean(0)>.72
+    cols=np.flatnonzero(rails)
+    for run in np.split(cols,np.flatnonzero(np.diff(cols)>2)+1):
+        if run.size*scale<6:
+            continue
+        a,b=run[0],run[-1]+1
+        reach=round(2.5/scale)
+        if (run.size>.88*(b-a) and posts[max(0,a-reach):a].any()
+                and posts[b:b+reach].any() and posts[a:b].mean()<.32):
+            yield a,b
+
+
+def recover_bays(items,gray,scale):
+    """Replace a merged blob only when at least two bays and a separate
+    narrow rail detection corroborate the same glazing run.
+    """
+    if scale>.5:
+        return items
+    result=list(items)
+    for o in items:
+        if (o["type"]!="window" or o.get("ambiguous") or
+                o.get("evidence")!="icon_segmentation_argmax" or o not in result):
+            continue
+        box=o["bbox_orig_px"]
+        axis,cross=("x","y") if box["x2"]-box["x1"]>box["y2"]-box["y1"] else ("y","x")
+        lo,hi=box[axis+"1"],box[axis+"2"]
+        mid=round(o["centroid_orig_px"][cross])
+        if (hi-lo)*scale<48 or (box[cross+"2"]-box[cross+"1"])*scale>9:
+            continue
+        siblings=[p for p in result if p["type"]=="window" and not p.get("ambiguous")
+                  and p.get("evidence")=="printed_window_rails"
+                  and abs(p["centroid_orig_px"][cross]-mid)*scale<4
+                  and lo<=p["centroid_orig_px"][axis]<=hi]
+        if not siblings:
+            continue
+        view=gray if axis=="x" else gray.T
+        half=round(4/scale)
+        if mid<half or mid+half>=len(view):
+            continue
+        start=max(0,round(lo-28/scale))
+        strip=view[mid-half:mid+half+1,start:round(hi+28/scale)]
+        runs=[(start+a,start+b) for a,b in _framed_runs(strip,scale)
+              if start+b>=lo and start+a<=hi]
+        if len(runs)<2 or not all(any(a<=p["centroid_orig_px"][axis]<=b for a,b in runs) for p in siblings):
+            continue
+        others=[p for p in result if p is not o and p not in siblings]
+        if any(abs(p["centroid_orig_px"][cross]-mid)*scale<6 and
+               any(a<=p["centroid_orig_px"][axis]<=b for a,b in runs) for p in others):
+            continue
+        for a,b in runs:
+            pane=dict(o,evidence="independent_glazing_bays",area_proc_px=round((b-a)*scale*4))
+            for unit,factor in (("orig_px",1.),("proc_px",scale)):
+                bounds=dict(o["bbox_"+unit])
+                bounds[axis+"1"],bounds[axis+"2"]=round(a*factor,2),round(b*factor,2)
+                pane["bbox_"+unit]=bounds
+                pane["centroid_"+unit]={k:round((bounds[k+"1"]+bounds[k+"2"])/2,2) for k in ("x","y")}
+            others.append(pane)
+        result=others
+    return result
+
+
 def separate_glazing(items,gray,scale):
     """Avoid placing a wide window on top of its individual panes."""
     if scale>=1:

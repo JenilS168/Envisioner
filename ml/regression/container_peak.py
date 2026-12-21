@@ -40,7 +40,7 @@ def verify_clean(endpoint):
     assert sorted(c["type"] for c in response["opening_candidates"])==["door","window","window"]
 
 
-def check(endpoint,container):
+def http_checks(endpoint):
     for attempt in range(90):
         try:
             health = json.load(urlopen(endpoint+"/health",timeout=3))
@@ -49,7 +49,7 @@ def check(endpoint,container):
             if attempt==89:
                 raise
             time.sleep(1)
-    assert health["pipeline_version"]=="plan-symbols-14"
+    assert health["pipeline_version"]=="plan-symbols-15"
     verify_clean(endpoint)
     times = []
     for case in ("complex-color","symbol-stepped","symbol-compact","style-plan1","style-plan2"):
@@ -91,6 +91,13 @@ def check(endpoint,container):
             assert sorted(r["name"] for r in response["room_labels"])==["Bedroom","Bedroom","Hall"]
             assert any(r["refLine"]["x1"]==r["refLine"]["x2"] and abs(r["refLengthMeters"]-12.8016)<.01
                        for r in response["scale_suggestions"])
+    for row in times:
+        row["under_target"]=row["seconds"]<4
+    return health,times
+
+
+def check(endpoint,container):
+    health,times=http_checks(endpoint)
     def cgroup(name):
         return subprocess.check_output(["docker","exec",container,"cat","/sys/fs/cgroup/"+name]).decode()
     peak = int(cgroup("memory.peak"))
@@ -116,6 +123,7 @@ def check(endpoint,container):
             f.write("### Conversion smoke test\n\n```json\n"+json.dumps(report,indent=2)+"\n```\n")
     assert 0<peak<limit==2*1024**3
     assert int(events["oom"])==0 and int(events["oom_kill"])==0
+    assert all(r["under_target"] for r in times),[r for r in times if not r["under_target"]]
 
 
 if __name__=="__main__":

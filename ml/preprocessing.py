@@ -5,7 +5,8 @@ from PIL import Image
 
 def normalize_canvas(image):
     """Invert only a dominant, uniform dark paper colour extending to the edges."""
-    sample = np.asarray(image.resize((192,192),Image.Resampling.NEAREST))
+    sample = image.resize((192,192),Image.Resampling.NEAREST)
+    sample = np.asarray(sample.convert("RGB") if sample.mode=="L" else sample)
     border = np.concatenate((sample[:5],sample[-5:],sample[:,:5].transpose(1,0,2),
                              sample[:,-5:].transpose(1,0,2))).reshape(-1,3).astype(float)
     paper = np.median(border,axis=0)

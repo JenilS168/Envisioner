@@ -33,9 +33,9 @@ const extra = process.argv.includes('--phase2-extra');
 const saved = extra || process.argv.includes('--saved');
 if (!saved) {
   const health = await (await fetch(endpoint+'/health')).json();
-  assert.equal(health.pipeline_version,'plan-symbols-14');
+  assert.equal(health.pipeline_version,'plan-symbols-15');
 }
-const out = resolve('ml/training/external_cache', extra ? 'phase2/plan-symbols-14/calibrated' : 'release');
+const out = resolve('ml/training/external_cache', extra ? 'phase2/plan-symbols-15/calibrated' : 'release');
 await mkdir(out,{recursive:true});
 globalThis.FileReader ??= class {
   async readAsArrayBuffer(blob) { this.result = await blob.arrayBuffer(); this.onload?.(); this.onloadend?.(); }
