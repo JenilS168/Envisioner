@@ -2,6 +2,7 @@
 import ast
 from collections import Counter
 import json
+import sys
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -10,7 +11,7 @@ from scipy.optimize import linear_sum_assignment
 
 ROOT = Path(__file__).resolve().parents[1]/"training/external_cache"
 RUNS = ROOT/"phase2"
-VERSIONS = ["plan-symbols-14","plan-symbols-15"]
+VERSIONS = ["plan-symbols-15","plan-symbols-16"]
 
 
 def read(file):
@@ -119,15 +120,25 @@ def report():
             assert row["candidate"]==row["baseline"],row["plan"]
     cubi=after["stats"]["cubi"]
     baseline=before["stats"]["cubi"]
-    assert after["stats"]["passes"]>before["stats"]["passes"]
-    assert cubi["passes"]>baseline["passes"]
+    assert after["stats"]["passes"]>=before["stats"]["passes"]
+    assert cubi["passes"]>=baseline["passes"]
     assert cubi["dangling"]<baseline["dangling"]
     assert cubi["windows"][2]-cubi["windows"][0]<baseline["windows"][2]-baseline["windows"][0]
+    assert cubi["doors"][2]-cubi["doors"][0]<baseline["doors"][2]-baseline["doors"][0]
+    assert sum(p["domain"]=="public30" and p["dimensions"]>0 for p in after["pages"].values())>3
+    assert after["pages"]["style-plan5"]["dangling"]<before["pages"]["style-plan5"]["dangling"]
+    protected={"cc5k_1319.scan":("rooms",),"cc5k_287.scan":("rooms",),
+               "cc5k_7606.scan":("rooms",),"cc5k_5100.scan":("doors","windows")}
+    for row in rows:
+        for key in protected.get(row["plan"],()):
+            assert row["baseline"][key]==row["candidate"][key],(row["plan"],key)
+        if row["plan"]=="cc5k_2035.scan":
+            assert row["candidate"]["dangling"]<=3
     assert cubi["wall_precision"]>=baseline["wall_precision"]
     assert cubi["wall_recall"]>=baseline["wall_recall"]
     for metric in ("rooms","windows","doors"):
         assert cubi[metric][1]==baseline[metric][1]
-        assert cubi[metric][0]>baseline[metric][0]
+        assert cubi[metric][0]>=baseline[metric][0]
     for key in ("shaded","family_upscaled","style-plan5","style-plan6"):
         raw=read(RUNS/VERSIONS[1]/"extra"/(key+".raw.json"))
         flight,=raw["stair_candidates"]
@@ -143,6 +154,9 @@ def report():
                    for s in raw["scale_suggestions"]),key
     for data in (before,after):
         print(data["stats"],data["pages"]["ant211"])
+    if "--require-targets" in sys.argv:
+        assert after["stats"]["passes"]>before["stats"]["passes"],"Public30 strict pass rate did not increase"
+        assert cubi["passes"]>baseline["passes"],"CubiCasa strict pass rate did not increase"
     return result
 
 

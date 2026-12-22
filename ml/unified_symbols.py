@@ -56,7 +56,7 @@ def decode(pred,kinds,floor=.01):
 
 @lru_cache(maxsize=1)
 def load_sheet():
-    path=Path(__file__).parent/"models/phase2/unified_v15.pt"
+    path=Path(__file__).parent/"models/phase2/unified_v16.pt"
     data=torch.load(path,map_location="cpu",weights_only=True)
     model=SheetNet(len(data["kinds"]))
     model.load_state_dict(data["state"])

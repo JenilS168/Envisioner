@@ -94,7 +94,7 @@ NUM_HEATMAPS    = 21
 NUM_ROOMS       = 12
 NUM_ICONS       = 11
 CHECKPOINT_NAME = "model_best_val_loss_var.pkl"
-PIPELINE_VERSION = "plan-symbols-15"
+PIPELINE_VERSION = "plan-symbols-16"
 
 ROOM_CLASSES = [
     "Background", "Outdoor", "Wall", "Kitchen", "Living Room",
@@ -617,7 +617,7 @@ def run_inference(image_bytes: bytes, filename: str) -> dict:
                 hints.clear()
                 warnings_list.append(f"Plan text unavailable: {exc}")
             wait_ms = round((time.perf_counter()-waited)*1000)
-        if hints:
+        if hints or (max(orig_w,orig_h)>1024 and any(not s.get("direction_verified") for s in stairs)):
             verify_directions(original_gray,stairs,hints)
         stairs=screen_stairs(stairs,room_seg,icon_seg,scale,hints)
         for item in printed_items:

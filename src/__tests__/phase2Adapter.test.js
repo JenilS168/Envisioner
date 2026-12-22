@@ -17,6 +17,30 @@ function convert(overrides = {}) {
 }
 
 describe('Phase 2 source coordinates and import defaults', () => {
+  it('requires a clear, well supported placement at an unassigned label', () => {
+    const segments_original_px = [
+      {x1:100,y1:100,x2:900,y2:100,orientation:'H',length_px:800},
+      {x1:100,y1:100,x2:100,y2:900,orientation:'V',length_px:800},
+      {x1:900,y1:100,x2:900,y2:900,orientation:'V',length_px:800},
+    ];
+    const label = {name:'Bedroom',cx:500,cy:500,confidence:.95};
+    const check = l => convert({segments_original_px,room_labels:[l,l]}).layoutIdeas;
+    expect(check(label)).toHaveLength(1);
+    expect(check({...label,confidence:.5})).toHaveLength(0);
+    expect(check({...label,cx:135})).toHaveLength(0);
+  });
+  it('keeps room-based ideas separate from detections and off by default', () => {
+    const room_labels = [{ name:'Bedroom',cx:500,cy:500 }];
+    const {layoutIdeas, furniture, diagData} = convert({room_labels});
+    expect(furniture).toHaveLength(0);
+    expect(diagData.counts.furniture).toBe(0);
+    expect(layoutIdeas).toHaveLength(1);
+    expect(layoutIdeas[0]).toMatchObject({type:'bed',excluded:true,layoutIdea:true,needsReview:true});
+    expect(layoutIdeas[0].sourceBox.x).toBeCloseTo(420);
+    expect(convert({room_labels,furniture_candidates:[
+      {type:'desk',cx:200,cy:250,width:120,height:70,rotation:0}
+    ]}).layoutIdeas).toHaveLength(0);
+  });
   it('preserves a measured open passage without adding a swinging leaf', () => {
     const { openings } = convert({ opening_candidates: [{
       type: 'door', evidence: 'opposed_jamb_passage', area_proc_px: 220,

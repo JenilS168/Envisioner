@@ -11,6 +11,28 @@ def clean_junctions(segments, rooms, icons, gray):
     counts=Counter(p for pair in pairs for p in pair)
     core=((rooms==2)|(icons==1)|(icons==2)).astype(np.uint8)
     near=cv2.dilate(core,np.ones((5,5),np.uint8))
+    # At a window, the printed end ticks sometimes extend through both
+    # sides of a load-bearing line. Remove the pair together. A one-sided
+    # stub can be a real return, especially next to a recessed opening.
+    caps=set()
+    for center,n in counts.items():
+        if n!=4:
+            continue
+        neighbors=[b if a==center else a for a,b in pairs if center in (a,b)]
+        leaves=[p for p in neighbors if counts[p]==1 and np.linalg.norm(np.subtract(p,center))<=17]
+        if len(leaves)!=2:
+            continue
+        a,b=np.subtract(leaves,center)
+        axis=int(abs(a[1])>abs(a[0]))
+        across=1-axis
+        through=np.subtract([p for p in neighbors if p not in leaves],center)
+        if (max(abs(a[across]),abs(b[across]))>2 or a[axis]*b[axis]>=0
+                or through[0,across]*through[1,across]>=0
+                or any(abs(v[across])<max(14,4*abs(v[axis])) for v in through)):
+            continue
+        x,y=np.rint(center).astype(int)
+        if 0<=y<len(icons) and 0<=x<icons.shape[1] and icons[y,x]==1:
+            caps.update(leaves)
     def inside(x,y):
         # Fitted line intersections and the far edge of a glazing strip
         # can fall one pixel beyond a tightly cropped scan.
@@ -27,11 +49,42 @@ def clean_junctions(segments, rooms, icons, gray):
             continue
         axis=int(abs(p[1]-q[1])>abs(p[0]-q[0]))
         cross=1-axis
+        if p in caps:
+            changed=True
+            continue
+        # A thin detached edge surrounded on both sides by the same room,
+        # with no opening or sustained wall band, is often a sofa back.
+        if counts[q]==1 and 22<=length<=80:
+            strip=np.linspace(p,q,25)[:,None]+np.arange(-5,6)[:,None]*np.eye(2)[cross]
+            x,y=np.rint(strip).astype(int).transpose(2,0,1)
+            if inside(x,y):
+                band=rooms[y,x]
+                if (not np.isin(icons[y,x],(1,2)).any() and (band==2).mean()<.16
+                        and (band[:,0]==band[:,-1]).mean()>.8 and (band[:,[0,-1]]>=3).all()
+                        and (band[:,5]==2).mean()<.8):
+                    changed=True
+                    continue
+        # Border rules and detached survey lines have neither an adjacent
+        # interior nor a supported opening. Never trim an occupied return.
+        if length>=22:
+            line=np.linspace(p,q,24)[2:-2]
+            x,y=np.rint(line).astype(int).T
+            if inside(x,y):
+                offsets=np.arange(-9,10)
+                strip=np.rint(line[:,None]+offsets[:,None]*np.eye(2)[cross]).astype(int)
+                u,v=np.clip(strip,0,np.array(gray.shape[::-1])-1).transpose(2,0,1)
+                outside=(rooms[v,u]>2).mean()<.015
+                border=np.max(np.minimum(line[:,cross],gray.shape[axis]-1-line[:,cross]))<=2
+                if outside and not np.isin(icons[v,u],(1,2)).any() and (
+                        (counts[q]==1 and (border or (gray[y,x]<195).mean()<.1)) or
+                        ((rooms[y,x]==2).mean()<.35 and (gray[y,x]<195).mean()<.6)):
+                    changed=True
+                    continue
         # Thick wall end caps can skeletonize into two tiny transverse arms.
         if length<=10 and counts[q]>=3 and any(
                 q in edge and abs(edge[1][cross]-edge[0][cross])>=12 for edge in pairs):
             x,y=np.rint(np.linspace(p,q,10)).astype(int).T
-            if inside(x,y) and (near[y,x]>0).all() and (gray[y,x]<204).mean()>=.8:
+            if inside(x,y) and (near[y,x]>0).all() and (gray[y,x]<204).mean()>=.5:
                 changed=True
                 continue
         duplicate=False

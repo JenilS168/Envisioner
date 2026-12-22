@@ -27,9 +27,9 @@ def metres(text):
         if int(inches or 0) >= 12:
             return None
         return round(int(feet)*.3048 + int(inches or 0)*.0254, 5)
-    metric = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*(mm|m)", value)
+    metric = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*(mm|cm|m)", value)
     if metric:
-        return float(metric[1].replace(",",".")) / (1000 if metric[2]=="mm" else 1)
+        return float(metric[1].replace(",",".")) / {"mm":1000,"cm":100,"m":1}[metric[2]]
     if re.fullmatch(r"[1-9]\d{3,4}",value):
         return int(value)/1000
     return None
@@ -186,8 +186,12 @@ def stair_words(reader, view, stairs):
                 if left<0 or top<0 or right>view.shape[1] or bottom>view.shape[0]:
                     continue
                 patch = view[top:bottom,left:right]
-                if patch.size<40 or np.ptp(patch)<70:
+                if patch.size<40 or np.ptp(patch)<32:
                     continue
+                if np.median(patch)<125:
+                    patch=255-patch
+                if np.ptp(patch)<115:
+                    patch=cv2.normalize(patch,None,0,255,cv2.NORM_MINMAX)
                 reader.SetImage(Image.fromarray(patch).resize((110,80)))
                 word = reader.GetUTF8Text().strip().upper()
                 if word in ("UP","DN","DOWN") and reader.MeanTextConf()>=45:
@@ -461,6 +465,78 @@ def interrupted_rule(view, box, token, confidence, openings):
                 refLengthMeters=int(token)/100,confidence=.8)
 
 
+def supported_number(token,confidence,line,openings):
+    """Interpret short bare dimensions only with two independent door spans."""
+    if confidence<85 or not re.fullmatch(r"[1-9]\d{2}",token):
+        return None
+    span=np.hypot(line["x2"]-line["x1"],line["y2"]-line["y1"])
+    if span<50:
+        return None
+    lengths=[]
+    for unit in (100,1000):
+        length=int(token)/unit
+        ppm=span/length
+        evidence=[]
+        for o in openings:
+            b=o["bbox_orig_px"]
+            dx,dy=b["x2"]-b["x1"],b["y2"]-b["y1"]
+            if (o["type"]=="door" and not o.get("ambiguous") and max(dx,dy)>3*min(dx,dy)
+                    and .68<=max(dx,dy)/ppm<=1.12):
+                evidence.append((b["x1"],b["y1"]))
+        if any(np.hypot(x-u,y-v)>1.2*ppm for x,y in evidence for u,v in evidence):
+            lengths.append(length)
+    return lengths[0] if len(lengths)==1 else None
+
+
+def aligned_modules(reader,view,openings):
+    """Read small module callouts above a row of windows missed by page OCR.
+
+    Require three consistent widths in two sizes and at least one complete
+    width × height token. A single number never establishes the unit.
+    """
+    from tesserocr import PSM
+    boxes=[o["bbox_orig_px"] for o in openings if o["type"]=="window"]
+    panes=[((b["x1"]+b["x2"])/2,b["y1"],b["x2"]-b["x1"]) for b in boxes
+           if b["x2"]-b["x1"]>max(40,1.8*(b["y2"]-b["y1"])) and b["y1"]>46]
+    if len(panes)<3:
+        return
+    for _,y,_ in panes:
+        row=sorted(p for p in panes if abs(p[1]-y)<12)
+        if not (3<=len(row)<=10 and max(t[2] for t in row)>1.4*min(t[2] for t in row)):
+            continue
+        reader.SetPageSegMode(PSM.SINGLE_LINE)
+        reader.SetVariable("tessedit_char_whitelist","0123456789Xx")
+        def recognize(im):
+            fine=cv2.resize(im,None,fx=4,fy=4,interpolation=cv2.INTER_CUBIC)
+            reader.SetImage(Image.fromarray(cv2.copyMakeBorder(fine,10,10,10,10,cv2.BORDER_CONSTANT,value=255)))
+            return reader.GetUTF8Text().strip().upper()
+        hits=[]
+        for cx,cy,span in row:
+            left=max(0,round(cx-65))
+            patch=view[max(0,round(cy-106)):round(cy-3),left:round(cx+65)]
+            ink=cv2.dilate((patch<168).astype(np.uint8),np.ones((1,9),np.uint8))
+            candidates=[(b,a,w,h) for a,b,w,h,_ in cv2.connectedComponentsWithStats(ink)[2][1:]
+                        if 8<=h<=28 and 2.4*h<=w<=5.3*h and abs(a+w/2+left-cx)<h and b>0]
+            for b,a,w,h in sorted(candidates)[:3]:
+                mark=patch[b:b+h,a+4:a+w-4]
+                s=recognize(mark)
+                full=re.fullmatch(r"([6-9]|[12]\d)X(1\d|2\d)",s)
+                if full:
+                    hits.append((cx,cy,span,int(full[1]),s))
+                else:
+                    prefix=recognize(mark[:,:round(mark.shape[1]*(.28 if mark.shape[1]<3*h else .40))])
+                    if re.fullmatch(r"[6-9]|[12]\d",prefix):
+                        hits.append((cx,cy,span,int(prefix),None))
+        for x,y,width,units,token in hits:
+            if not token:
+                continue
+            agree={a:m for a,b,w,m,_ in hits if abs(w*units/(width*m)-1)<.09}
+            if len(agree)>=3 and len(set(agree.values()))>=2:
+                return dict(text=token+" M",refLengthMeters=units/10,confidence=.78,
+                            refLine=dict(x1=round(x-width/2),y1=round(y),x2=round(x+width/2),y2=round(y)))
+        break
+
+
 def soft_monochrome(image,view):
     return (max(image.size)>=1500 and min(image.size)>=400 and
             np.percentile(view[::8,::8],.5)<100 and
@@ -503,10 +579,15 @@ def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=(), gr
     with PyTessBaseAPI(path=str(DATA),lang="eng",psm=PSM.SPARSE_TEXT) as reader:
         seen=set()
         for tile,left,top,turn in ocr_tiles(view):
+            # The dedicated margin reader below still handles exterior ticks.
+            # Avoid repeating sparse-page OCR once the small sheet already
+            # has room labels or a dense page has a verified reference.
+            if turn and len(labels)>=3 and (suggestions or max(view.shape)<=680):
+                continue
             # An adaptive copy is useful on weak print, but redundant after
             # multiple labels and two independent room dimensions are legible.
             if ((left,top,turn) in seen and not turn and len(labels)>=3 and
-                    (len(suggestions)>=2 or not stairs and (view[::4,::4]<225).mean()>.26)):
+                    (max(view.shape)<=680 or len(suggestions)>=2 or not stairs and (view[::4,::4]<225).mean()>.26)):
                 continue
             seen.add((left,top,turn))
             # Margin OCR reads the same long strip in two directions. Keep
@@ -564,6 +645,10 @@ def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=(), gr
                 if include_symbols and token in SYMBOL_TEXT and conf>=80:
                     symbols.append((SYMBOL_TEXT[token],a,b,c,d))
                 length = metres(word)
+                if not length and re.fullmatch(r"[1-9]\d{2}",word) and conf>=85:
+                    ruled=dimension_span(view,(a,b,c-a,d-b),vertical=bool(turn))
+                    if ruled:
+                        length=supported_number(word,conf,ruled,openings)
                 if length and .25<=length<=100:
                     line = dimension_span(view,(a,b,c-a,d-b),vertical=bool(turn))
                     if line:
@@ -582,6 +667,10 @@ def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=(), gr
             suggestions[tuple(suggestion["refLine"].values())] = suggestion
         if stair_hints is not None and stairs:
             stair_hints.extend(stair_words(reader,view,stairs))
+        if not suggestions and max(view.shape)>=900:
+            suggestion=aligned_modules(reader,view,openings)
+            if suggestion:
+                suggestions[tuple(suggestion["refLine"].values())]=suggestion
     result = labels, sorted(suggestions.values(),key=lambda s:-s["confidence"])[:8]
     return (*result,framed_symbols(view,symbols)) if include_symbols else result
 

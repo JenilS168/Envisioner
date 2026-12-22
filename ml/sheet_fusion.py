@@ -48,6 +48,38 @@ def jamb_match(p,o):
             and np.hypot(x-(b["x1"]+b["x2"])/2,y-(b["y1"]+b["y2"])/2)<.23*length)
 
 
+def projecting_sill(gray,rooms,opening,scale):
+    """A recessed exterior light has two rails plus an outward projecting sill."""
+    b=opening["bbox_orig_px"]
+    x,y=(opening["centroid_proc_px"][k] for k in ("x","y"))
+    a,c,u,v=(round(b[k]) for k in ("x1","y1","x2","y2"))
+    if v-c>u-a:
+        gray,rooms,x,y,a,c,u,v=gray.T,rooms.T,y,x,c,a,v,u
+    if not (16<=(u-a)*scale<=42 and 10<=y<len(rooms)-10 and 5<=x<rooms.shape[1]-5):
+        return False
+    # A much deeper semantic footprint than the printed rail is typical
+    # of glazed doors. Keep the jamb when there is a swept leaf outside.
+    if opening["area_proc_px"]>1.45*(u-a)*(v-c)*scale**2:
+        return False
+    above,below=(rooms[round(y)+off,round(x)-4:round(x)+5] for off in (-9,9))
+    if (above<=1).mean()>.8 and (below>=3).mean()>.8:
+        sign=-1
+    elif (below<=1).mean()>.8 and (above>=3).mean()>.8:
+        sign=1
+    else:
+        return False
+    lo=round((y-6)/scale)
+    strip=gray[lo:round((y+6)/scale),a+3:u-3]
+    if min(strip.shape)<10:
+        return False
+    rows=np.flatnonzero((strip<198).mean(1)>.70)
+    if not rows.size:
+        return False
+    rails=sorted(sign*((g.mean()+lo)*scale-y) for g in np.split(rows,np.flatnonzero(np.diff(rows)>1)+1))
+    return (len(rails)==3 and -3.6<rails[0]<-1 and 1<rails[1]<3.5
+            and 3.5<rails[2]<5.7 and 1.4<rails[2]-rails[1]<3.5)
+
+
 def reconcile_openings(items,peaks,gray,scale,scan=True,rooms=None,graph_gray=None):
     eligible=[p for p in peaks if p["kind"] in DOORS+WINDOWS and p["calibrated"]]
     result=[]
@@ -65,6 +97,43 @@ def reconcile_openings(items,peaks,gray,scale,scan=True,rooms=None,graph_gray=No
         w,h=b["x2"]-b["x1"],b["y2"]-b["y1"]
         length,depth=max(w,h),min(w,h)
         match=next((p for p in eligible if jamb_match(p,o)),None)
+        if scan and o.get("evidence")=="trained_window_strip":
+            # The same aperture may be proposed by the rail head and the
+            # semantic detector. Retain the complete jamb-to-jamb span.
+            axis,cross=("x","y") if w>h else ("y","x")
+            if any(q["type"]=="window" and q.get("evidence")=="icon_and_printed_jambs"
+                   and abs(o["centroid_proc_px"][cross]-q["centroid_proc_px"][cross])<3
+                   and q["bbox_orig_px"][axis+"1"]<=b[axis+"1"]+.20*length
+                   and q["bbox_orig_px"][axis+"2"]>=b[axis+"2"]-.20*length
+                   and q["bbox_orig_px"][axis+"2"]-q["bbox_orig_px"][axis+"1"]>1.5*length
+                   for q in items):
+                continue
+        if (scan and rooms is not None and o["type"]=="door"
+                and o.get("evidence")=="icon_and_printed_jambs" and not match
+                and projecting_sill(gray,rooms,o,scale)):
+            o=dict(o,type="window",icon_class=1,evidence="exterior_rails_and_sill")
+        if (scan and not match and rooms is not None and graph_gray is not None
+                and o.get("evidence")=="icon_segmentation_argmax" and o["type"]=="door"
+                and length*scale<14 and depth*scale<=3.5 and
+                sum(abs(q["centroid_proc_px"]["x" if w<h else "y"]-o["centroid_proc_px"]["x" if w<h else "y"])<3
+                    and abs(q["centroid_proc_px"]["y" if w<h else "x"]-o["centroid_proc_px"]["y" if w<h else "x"])<34
+                    for q in items if q["type"]=="door")>=3):
+            # Repeated short responses on a single unbroken rail often come
+            # from dimension ticks. A real jamb interrupts the printed rail.
+            view=gray if w>=h else gray.T
+            a,c,e,f=(round(b[k]) for k in (("x1","y1","x2","y2") if w>=h else ("y1","x1","y2","x2")))
+            strip=view[max(0,c-3):f+3,max(0,a-3):e+3]
+            if strip.size and (strip<176).mean(axis=1).max()>.92:
+                continue
+        if (scan and not match and o["type"]=="door" and length*scale<.4*typical
+                and depth>.5*length and o.get("evidence")=="icon_segmentation_argmax"):
+            # Reject a tiny jamb response squeezed between a pane and a door.
+            x,y=[o["centroid_orig_px"][k] for k in ("x","y")]
+            neighbors={q["type"] for q in items if q is not o
+                       and q["bbox_orig_px"]["x1"]-1.5*depth<=x<=q["bbox_orig_px"]["x2"]+1.5*depth
+                       and q["bbox_orig_px"]["y1"]-1.5*depth<=y<=q["bbox_orig_px"]["y2"]+1.5*depth}
+            if neighbors=={"window","door"}:
+                continue
         if (scan and o["type"]=="window" and not o.get("ambiguous") and not match
                 and rooms is not None and graph_gray is not None and unsupported_pane(o,rooms,graph_gray)):
             continue
@@ -198,7 +267,7 @@ def reconcile_symbols(peaks,furniture,stairs,original,gray,icons,rooms,scale):
     semantic={"wardrobe":3,"stove":4,"fridge":4,"washer_dryer":4,"toilet":5,"sink":6,"bathtub":9}
     for p in peaks:
         k=p["kind"]
-        if k in DOORS+WINDOWS or k in STAIRS or not p["calibrated"]:
+        if k in DOORS+WINDOWS or k in STAIRS or (not p["calibrated"] and k not in semantic):
             continue
         cx,cy,w,h=[p[n]*scale for n in ("cx","cy","width","height")]
         if min(cx-w/2,cy-h/2)<0 or cx+w/2>gray.shape[1] or cy+h/2>gray.shape[0]:
@@ -211,7 +280,7 @@ def reconcile_symbols(peaks,furniture,stairs,original,gray,icons,rooms,scale):
             continue
         hits=[o for o in furniture if overlaps(o,p)]
         if hits:
-            if len(hits)!=1 or hits[0]["type"]!=k:
+            if not p["calibrated"] or len(hits)!=1 or hits[0]["type"]!=k:
                 continue
             hit=hits[0]
             hit["symbol_score"]=round(p["score"],4)
@@ -223,9 +292,17 @@ def reconcile_symbols(peaks,furniture,stairs,original,gray,icons,rooms,scale):
                 hit["needs_review"]=False
             continue
         if k in semantic:
-            if p["score"]<.45 or (mask==semantic[k]).mean()<.42:
+            coverage=(mask==semantic[k]).mean()
+            if p["calibrated"] and p["score"]>=.45 and coverage>=.42:
+                evidence="joint_symbol_and_mask"
+            elif (max(original.shape)>=850 and coverage>=.62 and
+                  p["score"]>=(.4 if k=="fridge" else .30) and k in ("fridge","stove","washer_dryer","wardrobe")
+                  and (k=="wardrobe" or (rooms[patch]==(6 if k=="washer_dryer" else 3)).mean()>.75)):
+                # The appliance mask is shared by ovens, washing machines
+                # and fridges. Use room context and keep these review-only.
+                evidence="fixture_mask_and_room"
+            else:
                 continue
-            evidence="joint_symbol_and_mask"
         elif (p["score"]>=.78 and (mask>0).mean()<.12 and closed_frame(gray[patch])
               and k in ("bed","sofa","table","armchair","desk","coffee_table","shower",
                         "kitchen_counter","kitchen_island")):

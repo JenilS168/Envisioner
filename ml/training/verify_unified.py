@@ -14,6 +14,7 @@ from vector_pages import KINDS, STYLES
 # Entries are evidence statuses, not a grant of rights. Use an explicit allow
 # list so adding an unreviewed checkpoint cannot silently permit distribution.
 STATUS={
+    "unified_v16.pt":"cubicasa_noncommercial_and_resplan_review",
     "unified_v15.pt":"resplan_attribution_review",
     "unified_v14.pt":"original_generated_only",
     "eng.traineddata":"apache_license_in_ocrdata",
@@ -86,7 +87,46 @@ def audit():
         positives=sum(kinds[k] for k in KINDS)
         counts[split]=dict(groups=n,styles=styles,positive=positives,negative=sum(kinds.values())-positives)
     return dict(references=len(current),corpus=bundle["corpus"],counts=counts,
-                transfer=audit_transfer(index))
+                transfer=audit_transfer(index),fixture_replay=audit_replay(index))
+
+
+def audit_replay(index):
+    """Check the actual training pixels, reserved groups and frozen validation cuts."""
+    import cv2
+    from fixture_replay import BASE, PARENT, OUT, CACHE, source_index, partitions, digest
+    from train_v16 import provenance
+    path=ML/"models/phase2/unified_v16.pt"
+    bundle=torch.load(path,map_location="cpu",weights_only=True)
+    require(digest(BASE)==PARENT and all(bundle[k]==v for k,v in provenance().items()),"v16 source mismatch")
+    require(bundle["kinds"]==KINDS and set(bundle["cuts"])==set(KINDS),"v16 class contract")
+    for split in ("validation","test"):
+        results=json.loads((OUT/("polish_"+split+".json")).read_bytes())
+        expected={"generated","layouts"}|({"scans"} if split=="validation" else set())
+        require(set(results)==expected,"missing v16 measurements")
+        for name,record in results.items():
+            require(record["sha256"]==digest(path),"stale v16 "+name)
+            classes=record["classes"]
+            require(all(row["cut"]==bundle["cuts"][k] for k,row in classes.items()),"changed v16 cuts")
+    meta=json.loads((OUT/"tiles.json").read_bytes())
+    sources=source_index()
+    require(sources=={k:{f:v for f,v in row.items() if f!="mined"}
+                      for k,row in meta["sources"].items()},"changed v16 drawing or SVG")
+    for row in partitions()["validation"][1]:
+        img=cv2.imread(str(CACHE/"window_study"/(row["key"]+".png")))
+        require(index.add(row["label"],*fingerprints(img)),"validation source collision")
+    seen=Counter()
+    images=np.load(OUT/"tiles.npy",mmap_mode="r")
+    for i,(img,row) in enumerate(zip(images,meta["tiles"],strict=True)):
+        key=row["group"]
+        require(key=="pack" or sources[key]["split"]=="train","reserved scan in replay")
+        raw,ph=fingerprints(cv2.cvtColor(img,cv2.COLOR_GRAY2BGR))
+        require(row["pixels"]==raw and index.add("tile/"+str(i),raw,ph),"duplicate or changed replay tile")
+        seen[key]+=1
+    require(set(seen)-{"pack"}=={k for k,r in sources.items() if r["split"]=="train"},"missing scan")
+    require(len(images)==meta["real"]+seen["pack"],"tile count")
+    return dict(scans=len(seen)-1,real_tiles=meta["real"],packs=seen["pack"],
+                mined=sum(row.get("mined",0) for row in meta["sources"].values()),
+                sha256=digest(path),**provenance())
 
 
 def audit_transfer(index):

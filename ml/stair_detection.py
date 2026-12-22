@@ -398,8 +398,12 @@ def verify_directions(gray, stairs, hints):
             arrow = (arrow_sign(patch,width,run) or faint_pointer(view,x,y,width,run)
                      or shaded_pointer(patch,width,run))
         item["direction_evidence"] = "unchecked"
-        if not arrow and previous!="unchecked":
+        if not arrow:
             arrow,cut=shaded_flight_evidence(patch,width,run)
+            if not arrow and patch.size and 35<np.median(patch)<218:
+                # Light leaders on a dark hatch have opposite polarity. Reuse
+                # the same two-scale agreement and shaft test for these.
+                arrow,_=shaded_flight_evidence(255-patch,width,run)
             if cut:
                 item["cut_line_detected"]=True
         labels = set()
@@ -407,6 +411,8 @@ def verify_directions(gray, stairs, hints):
         for token,cx,cy in hints:
             u,v = (cy,cx) if turned else (cx,cy)
             if abs(u-x)>.58*width:
+                continue
+            if token not in ("UP","DN","DOWN"):
                 continue
             if .30*run<=abs(v-y)<=.5*run+.78*width:
                 labels.add((1 if v<y else -1)*(1 if token=="UP" else -1))

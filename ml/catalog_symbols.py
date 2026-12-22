@@ -71,6 +71,9 @@ def fixtures(icons, rooms, scale):
             area = cv2.contourArea(contour)
             if not (3<=min(w,h) and max(w,h)<=65 and area>=.36*w*h and area>=12):
                 continue
+            if kind=="sink" and (min(w,h)<6 or max(w,h)>2.8*min(w,h)):
+                # Ignore partial taps and long thin counter edges.
+                continue
             (cx,cy),(rw,rh),angle = cv2.minAreaRect(contour)
             # Local X follows the longer side for tubs and vanities, local Y for WCs.
             angle = (angle+(90 if rh>rw else 0)+(90 if kind=="toilet" else 0))%180

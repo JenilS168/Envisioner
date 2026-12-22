@@ -365,7 +365,7 @@ export default function AiConvertModal({ onClose, onGenerateProject, theme = 'da
     await _yield();
 
     const calibration = { refLine, refLengthMeters: parseFloat(refLength) };
-    const { walls, rooms, openings, furniture, stairs, diagData, xform } = adaptMlResponse(
+    const { walls, rooms, openings, furniture, stairs, layoutIdeas, diagData, xform } = adaptMlResponse(
       serverJson, calibration, runId
     );
     xformRef.current = xform;
@@ -375,7 +375,7 @@ export default function AiConvertModal({ onClose, onGenerateProject, theme = 'da
     setProcessStage('Complete'); setProcessProgress(100);
     await _yield();
 
-    setReviewFurniture([...furniture, ...stairs].map(item => ({ ...item, excluded: !!item.needsReview })));
+    setReviewFurniture([...furniture, ...stairs, ...layoutIdeas].map(item => ({ ...item, excluded: !!item.needsReview })));
     setDiagData(diagData);
     setReviewWalls(walls.map((w) => ({ ...w })));
     deletedRoomIds.current.clear();
@@ -941,7 +941,8 @@ function ReviewStep({
       <div className="ai-inspector">
         {reviewFurniture.length > 0 && (
           <fieldset>
-            <legend>Import furniture and stairs</legend>
+            <legend>{reviewFurniture[0]?.layoutIdea ? 'Optional furniture layout' : 'Import furniture and stairs'}</legend>
+            {reviewFurniture[0]?.layoutIdea && <p>No furniture symbols detected. These placements are ideas based on room names. Select only the items you want to add.</p>}
             {reviewFurniture.map((item, index) => (
               <div key={item.id} className="ai-symbol-row" onFocus={() => setLocatedId(item.id)}
                 onMouseEnter={() => setLocatedId(item.id)}>

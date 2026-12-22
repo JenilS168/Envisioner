@@ -1,8 +1,8 @@
 # Envisioner local model
 
-## Phase 2 local candidate · plan-symbols-15
+## Phase 2 local candidate · plan-symbols-16
 
-Run `ml\start_review_model.cmd` in the repository root. The launcher chooses CUDA when available. Close a previous version before reusing port 7437. Check that `http://127.0.0.1:7437/health` reports `plan-symbols-15`. To use the CPU configuration in the report, run the following in CMD.
+Run `ml\start_review_model.cmd` in the repository root. The launcher chooses CUDA when available. Close a previous version before reusing port 7437. Check that `http://127.0.0.1:7437/health` reports `plan-symbols-16`. To use the CPU configuration in the report, run the following in CMD.
 
 ```cmd
 set ENVISIONER_BACKEND=onnx
@@ -13,30 +13,46 @@ set OMP_THREAD_LIMIT=1
 ml_env2\Scripts\python.exe -B -X utf8 ml\server.py --device cpu --checkpoint ml\models\envisioner_review.pkl --port 7437
 ```
 
-The v15 candidate loads the [adapted joint detector](models/phase2/unified_v15.pt) alongside the frozen structural and supporting models. The full project contains everything needed for local inference in the existing environment. Keep review enabled for room connections, proposed scale, appliance identities and unverified stair directions. The checkpoint is one part of the service. See the [v15 report](regression/PHASE2_V15.md) and [data and rights inventory](training/UNIFIED_DATA.md).
+The v16 candidate loads the [adapted joint detector](models/phase2/unified_v16.pt) alongside the frozen structural and supporting models. Only use it for local evaluation. Keep review enabled for room connections, proposed scale, appliance identities and unverified stair directions. The checkpoint is one part of the service. See the [v16 report](regression/PHASE2_V16.md) and [data and rights inventory](training/UNIFIED_DATA.md).
 
-### Reproduce the v15 checks
+### Reproduce the v16 checks
 
-Use the training environment with the original review, public30, window-study, AntPlan, v11 band cache, v14 baseline and v15 training caches. The replay starts and stops a private CPU server on a free loopback port. It needs Node, psutil and the installed project dependencies. Both symbol audits use the same 12 reserved real fixture scans. The band audit checks an independent layout partition. The commercial check stays blocked until unresolved rights are cleared.
+Use the training environment with the original review, Public30, window-study, AntPlan, v11 band cache, v15 HTTP baseline and v14 through v16 training caches. The replay starts and stops a private CPU server on a free loopback port. It needs Node, psutil and the installed project dependencies. Both symbol audits use the same 12 reserved real fixture scans. Run the strict improvement check separately after export. The commercial check stays blocked until unresolved rights are cleared.
 
 ```cmd
 ml_env2\Scripts\python.exe -B ml\training\verify_unified.py --check-data
-ml_env2\Scripts\python.exe -B ml\regression\replay_v15.py
-ml_env2\Scripts\python.exe -B ml\regression\replay_v15.py --probe
+ml_env2\Scripts\python.exe -B ml\regression\replay_v16.py
+ml_env2\Scripts\python.exe -B ml\regression\replay_v16.py --probe
+ml_env2\Scripts\python.exe -B ml\regression\windows_budget.py
 ml_env2\Scripts\python.exe -B ml\regression\audit_scan_symbols.py
 ml_env2\Scripts\python.exe -B ml\regression\audit_joint_transfer.py
 ml_env2\Scripts\python.exe -B ml\regression\audit_plan_bands.py
 ml_env2\Scripts\python.exe -B ml\regression\paired_cpu.py --scans
+ml_env2\Scripts\python.exe -B ml\regression\compare_phase2.py --require-targets
 ml_env2\Scripts\python.exe -B ml\training\verify_unified.py --require-commercial
 ```
 
-The host probe exercises the container HTTP requests only. The [CI job](../.github/workflows/build-ml-image.yml) builds the Linux image and runs the quota, memory, OOM, call-count and latency checks. A local equivalent on a Docker host is
+The host probe exercises the container HTTP requests only. On Windows, run `windows_budget.py` in a fresh process to restrict the worker to one logical CPU and a 2 GiB job commit limit. Linux cgroup accounting requires a separate run. The [CI job](../.github/workflows/build-ml-image.yml) builds the Linux image and runs the quota, memory, OOM, call-count and latency checks. A local equivalent on a Docker host is
 
 ```cmd
 docker build -t envisioner-verification ./ml
 docker run -d --memory=2g --memory-swap=2g --cpus=1 -e ENVISIONER_PROFILE_CPU=1 --name phase2-check -p 127.0.0.1:17860:7860 envisioner-verification
 ml_env2\Scripts\python.exe ml\regression\container_peak.py http://127.0.0.1:17860 phase2-check
 docker stop phase2-check
+```
+
+### Reproduce v16 training
+
+These steps use the original v14 corpus, v15 scan renderings, the frozen v15 model and the local CubiCasa training and validation drawings. Run only with appropriate data rights. Preparation and training overwrite scratch artifacts in `ml/training/external_cache/v16`. Keep the installed models and manifests frozen. Select a checkpoint by validation before testing it. The installed model uses the second training stage.
+
+```cmd
+ml_env2\Scripts\python.exe -B ml\training\fixture_replay.py
+ml_env2\Scripts\python.exe -B ml\training\train_v16.py --feasibility_test
+ml_env2\Scripts\python.exe -B ml\training\train_v16.py
+ml_env2\Scripts\python.exe -B ml\training\train_v16.py --polish --feasibility_test
+ml_env2\Scripts\python.exe -B ml\training\train_v16.py --polish
+ml_env2\Scripts\python.exe -B ml\training\evaluate_v16.py --calibrate --polish
+ml_env2\Scripts\python.exe -B ml\training\evaluate_v16.py --test --polish
 ```
 
 ### Reproduce v15 training

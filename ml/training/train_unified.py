@@ -37,7 +37,7 @@ def dataset(split,device,limit=None,source=rows,capacity=40):
     return torch.as_tensor(np.stack(images)[:,None],device=device),torch.as_tensor(np.stack(targets),device=device)
 
 
-def objective(out,t):
+def objective(out,t,partial=0,fixture_classes=None):
     i,j=torch.where(t[:,:,8]>0)
     v=t[i,j]
     x,y=v[:,:2].long().T
@@ -46,11 +46,20 @@ def objective(out,t):
     # CenterNet style focal loss with a single positive cell per object.
     pos=z[:,0]
     neg=heat.sigmoid().square()*F.softplus(heat)
+    if partial:
+        # The real scan SVGs annotate fixed fixtures only. Do not punish a
+        # predicted door, window or loose object just because it is unlabelled.
+        mask=fixture_classes[out[-partial:,9:].detach().argmax(1)]
+        neg=torch.cat((neg[:-partial],neg[-partial:]*mask))
     centers=(neg.sum()+(pos.sigmoid().neg().add(1).square()*F.softplus(-pos)-neg[i,y,x]).sum())/len(v)
     box=F.smooth_l1_loss(z[:,1:3],v[:,2:4],beta=.1)+F.l1_loss(z[:,3:5].sigmoid(),v[:,4:6])
     angle=F.cross_entropy(z[:,5:9],v[:,6].long(),reduction="none")
     cls=F.cross_entropy(z[:,9:],v[:,7].long())
-    return centers+cls+3*box+.38*(v[:,8]*angle).mean()
+    weights=v[:,8]
+    if partial:
+        # No rotation targets are available for the real fixture polygons.
+        weights=weights*(i<len(out)-partial)
+    return centers+cls+3*box+.38*(weights*angle).mean()
 
 
 def run(dry=False):

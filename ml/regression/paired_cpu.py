@@ -17,7 +17,7 @@ import time
 
 ML = Path(__file__).resolve().parents[1]
 CACHE = ML/"training/external_cache"
-BASE = "0b14d1f"
+BASE = "6750aa0"
 
 
 def worker(folder, reverse, full=False):
@@ -53,7 +53,7 @@ def worker(folder, reverse, full=False):
     if full:
         from phase2_review import source
         import numpy as np
-        report = json.loads((CACHE/"phase2/plan-symbols-15/comparison.json").read_bytes())
+        report = json.loads((CACHE/"phase2/plan-symbols-16/comparison.json").read_bytes())
         pages = report["after"]["pages"]
         paths = {name:source(name,p["domain"]) for name,p in pages.items()}
     ordered = list(reversed(paths)) if reverse else list(paths)
@@ -94,8 +94,8 @@ def compare():
                 (frozen/path).write_bytes(git("show",BASE+":ml/"+path))
         for folder in ("models","ocrdata"):
             shutil.copytree(ML/folder,frozen/folder)
-        (CACHE/"v15").mkdir(exist_ok=True)
-        (CACHE/"phase2/plan-symbols-15").mkdir(parents=True,exist_ok=True)
+        (CACHE/"v16").mkdir(exist_ok=True)
+        (CACHE/"phase2/plan-symbols-16").mkdir(parents=True,exist_ok=True)
         results = {}
         env = dict(os.environ,OMP_NUM_THREADS="1",OMP_THREAD_LIMIT="1",ENVISIONER_CPU_THREADS="1",ENVISIONER_BACKEND="onnx",
                    ENVISIONER_BENCH_SCANS="1" if "--scans" in sys.argv else "0",
@@ -108,7 +108,7 @@ def compare():
             print({version:{k:v for k,v in row.items() if k!="cases"} for version,row in data.items()},flush=True)
         name = "paired_full.json" if "--full" in sys.argv else (
             "paired_compact.json" if "--compact" in sys.argv else "paired_cpu.json")
-        (CACHE/"phase2/plan-symbols-15"/name).write_text(json.dumps(results,indent=2))
+        (CACHE/"phase2/plan-symbols-16"/name).write_text(json.dumps(results,indent=2))
 
 
 if __name__=="__main__":

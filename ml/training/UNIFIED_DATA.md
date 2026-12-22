@@ -1,5 +1,13 @@
 # Joint detector data and rights
 
+## v16 fixture adaptation
+
+The [v16 detector](../models/phase2/unified_v16.pt) inherits v15 and adds **noncommercial CubiCasa review data**. Commercial clearance remains blocked even if the other inherited heads are replaced. No source drawings or training tiles are included in the Docker context. Keep the [manifest](../models/phase2/SHA256SUMS.v16) together with the checkpoint.
+
+[Fixture replay](fixture_replay.py) uses the existing mixed-symbol drawing split. It takes 1,242 tiles from 44 training scans with SVG annotations plus 800 generated fixture sheets. The 12 validation scans are only for calibration and development. The separate 12 reserved audit scans have 147 annotated fixed fixtures. They provide no basis for measuring recall of beds or sofas. Public30 and the style controls are development regressions.
+
+The source audit excludes reserved drawing IDs, matching decoded pixels and perceptual hashes within five bits. It checks the SVG digest before crop generation. [Verification](verify_unified.py) repeats source checks, reconstructs tile fingerprints, requires exclusively training groups, checks frozen thresholds and links each metric record to the installed model hash. The noncommercial gate also blocks unknown statuses. See the [v16 report](../regression/PHASE2_V16.md).
+
 ## v15 transfer corpus
 
 [ResPlan-FP](https://huggingface.co/datasets/Tristan12138/resplan-fp) by [He Zhang](https://arxiv.org/abs/2608.25608) derives from [ResPlan by Abouagour and colleagues](https://arxiv.org/abs/2508.14006). The data card identifies [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). We used revision `6c1feb7592621280b68fe752e2118b2908e189c3`. The source annotations file has SHA-256 `b80e5d364fb6c39a4f5325d1944bc4f48e13b4e84ea6b6f995aa013a17758e62`.

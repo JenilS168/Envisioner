@@ -23,8 +23,8 @@ def detail_regions(detail, rooms, tile):
     near = cv2.dilate(mask,np.ones((17,17),np.uint8))
     priority = lines*(near-mask)
     candidates = []
-    for y in starts(detail.height,tile,320):
-        for x in starts(detail.width,tile,320):
+    for y in starts(detail.height,tile,tile-64):
+        for x in starts(detail.width,tile,tile-64):
             region = priority[y//2:(y+tile)//2,x//2:(x+tile)//2]
             candidates.append((region.sum(),x,y))
     # Strongly coloured drafting lines already have high contrast at global
@@ -52,13 +52,22 @@ def refine_masks(image, rooms, icons, predict, device, *, tile_limit=2):
     if max(image.size)<1500:
         return 0
     h,w = rooms.shape
+    if tile_limit>1:
+        # Dense, strongly printed sheets already resolve the aperture bands
+        # in the global pass. Faint line work still needs both detail crops.
+        ink=np.asarray(image.resize((w,h),Image.Resampling.BOX).convert("L"))
+        if ((ink<120).mean()>.055 and (icons==1).mean()>.010
+                and (icons==2).mean()>.004 and (rooms==2).mean()>.055):
+            return 0
     # Exactly two detail pixels per graph pixel. Only four scalar accumulators
     # survive a tile, independent of upload resolution and neural channel count.
     detail = image.resize((2*w,2*h),Image.Resampling.LANCZOS)
     if detail.mode=="L":
         detail=detail.convert("RGB")
     accum = np.zeros((4,h,w),np.float32)
-    tile = 384
+    # Soft grayscale enlargements benefit from a local continuation check.
+    # Their smooth edges carry little additional detail beyond this field.
+    tile = 256 if tile_limit==1 else 384
     taper = np.minimum(1,(np.minimum(np.arange(tile),np.arange(tile)[::-1])+1)/32)
     blend = (taper[:,None]*taper).astype(np.float32)
     count = 0

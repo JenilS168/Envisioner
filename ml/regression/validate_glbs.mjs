@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { Box3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
-const root = fileURLToPath(new URL('../training/external_cache/phase2/plan-symbols-15/', import.meta.url));
+const root = fileURLToPath(new URL('../training/external_cache/phase2/plan-symbols-16/', import.meta.url));
 const results = {};
 const loader = new GLTFLoader();
 for (const [domain, expected] of [['public30', 30], ['extra', 21], ['calibrated', 10]]) {

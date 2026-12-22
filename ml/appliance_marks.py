@@ -93,6 +93,34 @@ def dashed_housing(patch):
     return votes>=2
 
 
+def laundry_glyph(patch):
+    """Find a broken lightning stroke with a horizontal or vertical center bar.
+
+    Washing-machine symbols on scans often have a dashed diagonal. Closing
+    all gaps also closes the lettering, so test the three runs separately.
+    """
+    if min(patch.shape)<12:
+        return False
+    gray=cv2.resize(patch,(40,40),interpolation=cv2.INTER_AREA)
+    low,high=np.percentile(gray,(8,90))
+    if high-low<40:
+        return False
+    ink=(gray<min(200,low+.52*(high-low))).astype(np.uint8)
+    if not .045<ink[5:-5,5:-5].mean()<.28:
+        return False
+    close=cv2.dilate(ink,np.ones((3,3),np.uint8))
+    for mask in (close,close.T,close[::-1],close[::-1].T):
+        # Split the two sloping arms around the central horizontal bar.
+        for shift in range(-3,4):
+            x=np.arange(7,23)
+            y=20+shift
+            rise=np.rint(.78*(26-x)).astype(int)
+            if (mask[y,13:27].mean()>.85 and mask[y+rise,x].mean()>.74
+                    and mask[y-rise,39-x].mean()>.74 and mask[y+8,21]==mask[y-8,18]==0):
+                return True
+    return False
+
+
 def electrical_fixtures(icons,rooms,original,scale,existing):
     """Use room context to disambiguate appliance marks, never guess from location alone."""
     result=[]
@@ -114,8 +142,10 @@ def electrical_fixtures(icons,rooms,original,scale,existing):
             mark=appliance_mark(box)
             if mark=="burners" and room in (3,4,11):
                 kind="stove"
-            elif room==6 and mark=="electric" and dashed_housing(box):
+            elif (room==6 and (region==6).mean()>.76 and
+                  (mark=="electric" or (dashed_housing(box) and laundry_glyph(box)))):
                 kind="washer_dryer"
+                mark="laundry_bolt"
             elif mark=="electric" and room==3:
                 # A bolt also marks a dishwasher or a range. Require either an
                 # isolated unit or a corner at the end of a counter.

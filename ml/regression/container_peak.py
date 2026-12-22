@@ -49,7 +49,7 @@ def http_checks(endpoint):
             if attempt==89:
                 raise
             time.sleep(1)
-    assert health["pipeline_version"]=="plan-symbols-15"
+    assert health["pipeline_version"]=="plan-symbols-16"
     verify_clean(endpoint)
     times = []
     for case in ("complex-color","symbol-stepped","symbol-compact","style-plan1","style-plan2"):
@@ -61,7 +61,7 @@ def http_checks(endpoint):
         assert result["segments_original_px"] and result["input"]["semantic_inference"]
         assert not any("Plan text unavailable" in s for s in result["warnings"])
         elapsed=round(time.perf_counter()-start,3)
-        times.append(dict(plan=case,seconds=elapsed,under_target=elapsed<4,timings=result["timings"]))
+        times.append(dict(plan=case,seconds=elapsed,under_target=elapsed<3.5,timings=result["timings"]))
     for size,square in ((512,False),(1500,False),(3500,False),(4000,False),(4000,True),(512,False)):
         with Image.open(ML/"fixtures/plan_a_colored_residential.jpg") as im:
             im = im.resize(tuple(round(n*size/max(im.size)) for n in im.size))
@@ -92,7 +92,7 @@ def http_checks(endpoint):
             assert any(r["refLine"]["x1"]==r["refLine"]["x2"] and abs(r["refLengthMeters"]-12.8016)<.01
                        for r in response["scale_suggestions"])
     for row in times:
-        row["under_target"]=row["seconds"]<4
+        row["under_target"]=row["seconds"]<3.5
     return health,times
 
 

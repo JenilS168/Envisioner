@@ -141,12 +141,16 @@ export function adaptMlResponse(serverResponse, calibration, runId) {
     _loop: loops.find((l) => l.id === room.id),
   }));
   const roomNames = new Map();
+  const unassigned = [];
   for (const label of r.room_labels ?? []) {
     if (!label.name || !Number.isFinite(label.cx) || !Number.isFinite(label.cy)) continue;
     const pt = xform.procToWorld(label.cx * imgScale, label.cy * imgScale);
     const owner = roomsWithLoops.filter(room => room._loop && pointInPolygon(pt, room._loop.points))
       .sort((a,b) => a._loop.area - b._loop.area)[0];
-    if (!owner) continue;
+    if (!owner) {
+      if (label.confidence >= .9) unassigned.push({pt, name:label.name});
+      continue;
+    }
     if (!roomNames.has(owner)) roomNames.set(owner, new Set());
     roomNames.get(owner).add(label.name);
   }
@@ -296,8 +300,60 @@ export function adaptMlResponse(serverResponse, calibration, runId) {
     openingCandidates,  // raw candidates exposed for Diagnostics panel
   };
 
+  // Keep design ideas entirely separate from detector output and diagnostics.
+  const layoutIdeas = [];
+  if (!furniture.length && !stairs.length) {
+    const sites = [...roomNames].map(([room,names]) => {
+      const shape = room._loop.points;
+      const x = shape.reduce((sum,p) => sum+p.x,0)/shape.length;
+      const y = shape.reduce((sum,p) => sum+p.y,0)/shape.length;
+      return {id:room.id,names,shape,x,y};
+    });
+    // A cropped sheet can leave a room open. Require walls on three
+    // distinct sides of the printed label before suggesting a placement.
+    for (const {pt:{x,y},name} of unassigned) {
+      const sides = new Set();
+      for (const {start:a,end:b} of walls) {
+        if ((a.y-y)*(b.y-y)<=0 && Math.abs(a.x-b.x)<.2 && Math.abs(a.x-x)<6)
+          sides.add(a.x<x ? 'left' : 'right');
+        if ((a.x-x)*(b.x-x)<=0 && Math.abs(a.y-b.y)<.2 && Math.abs(a.y-y)<6)
+          sides.add(a.y<y ? 'top' : 'bottom');
+      }
+      if (sides.size>=3) sites.push({id:'label-'+sites.length,names:[name],x,y});
+    }
+    const occupied = [];
+    for (const {id,names,shape,x,y} of sites) {
+      const type = [...names].map(name => ({
+        Bedroom: 'bed', 'Master Bedroom': 'bed', 'Primary Bedroom': 'bed',
+        'Living Room': 'sofa', 'Dining Area': 'table', 'Dining Room': 'table',
+        Kitchen: 'kitchen_counter', Bathroom: 'sink', Bath: 'sink',
+      })[name]).find(k => Object.hasOwn(FURNITURE_CATALOG, k));
+      if (!type) continue;
+      const {footprintW, footprintD, color} = FURNITURE_CATALOG[type];
+      // Circumscribed circle gives a conservative clearance for either rotation.
+      const radius = Math.hypot(footprintW, footprintD)/2;
+      if (shape && !pointInPolygon({x,y},shape)) continue;
+      if (occupied.some(p => Math.hypot(p.x-x,p.y-y)<radius+p.radius+.16)) continue;
+      if (walls.some(({start:a,end:b}) => {
+        const dx=b.x-a.x, dy=b.y-a.y;
+        const t=Math.max(0,Math.min(1,((x-a.x)*dx+(y-a.y)*dy)/(dx*dx+dy*dy || 1)));
+        return Math.hypot(x-a.x-dx*t,y-a.y-dy*t)<radius+.16;
+      })) continue;
+      if (openingCandidates.some(({centroidWorld:p,type:k}) =>
+        k==='door' && Math.hypot(p.x-x,p.y-y)<radius+.9)) continue;
+      const center=xform.worldToProc(x,y);
+      const width=footprintW*ppmOriginal, height=footprintD*ppmOriginal;
+      if (center.x<radius*xform.ppm || center.y<radius*xform.ppm ||
+          center.x+radius*xform.ppm>procW || center.y+radius*xform.ppm>procH) continue;
+      occupied.push({x,y,radius});
+      layoutIdeas.push({id: 'idea-'+id,type,x,y,rotation:0,scale:1,color,
+        sourceBox:{x:center.x/imgScale-width/2,y:center.y/imgScale-height/2,width,height},
+        needsReview:true,excluded:true,layoutIdea:true});
+    }
+  }
   return {
     walls,
+    layoutIdeas,
     furniture,
     stairs,
     rooms: roomsWithLoops,

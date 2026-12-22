@@ -1,4 +1,4 @@
-"""Compare v15 against frozen v11 band exports independently of the shared fallback."""
+"""Compare v16 against frozen v11 band exports independently of the shared fallback."""
 import json
 import subprocess
 import sys
@@ -15,12 +15,12 @@ from plan_bands import band_plan
 from server import run_wall_extraction
 
 CACHE=ML/"training/external_cache/v11"
-OUT=CACHE.parent/"v15/holdout"
+OUT=CACHE.parent/"v16/holdout"
 
 
 def audit():
     cv2.setNumThreads(1)
-    torch.set_num_threads(2)
+    torch.set_num_threads(1)
     OUT.mkdir(exist_ok=True,parents=True)
     splits=json.loads((CACHE/"bands-split.json").read_bytes())
     cases=splits["holdout"]
