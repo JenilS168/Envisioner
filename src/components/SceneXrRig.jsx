@@ -5,12 +5,14 @@ import {
   computeArPivotTransform,
   computeArScenePlacement,
   computeDeviceOrientationQuaternion,
+  computeRelativeSensorQuaternion,
   computeWalkMotion,
   computeWalkTargetFromHit,
   createDoubleTapDetector,
   createGazeFuseController,
   createStepWalkDetector,
   findRayTargetUserData,
+  integrateDeviceRotationRate,
 } from '../utils/xrStudio';
 import { resolveWalkStep } from '../utils/walkPhysics';
 
@@ -648,12 +650,25 @@ export function PhoneVrRig({
   });
   const gyroRef = useRef({
     hasGyro: false,
+    hasRelSensor: false,
+    hasAbsOrient: false,
+    hasAbsType: false,
+    hasGyroMotion: false,
+    imuFallbackActive: false,
     quat: new THREE.Quaternion(),
+    absQuat: new THREE.Quaternion(),
+    imuQuat: new THREE.Quaternion(),
+    lastAbsTuple: null,
+    lastAbsMoveMs: 0,
+    lastAbsYawMoveMs: 0,
+    lastMotionMs: 0,
+    lastScreenAngle: 0,
     yawOffset: 0,
     manualYaw: 0,
     manualPitch: 0,
     pendingRecenter: false,
   });
+  const initPoseRef = useRef({ spawnPoint, activeBaseY });
   const stepDetectorRef = useRef(null);
   if (!stepDetectorRef.current) {
     stepDetectorRef.current = createStepWalkDetector();
@@ -706,16 +721,34 @@ export function PhoneVrRig({
     camera.near = 0.08;
     camera.updateProjectionMatrix();
 
+    const initSpawn = initPoseRef.current.spawnPoint;
+    const initBaseY = initPoseRef.current.activeBaseY ?? 0;
     posRef.current = {
-      x: spawnPoint?.x ?? 0,
-      z: spawnPoint?.z ?? 4,
-      footY: activeBaseY ?? 0,
-      smoothY: activeBaseY ?? 0,
+      x: initSpawn?.x ?? 0,
+      z: initSpawn?.z ?? 4,
+      footY: initBaseY,
+      smoothY: initBaseY,
       floorIdx: 0,
     };
+    const getScreenAngle = () =>
+      window.screen?.orientation?.angle ??
+      (typeof window.orientation === 'number' ? window.orientation : 0);
+    const mountMs = performance.now();
     gyroRef.current = {
       hasGyro: false,
+      hasRelSensor: false,
+      hasAbsOrient: false,
+      hasAbsType: false,
+      hasGyroMotion: false,
+      imuFallbackActive: false,
       quat: new THREE.Quaternion(),
+      absQuat: new THREE.Quaternion(),
+      imuQuat: new THREE.Quaternion(),
+      lastAbsTuple: null,
+      lastAbsMoveMs: 0,
+      lastAbsYawMoveMs: 0,
+      lastMotionMs: 0,
+      lastScreenAngle: getScreenAngle(),
       yawOffset: 0,
       manualYaw: 0,
       manualPitch: 0,
@@ -743,32 +776,142 @@ export function PhoneVrRig({
       };
     }
 
+    const recordAbsQuat = (qx, qy, qz, qw, sigTuple) => {
+      const now = performance.now();
+      const g = gyroRef.current;
+      g.absQuat.set(qx, qy, qz, qw);
+      scratch.euler.setFromQuaternion(g.absQuat, 'YXZ');
+      const curYaw = scratch.euler.y;
+      const prev = g.lastAbsTuple;
+      const moved = !prev || sigTuple.some((v, idx) => Math.abs(v - prev[idx]) > 0.08);
+      const yawMoved = !prev || Math.abs(Math.atan2(Math.sin(curYaw - prev[prev.length - 1]), Math.cos(curYaw - prev[prev.length - 1]))) > 0.0025;
+      if (moved) {
+        g.lastAbsTuple = [...sigTuple, curYaw];
+        g.lastAbsMoveMs = now;
+      }
+      if (yawMoved) {
+        g.lastAbsYawMoveMs = now;
+      }
+      if (!g.hasGyro || g.pendingRecenter) {
+        g.quat.copy(g.absQuat);
+        g.imuQuat.copy(g.absQuat);
+        g.yawOffset = -curYaw;
+        g.pendingRecenter = false;
+      }
+      g.hasAbsOrient = true;
+      g.hasGyro = true;
+    };
+
     const onOrientation = (e) => {
+      const g = gyroRef.current;
+      if (g.hasRelSensor) return;
+      if (e.type === 'deviceorientationabsolute' && g.hasAbsType === 'relative') return;
       if (e.alpha == null || e.beta == null) return;
-      const screenAngle =
-        window.screen?.orientation?.angle ??
-        (typeof window.orientation === 'number' ? window.orientation : 0);
+      if (e.type === 'deviceorientation') g.hasAbsType = 'relative';
       const [qx, qy, qz, qw] = computeDeviceOrientationQuaternion({
         alpha: e.alpha,
         beta: e.beta,
         gamma: e.gamma ?? 0,
-        screenAngle,
+        screenAngle: getScreenAngle(),
       });
-      const g = gyroRef.current;
-      g.quat.set(qx, qy, qz, qw);
-      if (!g.hasGyro || g.pendingRecenter) {
-        scratch.euler.setFromQuaternion(g.quat, 'YXZ');
-        g.yawOffset = -scratch.euler.y;
-        g.pendingRecenter = false;
+      recordAbsQuat(qx, qy, qz, qw, [e.alpha, e.beta, e.gamma ?? 0]);
+    };
+
+    let relSensor = null;
+    let onRelReading = null;
+    if (typeof window !== 'undefined' && 'RelativeOrientationSensor' in window) {
+      try {
+        relSensor = new window.RelativeOrientationSensor({ frequency: 60, referenceFrame: 'device' });
+        onRelReading = () => {
+          const rq = relSensor?.quaternion;
+          if (!rq || rq.length < 4) return;
+          gyroRef.current.hasRelSensor = true;
+          const [qx, qy, qz, qw] = computeRelativeSensorQuaternion({
+            x: rq[0],
+            y: rq[1],
+            z: rq[2],
+            w: rq[3],
+            screenAngle: getScreenAngle(),
+          });
+          recordAbsQuat(qx, qy, qz, qw, [rq[0] * 100, rq[1] * 100, rq[2] * 100, rq[3] * 100]);
+        };
+        relSensor.addEventListener('reading', onRelReading);
+        relSensor.start();
+      } catch {
+        relSensor = null;
       }
-      g.hasGyro = true;
+    }
+
+    const onScreenOrientationChange = () => {
+      const nextAngle = getScreenAngle();
+      const g = gyroRef.current;
+      if (nextAngle !== g.lastScreenAngle) {
+        g.lastScreenAngle = nextAngle;
+        if (performance.now() - mountMs < 1800) {
+          g.pendingRecenter = true;
+        }
+      }
     };
 
     const onMotion = (e) => {
-      if (!latestRef.current.stepSensorEnabled) return;
+      const now = e.timeStamp || performance.now();
       const lin = e.acceleration;
       const raw = e.accelerationIncludingGravity;
       const rot = e.rotationRate;
+      const screenAngle = getScreenAngle();
+
+      // Always keep MEMS gyro rotationRate active as stall-proof head-turn tracker
+      const hasRot = Boolean(
+        rot && (Number.isFinite(rot.alpha) || Number.isFinite(rot.beta) || Number.isFinite(rot.gamma))
+      );
+      if (hasRot) {
+        const g = gyroRef.current;
+        const rotDt = g.lastMotionMs > 0 ? Math.max(0.002, Math.min(0.06, (now - g.lastMotionMs) / 1000)) : 0.016;
+        g.lastMotionMs = now;
+        const rotMag = Math.hypot(rot.alpha ?? 0, rot.beta ?? 0, rot.gamma ?? 0);
+        const absIsLive = g.hasAbsOrient && performance.now() - g.lastAbsMoveMs < 360;
+
+        if (!g.hasAbsOrient && !g.hasGyroMotion) {
+          g.imuQuat.set(0, 0, 0, 1);
+          g.pendingRecenter = true;
+        }
+        g.hasGyroMotion = true;
+        g.hasGyro = true;
+
+        // Check true horizontal yaw turn rate against gravity direction to detect frozen compasses
+        let yawTurnSpeed = rotMag;
+        if (raw && Number.isFinite(raw.x) && Number.isFinite(raw.y) && Number.isFinite(raw.z)) {
+          const gLen = Math.hypot(raw.x, raw.y, raw.z);
+          if (gLen > 4) {
+            yawTurnSpeed = Math.abs(
+              ((rot.beta ?? 0) * raw.x + (rot.gamma ?? 0) * raw.y + (rot.alpha ?? 0) * raw.z) / gLen
+            );
+          }
+        }
+
+        if (g.hasAbsOrient && yawTurnSpeed > 14 && performance.now() - g.lastAbsYawMoveMs >= 260) {
+          g.imuFallbackActive = true;
+        }
+
+        if (absIsLive && !g.imuFallbackActive) {
+          g.imuQuat.copy(g.absQuat);
+        } else {
+          const [ix, iy, iz, iw] = integrateDeviceRotationRate({
+            quat: [g.imuQuat.x, g.imuQuat.y, g.imuQuat.z, g.imuQuat.w],
+            rotAlphaDeg: rot.alpha ?? 0,
+            rotBetaDeg: rot.beta ?? 0,
+            rotGammaDeg: rot.gamma ?? 0,
+            screenAngle,
+            deltaSec: rotDt,
+            gravX: raw?.x,
+            gravY: raw?.y,
+            gravZ: raw?.z,
+          });
+          g.imuQuat.set(ix, iy, iz, iw);
+        }
+      }
+
+      if (!latestRef.current.stepSensorEnabled) return;
       const linValid = Boolean(
         lin && Number.isFinite(lin.x) && Number.isFinite(lin.y) && Number.isFinite(lin.z)
       );
@@ -782,7 +925,7 @@ export function PhoneVrRig({
         vec.x ?? 0,
         vec.y ?? 0,
         vec.z ?? 0,
-        e.timeStamp || performance.now(),
+        now,
         Boolean(useLin),
         {
           gravX: raw?.x,
@@ -836,7 +979,10 @@ export function PhoneVrRig({
     const onKeyUp = (e) => { keysRef.current.delete(e.key.toLowerCase()); };
 
     window.addEventListener('deviceorientation', onOrientation);
+    window.addEventListener('deviceorientationabsolute', onOrientation);
     window.addEventListener('devicemotion', onMotion);
+    window.addEventListener('orientationchange', onScreenOrientationChange);
+    window.screen?.orientation?.addEventListener?.('change', onScreenOrientationChange);
     dom.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
@@ -846,8 +992,17 @@ export function PhoneVrRig({
     return () => {
       tapDetector.reset();
       walkGoalRef.current.active = false;
+      if (relSensor) {
+        try {
+          if (onRelReading) relSensor.removeEventListener('reading', onRelReading);
+          relSensor.stop?.();
+        } catch { /* noop */ }
+      }
       window.removeEventListener('deviceorientation', onOrientation);
+      window.removeEventListener('deviceorientationabsolute', onOrientation);
       window.removeEventListener('devicemotion', onMotion);
+      window.removeEventListener('orientationchange', onScreenOrientationChange);
+      window.screen?.orientation?.removeEventListener?.('change', onScreenOrientationChange);
       dom.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
@@ -862,13 +1017,18 @@ export function PhoneVrRig({
       gl.setScissorTest(false);
       gl.setViewport(0, 0, cleanupSize.width, cleanupSize.height);
     };
-  }, [camera, gl, spawnPoint, activeBaseY, vrCmdRef, scratch]);
+  }, [camera, gl, vrCmdRef, scratch]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
     const g = gyroRef.current;
 
     if (g.hasGyro) {
+      if (g.imuFallbackActive || !g.hasAbsOrient) {
+        g.quat.copy(g.imuQuat);
+      } else {
+        g.quat.copy(g.absQuat);
+      }
       if (g.pendingRecenter) {
         scratch.euler.setFromQuaternion(g.quat, 'YXZ');
         g.yawOffset = g.manualYaw - scratch.euler.y;

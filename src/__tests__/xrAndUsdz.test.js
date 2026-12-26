@@ -12,6 +12,7 @@ import {
   computeArScenePlacement,
   computeBuildingBounds,
   computeDeviceOrientationQuaternion,
+  computeRelativeSensorQuaternion,
   computeWalkMotion,
   computeWalkTargetFromHit,
   createDoubleTapDetector,
@@ -20,6 +21,7 @@ import {
   detectStaticXrHints,
   findRayTargetUserData,
   findSafeRoomPoint,
+  integrateDeviceRotationRate,
   resolveRoomMetaForLoop,
 } from '../utils/xrStudio';
 import {
@@ -504,5 +506,95 @@ describe('Phone Stereo VR — Multi-Floor Room Targets, Orientation Quaternions,
     const rearmed = gaze.update({ targetKey: 'door:d-1', payload, deltaSec: 0.1, nowSec: 4.5 });
     expect(rearmed.progress).toBeGreaterThan(0);
     expect(rearmed.triggered).toBeNull();
+  });
+
+  it('integrates MEMS gyro rotationRate accurately in portrait and landscape VR and preserves yaw during horizon stabilization', () => {
+    // 1. Portrait yaw turn left: +90 deg/s around +Y for 0.5s -> ~45 deg CCW left look (-X forward)
+    let q = [0, 0, 0, 1];
+    for (let i = 0; i < 10; i++) {
+      q = integrateDeviceRotationRate({
+        quat: q,
+        rotAlphaDeg: 0,
+        rotBetaDeg: 0,
+        rotGammaDeg: 90,
+        screenAngle: 0,
+        deltaSec: 0.05,
+      });
+    }
+    const fwdPortrait = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(...q));
+    expect(fwdPortrait.x).toBeCloseTo(-Math.SQRT1_2, 3);
+    expect(fwdPortrait.z).toBeCloseTo(-Math.SQRT1_2, 3);
+
+    // 2. Landscape-left (screenAngle=90): yaw turn left rotates around phone +X (+90 deg/s) -> ~45 deg CCW (-X forward)
+    let qLand = [0, 0, 0, 1];
+    for (let i = 0; i < 10; i++) {
+      qLand = integrateDeviceRotationRate({
+        quat: qLand,
+        rotAlphaDeg: 0,
+        rotBetaDeg: 90,
+        rotGammaDeg: 0,
+        screenAngle: 90,
+        deltaSec: 0.05,
+        gravX: 9.81,
+        gravY: 0,
+        gravZ: 0,
+        horizonBlend: 0.08,
+      });
+    }
+    const fwdLand = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(...qLand));
+    expect(fwdLand.x).toBeCloseTo(-Math.SQRT1_2, 2);
+    expect(fwdLand.z).toBeCloseTo(-Math.SQRT1_2, 2);
+    expect(Math.abs(fwdLand.y)).toBeLessThan(0.02);
+
+    // 3. RelativeOrientationSensor quaternion conversion produces unit camera orientation
+    const rel = computeRelativeSensorQuaternion({ x: 0, y: 0, z: 0, w: 1, screenAngle: 90 });
+    expect(Math.hypot(...rel)).toBeCloseTo(1, 5);
+  });
+
+  it('tracks gentle multi-frame sideways, backward, diagonal, and raw-gravity steps accurately', () => {
+    // Gentle real-world sideways LEFT step in landscape-left (+X up, -Y right -> +Y is LEFT, push-off only 0.42 m/s²)
+    const leftDet = createStepWalkDetector();
+    leftDet.pushSample(0, 0, 0, 0, true, { gravX: 9.81, gravY: 0, gravZ: 0 });
+    for (let ms = 20; ms <= 200; ms += 20) {
+      expect(leftDet.pushSample(0.05, 0.42, 0, ms, true, { gravX: 9.86, gravY: 0.42, gravZ: 0 })).toBe(false);
+    }
+    // Soft heel impact (+1.45 m/s² vertical)
+    expect(leftDet.pushSample(1.45, -0.3, 0, 220, true, { gravX: 11.26, gravY: -0.3, gravZ: 0 })).toBe(true);
+    const leftMot = leftDet.consumeMotion(0.05);
+    expect(leftMot.moveX).toBeLessThan(-0.7);
+    expect(leftMot.moveY).toBe(0);
+
+    // Gentle sideways RIGHT step using raw accelerationIncludingGravity only (no e.acceleration)
+    const rawDet = createStepWalkDetector();
+    rawDet.pushSample(9.81, 0, 0, 0, false);
+    for (let ms = 20; ms <= 180; ms += 20) {
+      rawDet.pushSample(9.81, -0.55, 0, ms, false);
+    }
+    expect(rawDet.pushSample(11.35, -0.1, 0, 200, false)).toBe(true);
+    const rawRight = rawDet.consumeMotion(0.05);
+    expect(rawRight.moveX).toBeGreaterThan(0.7);
+    expect(rawRight.moveY).toBe(0);
+
+    // Gentle BACKWARD step (+Z linear accel in landscape-left)
+    const backDet = createStepWalkDetector();
+    backDet.pushSample(0, 0, 0, 0, true, { gravX: 9.81, gravY: 0, gravZ: 0 });
+    for (let ms = 20; ms <= 180; ms += 20) {
+      backDet.pushSample(0.05, 0, 0.5, ms, true, { gravX: 9.86, gravY: 0, gravZ: 0.5 });
+    }
+    expect(backDet.pushSample(1.45, 0, -0.1, 200, true, { gravX: 11.26, gravY: 0, gravZ: -0.1 })).toBe(true);
+    const backMot = backDet.consumeMotion(0.05);
+    expect(backMot.moveX).toBe(0);
+    expect(backMot.moveY).toBeLessThan(-0.7);
+
+    // Diagonal forward-right step (+X/right and -Z/forward in landscape-left)
+    const diagDet = createStepWalkDetector();
+    diagDet.pushSample(0, 0, 0, 0, true, { gravX: 9.81, gravY: 0, gravZ: 0 });
+    for (let ms = 20; ms <= 180; ms += 20) {
+      diagDet.pushSample(0.05, -0.45, -0.45, ms, true, { gravX: 9.86, gravY: -0.45, gravZ: -0.45 });
+    }
+    expect(diagDet.pushSample(1.45, 0, 0, 200, true, { gravX: 11.26, gravY: 0, gravZ: 0 })).toBe(true);
+    const diagMot = diagDet.consumeMotion(0.05);
+    expect(diagMot.moveX).toBeGreaterThan(0.45);
+    expect(diagMot.moveY).toBeGreaterThan(0.45);
   });
 });

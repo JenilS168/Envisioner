@@ -746,6 +746,7 @@ export function PhoneVrOverlay({
         <span className="view3d-phonevr-status">
           <strong>{floorName}</strong> · +{elevY}m
           {stepSensorEnabled ? ` · ${steps} steps` : ''}
+          {` · ${hudState?.hasGyro ? 'Gyro ON' : 'Drag Look'}`}
         </span>
         <button
           type="button"

@@ -350,9 +350,13 @@ export function buildAllFloorRoomTargets({
 }
 
 const _zee = new Vector3(0, 0, 1);
+const _upWorld = new Vector3(0, 1, 0);
 const _q1 = new Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)); // -PI/2 around X
 const _euler = new Euler();
 const _q0 = new Quaternion();
+const _gyroAxis = new Vector3();
+const _gyroQ = new Quaternion();
+const _gravVec = new Vector3();
 
 /**
  * Converts browser `deviceorientation` angles (degrees) + screen orientation angle
@@ -373,21 +377,100 @@ export function computeDeviceOrientationQuaternion({
 }
 
 /**
+ * Converts a Generic Sensor API `RelativeOrientationSensor` `[x, y, z, w]` quaternion
+ * into the world-aligned Three.js camera quaternion for the active `screenAngle`.
+ */
+export function computeRelativeSensorQuaternion({
+  x = 0,
+  y = 0,
+  z = 0,
+  w = 1,
+  screenAngle = 0,
+} = {}) {
+  const degToRad = Math.PI / 180;
+  const q = new Quaternion(x || 0, y || 0, z || 0, Number.isFinite(w) ? w : 1).normalize();
+  q.multiply(_q1);
+  q.multiply(_q0.setFromAxisAngle(_zee, -(screenAngle || 0) * degToRad));
+  return [q.x, q.y, q.z, q.w];
+}
+
+/**
+ * Integrates MEMS `devicemotion.rotationRate` angular velocities (deg/s in phone frame)
+ * directly in camera-local space so VR head turning keeps working smoothly even when
+ * `deviceorientation` compass/magnetometer readings stall or are blocked by a VR magnet.
+ */
+export function integrateDeviceRotationRate({
+  quat = [0, 0, 0, 1],
+  rotAlphaDeg = 0,
+  rotBetaDeg = 0,
+  rotGammaDeg = 0,
+  screenAngle = 0,
+  deltaSec = 0,
+  gravX,
+  gravY,
+  gravZ,
+  horizonBlend = 0.035,
+} = {}) {
+  const q = new Quaternion(
+    quat[0] || 0,
+    quat[1] || 0,
+    quat[2] || 0,
+    Number.isFinite(quat[3]) ? quat[3] : 1
+  ).normalize();
+  const degToRad = Math.PI / 180;
+  const dt = Math.max(0, Math.min(0.1, deltaSec || 0));
+
+  if (dt > 0) {
+    _gyroAxis.set(
+      (rotBetaDeg || 0) * degToRad * dt,
+      (rotGammaDeg || 0) * degToRad * dt,
+      (rotAlphaDeg || 0) * degToRad * dt
+    );
+    _gyroAxis.applyAxisAngle(_zee, (screenAngle || 0) * degToRad);
+    const angle = _gyroAxis.length();
+    if (angle > 1e-6) {
+      _gyroAxis.divideScalar(angle);
+      _gyroQ.setFromAxisAngle(_gyroAxis, angle);
+      q.multiply(_gyroQ).normalize();
+    }
+  }
+
+  // Gently remove pitch/roll gyro drift toward measured gravity UP without changing yaw
+  if (Number.isFinite(gravX) && Number.isFinite(gravY) && Number.isFinite(gravZ) && horizonBlend > 0) {
+    const gLen = Math.hypot(gravX, gravY, gravZ);
+    if (gLen > 7.8 && gLen < 11.8) {
+      _gravVec.set(gravX / gLen, gravY / gLen, gravZ / gLen);
+      _gravVec.applyAxisAngle(_zee, (screenAngle || 0) * degToRad);
+      _gravVec.applyQuaternion(q).normalize();
+      if (_gravVec.y > -0.98) {
+        _gyroQ.setFromUnitVectors(_gravVec, _upWorld);
+        _gyroQ.slerp(new Quaternion(), 1 - Math.max(0, Math.min(0.25, horizonBlend)));
+        q.premultiply(_gyroQ).normalize();
+      }
+    }
+  }
+
+  return [q.x, q.y, q.z, q.w];
+}
+
+/**
  * Real-life walking / walk-in-place pedometer & direction detector from `devicemotion` samples.
  * - Uses `rotationRate` (deg/s) gating so turning or rotating the phone NEVER causes phantom steps.
- * - Uses Earth gravity vector projection so only true vertical footsteps trigger stepping,
- *   while capturing initial horizontal push-off to distinguish Forward, Backward, Left, and Right steps.
+ * - Uses Earth gravity vector projection so only true vertical footsteps trigger stepping.
+ * - Integrates pre-impact horizontal push-off velocity (`pushVel`) so gentle Forward, Backward,
+ *   Left, Right, and diagonal steps always move in the true physical walking direction.
  */
 export function createStepWalkDetector({
   thresholdMps2 = 1.32,
   minIntervalMs = 330,
   boostDurationSec = 0.58,
-  maxRotDegPerSec = 110,
+  maxRotDegPerSec = 105,
   rotCooldownMs = 140,
 } = {}) {
   let gMagBaseline = null;
   let gVec = null; // Proper acceleration gravity vector (+UP in phone coords)
   let lastStepMs = -Infinity;
+  let lastSampleMs = null;
   let rotSuppressUntilMs = -Infinity;
   let boostRemainingSec = 0;
   let activeMoveX = 0;
@@ -395,6 +478,16 @@ export function createStepWalkDetector({
   let stepCount = 0;
   let armed = true;
   let onset = null; // { fwd, right, t } captured at push-off before braking recoil
+  let velFwd = 0;
+  let velRight = 0;
+  let pushVel = { fwd: 0, right: 0 };
+
+  const clearDirectionState = () => {
+    onset = null;
+    velFwd = 0;
+    velRight = 0;
+    pushVel = { fwd: 0, right: 0 };
+  };
 
   const projectSample = (ax, ay, az, hasLinearAccel, extra = {}) => {
     const { gravX, gravY, gravZ } = extra;
@@ -496,6 +589,11 @@ export function createStepWalkDetector({
     pushSample(ax, ay, az, timestampMs = 0, hasLinearAccel = false, extra = {}) {
       if (!Number.isFinite(ax) || !Number.isFinite(ay) || !Number.isFinite(az)) return false;
 
+      const sampleDt = lastSampleMs === null
+        ? 0.02
+        : Math.max(0.004, Math.min(0.08, (timestampMs - lastSampleMs) / 1000));
+      lastSampleMs = timestampMs;
+
       const rotAlpha = extra?.rotAlpha ?? 0;
       const rotBeta = extra?.rotBeta ?? 0;
       const rotGamma = extra?.rotGamma ?? 0;
@@ -503,7 +601,7 @@ export function createStepWalkDetector({
 
       if (rotSpeed > maxRotDegPerSec) {
         rotSuppressUntilMs = timestampMs + rotCooldownMs;
-        onset = null;
+        clearDirectionState();
         return false;
       }
 
@@ -511,7 +609,7 @@ export function createStepWalkDetector({
       if (!proj) return false;
 
       if (timestampMs < rotSuppressUntilMs) {
-        onset = null;
+        clearDirectionState();
         return false;
       }
 
@@ -519,8 +617,21 @@ export function createStepWalkDetector({
       const horizMag = Math.hypot(aFwd, aRight);
       const stepImpulse = Math.max(aVert, aVert * 0.78 + horizMag * 0.35);
 
-      // Capture first push-off direction within a short pre-impact window so braking recoil doesn't flip direction
-      if (horizMag >= 0.7 && (!onset || timestampMs - onset.t > 260)) {
+      // Integrate pre-impact horizontal push-off velocity (ignores immediate post-step braking tail)
+      const postBrakeTail = timestampMs - lastStepMs < 110;
+      const decay = Math.exp(-sampleDt / 0.36);
+      velFwd *= decay;
+      velRight *= decay;
+      if (!postBrakeTail && horizMag < 6.5) {
+        velFwd += aFwd * sampleDt;
+        velRight += aRight * sampleDt;
+      }
+      if (!postBrakeTail && stepImpulse < thresholdMps2 * 0.85) {
+        pushVel = { fwd: velFwd, right: velRight };
+      }
+
+      // Capture peak onset as secondary signal for sharp discrete steps
+      if (!postBrakeTail && horizMag >= 0.38 && (!onset || timestampMs - onset.t > 280)) {
         onset = { fwd: aFwd, right: aRight, t: timestampMs };
       }
 
@@ -529,26 +640,36 @@ export function createStepWalkDetector({
       }
 
       if (armed && stepImpulse >= thresholdMps2 && timestampMs - lastStepMs >= minIntervalMs) {
-        const ref = onset && timestampMs - onset.t <= 260 ? onset : { fwd: aFwd, right: aRight };
+        const pushSpeed = Math.hypot(pushVel.fwd, pushVel.right);
+        const ref = pushSpeed >= 0.014
+          ? { fwd: pushVel.fwd * 18, right: pushVel.right * 18 }
+          : onset && timestampMs - onset.t <= 280
+          ? onset
+          : { fwd: aFwd, right: aRight };
         const absFwd = Math.abs(ref.fwd);
         const absRight = Math.abs(ref.right);
+        const refMag = Math.hypot(ref.fwd, ref.right);
 
-        if (absRight >= 0.7 && absRight > absFwd * 1.2) {
-          activeMoveX = Math.sign(ref.right);
-          activeMoveY = 0;
-        } else if (ref.fwd <= -0.75 && absFwd > absRight * 1.2) {
-          activeMoveX = 0;
-          activeMoveY = -1;
-        } else {
+        if (refMag < 0.22) {
+          // Pure vertical walk-in-place bounce defaults along look direction
           activeMoveX = 0;
           activeMoveY = 1;
+        } else if (absRight >= absFwd * 1.15) {
+          activeMoveX = Math.sign(ref.right);
+          activeMoveY = 0;
+        } else if (absFwd >= absRight * 1.15) {
+          activeMoveX = 0;
+          activeMoveY = ref.fwd >= 0 ? 1 : -1;
+        } else {
+          activeMoveX = ref.right / refMag;
+          activeMoveY = ref.fwd / refMag;
         }
 
         lastStepMs = timestampMs;
         boostRemainingSec = boostDurationSec;
         stepCount += 1;
         armed = false;
-        onset = null;
+        clearDirectionState();
         return true;
       }
       return false;
@@ -577,13 +698,14 @@ export function createStepWalkDetector({
       gMagBaseline = null;
       gVec = null;
       lastStepMs = -Infinity;
+      lastSampleMs = null;
       rotSuppressUntilMs = -Infinity;
       boostRemainingSec = 0;
       activeMoveX = 0;
       activeMoveY = 0;
       stepCount = 0;
       armed = true;
-      onset = null;
+      clearDirectionState();
     },
   };
 }
