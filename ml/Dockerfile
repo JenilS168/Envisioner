@@ -22,7 +22,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 FROM runtime AS candidate17
 COPY requirements-v17.txt ./
 RUN pip install --no-cache-dir -r requirements-v17.txt
-COPY server17.py v17_contract.py fields17.py vector17.py text17.py conversion_http.py preprocessing.py band_geometry.py plan_text.py wallgraph.py ./
+COPY server17.py v17_contract.py fields17.py vector17.py text17.py stairs17.py turning_stairs.py conversion_http.py preprocessing.py band_geometry.py plan_text.py wallgraph.py ./
 COPY models/v17/ ./models/v17/
 COPY ocrdata/ ./ocrdata/
 COPY training/verify17.py ./

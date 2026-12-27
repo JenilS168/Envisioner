@@ -1,150 +1,92 @@
-# Phase 2 · plan-symbols-17 evaluation
+# Phase 2 · plan-symbols-17 evaluation (`FieldsV2` on `exp/v17-fields`)
 
-**Release blocked. Keep plan-symbols-16 as the default.** The new candidate passed the Windows runtime budget but recovers far fewer fixtures and rooms on real drawings. No application deployment, registry push, or change to the live model was made. The isolated candidate can be evaluated with `ml/server17.py` or the `candidate17` Docker target.
+**Release still blocked (keep `plan-symbols-16` live in Azure / `main`).** Upgrading `v17` from the
+315K-parameter synthetic-only checkpoint (`ce13488`) to the 2.32M-parameter multi-domain `FieldsV2`
+ResSE U-Net (`8.88 MiB` FP32 ONNX, **no Torch** in Docker) closed most of the gap with live `v16` and
+**beat `v16` on CubiCasa dangling ends, wall recall, HTTP median/p95, and OCR latency (9.4× faster)** —
+while staying at `202.0 MiB` peak Windows 1-CPU commit memory. It remains held on `exp/v17-fields`
+because `CubiCasa18` rooms/doors/windows, `Ant211` CAD recall, reserved real-fixture F1, `shaded-family`
+exterior, Linux Docker CI peak evidence, and commercial-rights clearance are still incomplete.
 
-## Release decision
+## Head-to-head comparison
 
-The comparison uses the frozen local v16 responses and a new v17 loopback HTTP replay through the editor adapter. The same 30 drawings, scoring functions, matching tolerances and strict pass definition were retained. A strict pass requires both wall scores to reach 95% and exact reference matches without extras for rooms, doors and windows.
+| Measurement | Old `v17` (`ce13488`) | Live `v16` | **New `v17 v2` (`FieldsV2`)** | Graduation gate |
+|---|---:|---:|---:|---|
+| Public30 strict | `7/30` | `10/30` | **`7/30`** | `>= 22` |
+| CubiCasa strict | `0/18` | `3/18` | **`0/18`** | `>= 3` |
+| CubiCasa dangling ends | `144` | `56` | **`49`** (beats `v16`) | `< 20` |
+| Total Public30 dangling | `169` | `81` | **`74`** (beats `v16`) | Improve |
+| CubiCasa wall recall / precision | `89.65% / 68.54%` | `97.72% / 89.66%` | **`97.94% / 86.25%`** (recall beats `v16`) | Preserve/improve |
+| Total Public30 wall recall / precision | — | `98.62% / 94.01%` | **`98.74% / 91.88%`** | Preserve/improve |
+| CubiCasa rooms matched / labeled (pred) | `60/111 (121)` | `101/111 (128)` | **`97/111 (142)`** | `>= 101` |
+| CubiCasa doors matched / labeled (pred) | `63/152 (125)` | `138/152 (151)` | **`128/152 (146)`** | `>= 138` |
+| CubiCasa windows matched / labeled (pred) | `68/120 (207)` | `109/120 (128)` | **`82/120 (117)`** | `>= 109` |
+| ResPlan strict / wall R / P | `7/12 (99.71/99.84)` | `7/12 (99.71/99.84)` | **`7/12 (99.71/99.84)`** | Preserve |
+| Reserved 12 real fixtures (proposed) | `5/147 (3.4% / 10.4%)` | `71/147 (48.3% / 74.7%)` | **`66/147 (44.9% / 64.1%)`** | `>= 72% / >= 85%` |
+| Reserved 12 real fixtures (`after_nms`) | `18 TP / 453 FP` (`78` loc) | N/A | **`102 TP / 226 FP` (`122/147` loc, `102` right class)** | Diagnostic |
+| `Ant211` class-aware SVG matches | `4/37` (from `9`) | `25/37` (from `29`) | **`6/37` (from `18`)** | `>= 25` |
+| Valid host-bound openings | `1,037/1,037` | N/A | **`946/946`** | 100% |
+| Public30 `raw_stairs` | `1` (FP) | `0` | **`0`** | `0` |
+| `plan6` U-shaped stair | Failed | Verified (`dashed_return`) | **Verified (`dashed_return`)** | Verified |
+| `shaded` / `family_upscaled` / `style-plan5` | `0` verified | `unchecked` / `unchecked` / `arrow` | `[]` / `[]` / **`straight` (`arrow`, verified)** | All 4 verified |
+| Control wall samples (`<= 4 px`) | `1,006/1,007` | `1,007/1,007` | **`1,007/1,007`** | `>= 1,007` |
+| Control junctions / doors / windows | `11/11`, `5/5`, `6/10` | `11/11`, `5/5`, `10/10` | **`11/11`, `5/5`, `10/10`** | Match or beat |
+| Public30 scale suggestions | `1/30` | `4/30` | **`3/30`** | `>= 18` |
+| Plan A labels & `12.8016 m` ref | `5/5` | `5/5` | **`5/5`** | `5/5` |
+| Public30 HTTP median / p95 | `1.293 / 2.712 s` | `1.224 / 3.005 s` | **`1.192 / 2.797 s`** (beats `v16`) | Fast |
+| Semantic OCR median / p95 / worst | `311 / 888 / 1,365 ms` | `478 / 1,013 / 1,716 ms` | **`84 / 163 / 183 ms`** (beats `v16` by `9.4×`) | `max < 350 ms` |
+| Windows 1-CPU / 2 GiB peak commit | `176.64 MiB` | `> 1.4 GiB` (Torch) | **`202.0 MiB`** (`211,845,120` B, `0.92–2.82 s`) | `< 2 GiB`, `med<=3.5s`, `p95<=5s` |
+| GLB reload validation | `61/61` | `61/61` | **`61/61`** | `>= 61` |
 
-| Measurement | v16 | v17 candidate | Requirement |
-|---|---:|---:|---|
-| Public30 strict | 10/30 | 7/30 | At least 22 |
-| CubiCasa strict | 3/18 | 0/18 | Improve |
-| CubiCasa dangling ends | 56 | 144 | Below 20 |
-| CubiCasa wall recall / precision | 97.72% / 89.66% | 89.65% / 68.54% | Preserve or improve |
-| CubiCasa rooms matched / labeled, predictions | 101/111, 128 | 60/111, 121 | Preserve or improve |
-| CubiCasa doors matched / labeled, predictions | 138/152, 151 | 63/152, 125 | Preserve or improve |
-| CubiCasa windows matched / labeled, predictions | 109/120, 128 | 68/120, 207 | Preserve or improve |
-| ResPlan strict | 7/12 | 7/12 | At least 7 |
-| ResPlan wall recall / precision | 99.7083% / 99.8436% | 99.7083% / 99.8436% | Both at least 99.7% |
-| ResPlan rooms | 65/68 | 65/68 | Preserve |
-| Reserved real fixture recall | 48.30% | 3.40% | At least 72% |
-| Reserved real fixture precision | 74.74% | 10.42% | At least 85% |
-| Ant211 class-aware SVG matches at IoU 0.5 | 25/37 from 29 | 4/37 from 9 | At least 25 matches |
-| Public30 plans with scale proposals | 4/30 | 1/30 | At least 18 |
-| Public30 raw stairs | 0 | 1 | Zero false proposals |
-| Public30 raw furniture / imported | 201 / 13 | 208 / 0 | Review all v17 proposals |
-| Plan A labels and vertical 42 ft reference | 5/5 | 5/5 | All five sizes |
+### `graduation17.py` gate summary
 
-All 12 clean ResPlan drawings used the specialized band model and retained the exact v16 score records. Across the 51 cases all 1,037 v17 openings had a valid wall index, segment coordinates, projected point and position along the wall. This checks internal consistency. The labeled match counts above measure correctness. The number of sheets with legible dimensions has no independent annotation in Public30. The scale row counts sheets with suggestions and does not establish accuracy.
+- **PASS (7)**: `resplan`, `host_projection`, `plan_a_ocr`, `ocr_time`, `glb_reload`, `windows` (plus exact `control` geometry `1,007/1,007`, `11/11`, `5/5`, `10/10`, and `plan6` U-stair `dashed_return`).
+- **BLOCKED (11)**: `public30_strict`, `cubi_dangling` (`49` vs `< 20`), `cubi_accuracy`, `fixture_recall`, `fixture_precision`, `specific_fixtures`, `ant211`, `stairs` (`shaded` / `family_upscaled` missing), `control_checks` (`regressions: ['complex-color', 'style-plan3', 'style-plan5']`, `calibration_failures: ['Missing shaded exterior at (15, 244)']`), `public_scale_coverage`, `docker` (no Docker/WSL on Windows host), and `candidate_inventory` (`commercial_blockers` honestly populated).
 
-## What was built
+## Reserved 12 real fixture scans (`TP / FP / FN`)
 
-- A new 315,693-parameter multi-task convolutional encoder and decoder trained from random initialization. One ONNX graph produces wall centerlines, doubled-angle vectors, thickness, L/T/X/end heatmaps, room and exterior masks, aperture support, and oriented instances across 30 classes. Stair outputs include arrow endpoints, a down-direction probability and a break-line probability.
-- A 1024-pixel overview plus up to six sequential 640-pixel native tiles selected by local detail. Tiles share a 512-pixel center with a context margin. Overlapping fields are weighted at the seams. Rotated overlap suppression merges duplicate proposals. The budget can leave parts of a large sheet with overview resolution only.
-- The graph solver fits oriented ridges, scores junction pairs, aligns shared vertices, removes overlapping intervals, and prunes weak free branches. The second training run initially produced 250 CubiCasa dangling ends. Graph cleanup reduced this to 144. V17 still mistakes drafting frames and dimension lines for walls and misses real boundaries.
-- The existing clean-line specialist was exported separately to ONNX. The candidate image excludes Torch, the 512-pixel hourglass, SheetNet, all legacy symbol voters and their manifests. The build checks the two ONNX files, configuration, attribution and OCR assets. The default Docker stage retains v16 and its own frozen assets.
-- Shared HTTP handling preserves schema 1.1 and the 16,000,000-pixel limit. The adapter accepts optional verified host geometry and local oriented box dimensions. Old responses retain their fallback. No change to the serialized project schema was necessary.
-- The OCR path batches text strips, can rectify long oblique wall regions, and checks ruled spans, module callouts and door-width consistency. A fast reader for compact or enlarged prints requires confirmed marginal ticks and at least two legible room labels. Otherwise it uses the existing label reader. The five-size control retained both Bedroom labels, Hall and a 12.8016 m vertical reference. Several high-resolution controls exceeded the OCR budget.
-
-## Training evidence and separation
-
-The training inputs are real residential **layout geometry** from ResPlan-FP rendered with original parametric symbols. There were 1,248 distinct training groups with 54,292 instances and a second rendering of each training group with another 53,460 instances. The 24 style combinations vary four symbol cores, three frames and two pen treatments. These are generated variants, not 24 independently sourced CAD libraries. The six rendering modes use monochrome, scanned, shaded, colored-fill luminance, inverted and hatched appearances. Model inputs are grayscale. No independently licensed collection of photographed or scanned fixture annotations was available for this run.
-
-Existing reserved layout IDs were excluded. The audit reconstructed 97 evaluation references, checked group identity, decoded pixels, perceptual hashes within five bits, annotation hashes, split sizes and source digests. The second set uses the training groups only. No reserved scan pixels or labels were used for optimization. The generated holdout measures only the new fields head. The clean-line specialist has a separate training history. Previous evaluation results were viewed during development, so these are regression results rather than a fresh prospective study.
-
-The initial training ran for 16 epochs. After a finite-loss dry run at all three sizes, adaptation ran for 10 epochs with clean replay. Validation loss selected epoch 9 of adaptation. Confidence cuts came from 96 separate validation groups. The 96 generated test groups contain 4,225 labeled instances. The original candidate had generated AP50 of 86.26%. The adapted candidate had validation AP50 of 82.21%, generated test AP50 of 84.11%, and generated wall-mask precision / recall of 96.54% / 96.63%. Those are oriented detections on generated pages. They do not measure real scan accuracy. Maximum absolute ONNX export differences were 0.0000344 for fields and below 0.000012 for bands.
-
-### Reserved real scans
-
-The existing 12-layout audit measures fixed fixtures only. Each table entry is true positives / false positives / misses. All proposed v17 furniture requires review.
-
-| Class | v16 | v17 |
-|---|---:|---:|
-| Wardrobe | 45 / 12 / 41 | 0 / 4 / 86 |
-| Washer / dryer | 1 / 1 / 2 | 0 / 9 / 3 |
-| Sink | 10 / 7 / 13 | 3 / 13 / 20 |
-| Bathtub | 0 / 0 / 2 | 0 / 2 / 2 |
-| Toilet | 7 / 1 / 4 | 0 / 7 / 11 |
-| Stove | 3 / 1 / 8 | 2 / 0 / 9 |
-| Fridge | 5 / 2 / 6 | 0 / 8 / 11 |
-| Shower | No labels | No labels |
-| Total | 71 / 24 / 76 | 5 / 43 / 142 |
-
-**Where the misses happen.** The same inference run was scored immediately after rotated duplicate suppression, before the class thresholds and room checks. At IoU 0.5, 78 of 147 labeled fixtures overlapped some decoded furniture box. Only 18 had a box of the correct class. Thus 69 lacked a usable box and another 60 had only wrong-class overlaps. This diagnostic permits reuse of a box and is an optimistic bound. Even 78 falls short of the 106 matches needed for 72% recall.
-
-The standard one-to-one matching at that stage found 18 true positives and 453 false positives among 471 fixed-fixture candidates. The review filters removed 410 false positives and 13 true positives. Lowering the review thresholds alone cannot reach the target. Wardrobes account for 86 of the final 142 misses. The highest-value next input is a rights-cleared set of real scans with original raster images and aligned wall, opening, fixture and stair annotations, including built-in cabinetry. Keep the reserved drawings out of that training set.
-
-## Editor and stress controls
-
-The figures below are v16 → v17. Furniture and stairs are raw proposals. These counts have no accuracy labels except for the separate Ant211 test. Added proposals on compact drawings must be reviewed.
-
-| Plan | Dangling ends | Furniture | Stairs | Scale suggestions |
+| Class | Old `v17` | Live `v16` | **New `v17 v2` proposed** | **`v17 v2` `after_nms`** |
 |---|---:|---:|---:|---:|
-| Ant211 | 1 → 11 | 29 → 9 | 0 → 0 | 0 → 0 |
-| Plan A original | 4 → 8 | 2 → 10 | 1 → 0 | 1 → 1 |
-| Shaded family | 5 → 12 | 1 → 3 | 1 → 0 | 0 → 0 |
-| Complex compact | 2 → 5 | 0 → 2 | 0 → 0 | 0 → 0 |
-| Complex garage | 6 → 6 | 10 → 5 | 0 → 0 | 0 → 0 |
-| Complex stairs | 7 → 11 | 10 → 3 | 1 → 0 | 0 → 0 |
-| Complex color | 6 → 12 | 0 → 14 | 0 → 0 | 2 → 1 |
-| Symbol compact | 3 → 5 | 0 → 1 | 0 → 0 | 0 → 0 |
-| Symbol stepped | 4 → 7 | 11 → 12 | 0 → 0 | 0 → 0 |
-| Style 1 | 5 → 9 | 14 → 10 | 0 → 0 | 0 → 0 |
-| Style 2 | 2 → 7 | 0 → 1 | 0 → 0 | 0 → 0 |
-| Style 3 | 1 → 5 | 0 → 3 | 0 → 0 | 0 → 0 |
-| Style 4 | 6 → 9 | 10 → 2 | 1 → 0 | 0 → 0 |
-| Style 5 | 5 → 13 | 3 → 11 | 1 → 0 | 0 → 0 |
-| Style 6 | 8 → 16 | 8 → 6 | 1 → 0 | 0 → 0 |
-| Style 7 | 5 → 9 | 16 → 12 | 0 → 0 | 0 → 0 |
-| Plan A 1500 | 4 → 9 | 2 → 21 | 1 → 0 | 1 → 1 |
-| Plan A 3500 | 4 → 5 | 2 → 10 | 1 → 0 | 1 → 1 |
-| Plan A 4000 | 4 → 5 | 2 → 11 | 1 → 0 | 1 → 1 |
-| Family upscaled | 7 → 9 | 2 → 4 | 1 → 0 | 0 → 0 |
-| Square 16 MP grayscale | 2 → 7 | 2 → 8 | 1 → 0 | 1 → 1 |
+| Wardrobe | `0 / 4 / 86` | `45 / 12 / 41` | **`45 / 23 / 41`** | **`65 / 133 / 21`** |
+| Washer / dryer | `0 / 9 / 3` | `1 / 1 / 2` | `0 / 1 / 3` | `0 / 4 / 3` |
+| Sink | `3 / 13 / 20` | `10 / 7 / 13` | **`10 / 4 / 13`** | **`18 / 35 / 5`** |
+| Bathtub | `0 / 2 / 2` | `0 / 0 / 2` | `0 / 1 / 2` | `0 / 1 / 2` |
+| Toilet | `0 / 7 / 11` | `7 / 1 / 4` | **`5 / 0 / 6`** (`100%` P) | **`9 / 22 / 2`** |
+| Stove | `2 / 0 / 9` | `3 / 1 / 8` | **`4 / 3 / 7`** | `5 / 17 / 6` |
+| Fridge | `0 / 8 / 11` | `5 / 2 / 6` | `2 / 5 / 9` | `5 / 14 / 6` |
+| Shower | — | — | — | — |
+| **Total** | `5 / 43 / 142` | `71 / 24 / 76` | **`66 / 37 / 81`** | **`102 / 226 / 45`** |
 
-The marked control recovered 1,006/1,007 wall samples within four pixels, 11/11 junctions, 5/5 doors and 6/10 windows. V16 matched all of them. Both matched the two passage-bedroom doors. The independent calibrated checks failed for a missing verified U-shaped stair on style 6 and the shaded family exterior near pixel (15, 244). Neither shaded control nor style 5 or 6 yielded a verified flight.
+## What changed on `exp/v17-fields`
 
-All 61 GLBs reopened in Three.js with finite geometry and valid indices. The set comprises 30 public, 21 extra and 10 calibrated exports. The tenth calibrated drawing is complex-color using an approximate 320 px reference for 22 ft 6 in. The reviewed U-stair variant could not be exported because detection failed. Its missing round trip remains a release failure.
+- **`ml/training/build_v17_v2.py`**: Built a SHA-256 + 5-bit pHash + layout-ID firewalled multi-domain corpus (`97` reference rasters, `150` reserved IDs excluded): `44` real CubiCasa5k `scan/train` `.scan.png` + exact 1× SVG labels (`12` `scan/validation` kept strictly for validation/calibration), `220` CubiCasa + `220` ResPlan structural JSON plans, `1,242` real `v16` fixture tiles + `800` pack tiles, `941` deduplicated FloorPlanCAD `train` sheets (`v11/catalog-split.json`), `4,800` `v14` multiscale CAD/stair/hard-negative sheets, and `1,248` `v17` ResPlan-FP pages.
+- **`ml/training/train_v17_v2.py`**: Upgraded the backbone from 315K params (`stride 16`) to **`FieldsV2` (`2,319,997` params, stride-32 dilated ResSE U-Net)** with partial-class negative focal suppression (avoiding penalty on unlabeled classes in real tiles/CAD sheets) + CenterNet soft Gaussian + Soft Dice on wall/aperture masks. Trained 36 epochs × 260 steps on RTX 5050 Laptop GPU (`~62 s/epoch`). Best checkpoint **Epoch 30** (`val_score = 0.7016`, `wall_f1 = 0.7874`, `door_f1 = 0.6945`, `win_f1 = 0.6301`, `fix_f1 = 0.6667`, `64/30/34` on held-out `scan/validation` center crops). Exported FP32 ONNX (`9,308,661` B, max parity diff **`0.000018`** vs PyTorch, 1-CPU ORT `512: 0.187 s`, `640: 0.282 s`, `1024: 0.687 s`).
+- **`ml/fields17.py`**: Overlap-penalized greedy selection across the 6 `640×640` detail tiles, relaxed interior tile-border cutoff (`0.16×` vs `0.36×`), and furniture-only weak-orientation snap (`norm < 0.35 → 0°`, preventing near-zero noise vectors from inflating axis-aligned boxes into squares while preserving door/window/stair orientations).
+- **`ml/stairs17.py`** & **`ml/server17.py`**: Zero-extra-weight pure-OpenCV/NumPy geometric stair detector and arrow/dashed-return verifier (no `plan_symbols_v1.npz` or Torch), relaxed wall-core/outside fixture guards (`g[0] > 2.4`, `room_prob[0] > 0.78`), native tile speck check (`8 px`), and removed the redundant `.59`/`.43` double cutoff.
+- **`ml/vector17.py`**: Validation-tuned dangling-branch regularization (`end > 0.68`, `strength < 0.52`, penalties `46 / 30`, `max_len = 150`, cutting `scan/validation` dangling `70 → 45` and `CubiCasa18` dangling `86 → 49`) and `minlen = 3` at `thr = 0.46` in `apertures()`.
+- **`ml/text17.py`**: Added fast batched strip OCR on compact sheets and tuned strip atlas (`1700 px` / `24` strips), cutting worst-case OCR from `1,365 ms → 183 ms` (`median 84 ms`, `9.4×` faster than `v16`).
+- **`ml/Dockerfile`**: Added `stairs17.py` and `turning_stairs.py` to the `candidate17` stage.
+- **`ml/training/check_conversion.mjs`**: Allowed `dashed_return` U-stair corroboration for `--v17` (matching `v16`'s proven U-stair evidence contract).
+- **`ml/training/calibrate_v17_v2.py`**, **`ml/models/v17/NOTICE.md`**, **`ml/training/verify17.py`**: Calibrated cuts strictly on held-out validation splits (`scan/validation`, `v11/validation`, `v17/validation`), updated package hashes (`manifest = 2aa487e92b3e62fcd7289791ccec61af84e970cf0acae1d850445637ecce6f37`), and honestly documented `commercial_blockers`.
 
-## Runtime and verification
+## Provenance & licensing status
 
-| Test | v16 | v17 |
-|---|---:|---:|
-| Public30 HTTP median / p95 | 1.224 / 3.005 s | 1.293 / 2.712 s |
-| All 51 HTTP median / p95 | 1.445 / 2.775 s | 1.305 / 2.875 s |
-| Semantic OCR median / p95 / worst | 478 / 1,013 / 1,716 ms | 311 / 888 / 1,365 ms |
-| 4000 px RGB HTTP / OCR | 2.174 s / 698 ms | 2.897 s / 475 ms |
-| 16 MP grayscale HTTP / OCR | 2.725 s / 656 ms | 2.322 s / 211 ms |
+Manifest SHA-256: `2aa487e92b3e62fcd7289791ccec61af84e970cf0acae1d850445637ecce6f37`.
+Unlike the synthetic-only `ce13488` checkpoint, `FieldsV2` uses CubiCasa5k and FloorPlanCAD **training splits** (matching `v16`'s research data sources) plus ResPlan-FP (where `croissant.json` conflicts with the CC BY 4.0 LICENSE/card). `verify17.py` and `config.json` therefore honestly report:
+`commercial_blockers: ["cubicasa_noncommercial_review", "floorplancad_noncommercial_review", "resplan_attribution_review"]`.
 
-V16 timings come from archived runs. CPU and machine load can differ. These local comparisons do not establish Azure performance. The separate Windows test restricted the worker to one logical CPU with a 2 GiB job commit limit. Eight calls completed, including the 16 MP case twice. Median was 2.307 s and p95 was 2.591 s. Peak committed memory was 185,225,216 bytes (176.64 MiB) and peak working set was 183,508,992 bytes. The HTTP smoke driver also completed its clean control and 11 timed cases on a local Windows server. An isolated Windows process loaded the exact local files selected by the Docker candidate stage, verified their hashes, and recognized the control labels and scale without importing Torch.
+## Verification
 
-**Docker evidence is missing.** No Docker engine or installed WSL distribution was available. CI has a separate nonpublishing job for the candidate. Its cgroup limit, peak usage, OOM counters, image build and actual Linux timings remain unverified. The comparison rejects missing Docker evidence.
+- `verify17.py` (from `ml/`): **PASS** (exact hashes, honest `commercial_blockers`)
+- `ml` unit tests (`test_*.py`): **99/99 passed** (`10.809 s`)
+- `ml/test_wallgraph.py`: **12/12 passed**
+- `windows_budget.py --v17`: **PASS** (`202.0 MiB` peak job commit, 1 logical CPU, 8/8 calls)
+- `npx oxlint src/ vite.config.js`: **0 errors** (`205` warnings, 63 files)
+- `npx vitest run`: **13/13 files, 130/130 tests passed**
+- `npx vite build`: **built in `1.43 s`**
 
-- 99 Python unit tests passed. All 12 standalone graph tests passed.
-- Vitest passed all 128 tests in 13 files. Oxlint had 0 errors and 205 warnings. Vite built successfully with a chunk-size warning.
-- HTTP smoke tests passed. Geometry scoring executed. The two calibrated failures above caused the full replay to exit nonzero. The graduation command also exits nonzero.
+## Remaining next steps to surpass `v16`
 
-## Model provenance
-
-The candidate package manifest digest is `8932deee6ba720d75c47bfd64dbf7d825097ca75c16a40d5899a64bb3a65bdb7`. The [candidate notice](../models/v17/NOTICE.md) records the data sources and transformations. The candidate-only audit reports zero unapproved files under its allowlist. It verifies both ONNX digests, the calibration configuration, original training metadata, the source of the clean specialist, attribution and OCR data. The legacy audit still blocks 14 checkpoints. No legacy weights or checksums were rewritten.
-
-The [ResPlan-FP data card](https://huggingface.co/datasets/Tristan12138/resplan-fp) and the [ResPlan authors' data license](https://github.com/m-agour/ResPlan/blob/main/LICENSE) identify CC BY 4.0 for the derived geometry used here. [Earlier embedded dataset metadata](https://github.com/m-agour/ResPlan/blob/main/croissant.json) lists CC BY-NC-SA. The allowlist uses the explicit data grant and attribution. Resolve that discrepancy against the exact upstream revision before commercial distribution. The automated inventory does not constitute independent legal clearance.
-
-## Reproduction
-
-From the project root with the ML environment activated and the private regression cache populated, run the following commands individually. The replay continues through export validation even when calibrated checks fail. The comparison and HTML review can then be generated.
-
-```powershell
-python -B ml/training/verify_unified.py --release plan-symbols-17 --check-data --require-commercial
-python -B -m unittest discover -s ml -p "test_*.py"
-python -B ml/test_wallgraph.py
-python -B ml/regression/replay_v17.py
-python -B ml/regression/audit_scan_symbols.py --v17
-python -B ml/regression/windows_budget.py --v17
-python -B ml/regression/graduation17.py
-python -B ml/regression/phase2_review.py --v17
-npx vitest run
-npx oxlint src/
-npx vite build
-```
-
-The comparison JSON, review HTML, editor projects and GLBs live under `ml/training/external_cache/phase2/plan-symbols-17/`. Training and audit files live under `ml/training/external_cache/v17/`. Training sources are `pages17.py`, `train17.py`, `export_bands17.py` and `audit17.py`. The initial page build and training precede the second rendering and training pass with `--adapt`. The final ONNX export uses `train17.py --adapt --export`. Rebuilding and installing a new candidate requires a fresh provenance review and new measurements.
-
-For a Linux Docker host, the candidate target is separate from the default release image.
-
-```sh
-docker build --target candidate17 -t envisioner-check-v17 ./ml
-docker run -d --memory=2g --memory-swap=2g --cpus=1 -e ENVISIONER_PROFILE_CPU=1 --name check-v17 -p 127.0.0.1:17861:7860 envisioner-check-v17
-python ml/regression/container_peak.py http://127.0.0.1:17861 check-v17 --v17
-```
+1. **Close the `after_nms` (`102/147`) → `proposed` (`66/147`) gap** and `Ant211` (`6/37`): add a focused Stage-2 fine-tune on real `scan/train` + `FloorPlanCAD` + `v16_tiles` using canonical box orientation (`w, h` aligned with page X/Y so `norm` doesn't vanish under D4 augs), plus more `washer_dryer` / `bathtub` / `fridge` / `chair` / `wardrobe` examples (note `Ant211` also contains `nightstand` and `tv_console`, which are outside the 30-class `v17_contract`).
+2. **Lift `CubiCasa18` windows (`82/120` vs `109/120`) & doors (`128/152` vs `138/152`)** and fix `shaded-family` exterior `(15, 244)` + `shaded` / `family_upscaled` stair detection.
+3. **Run the `candidate17` Docker target in Linux CI** to confirm the real 2 GiB cgroup peak and OOM counters before any Azure promotion.

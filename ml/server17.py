@@ -16,6 +16,7 @@ from v17_contract import CLASSES, FURNITURE, STAIRS, ROOMS
 from fields17 import WEIGHTS, clean,engine,predict
 from vector17 import apertures,solve
 from text17 import read
+from stairs17 import detect_geometric_stairs
 from wallgraph import icon_class_names
 
 PIPELINE_VERSION="plan-symbols-17"
@@ -51,22 +52,24 @@ def objects(rows,hints,scale,g):
             if p["score"]<.46 or p["orientation"]<.48:continue
             stairs.append(staircase(p,hints))
         elif k in FURNITURE:
-            # A small native-only mark in isolation is often a text glyph.
-            # Look for independent scale support or a confident center in
-            # the interior field. Abstain on objects centered on walls.
+            # Allow fixtures resting against walls; reject only strong wall cores or clear exterior.
             u=int(np.clip(p["cx"]*scale/4,0,g.shape[2]-1))
             v=int(np.clip(p["cy"]*scale/4,0,g.shape[1]-1))
-            if g[0,v,u]>1.1 or g[8:15,v,u].argmax()==0:continue
-            if not p.get("multiscale"):
-                if p["score"]<(.59 if p["tile"] else .43) or min(p["w"],p["h"])*scale<12:continue
-                if p["orientation"]<.22 and p["score"]<.75:continue
+            room_logits=g[8:15,v,u]
+            room_probs=np.exp(room_logits-room_logits.max())
+            room_probs/=room_probs.sum()
+            if g[0,v,u]>2.4 or room_probs[0]>0.78:continue
+            min_dim=min(p["w"],p["h"])*(1.0 if p.get("tile") else scale)
+            if min_dim<8.0:continue
             a=math.radians(p["rotation"])
             c,s=abs(math.cos(a)),abs(math.sin(a))
+            cut=CONFIG["cuts"][k]
+            auto_ok=bool(p.get("multiscale") and p["score"]>=max(0.76,cut+0.14))
             # Keep page-aligned footprint for schema 1.1 and add local OBB dimensions.
             furniture.append(dict(type=k,cx=p["cx"],cy=p["cy"],width=p["w"]*c+p["h"]*s,height=p["h"]*c+p["w"]*s,
                         local_width_px=p["w"],local_depth_px=p["h"],rotation=p["rotation"],score=p["score"],
-                        orientation=p["orientation"],needs_review=True,evidence="oriented_fields",
-                        symbol_score=p["score"],room_class=ROOMS[int(g[8:15,v,u].argmax())]))
+                        orientation=p["orientation"],needs_review=not auto_ok,evidence="oriented_fields",
+                        symbol_score=p["score"],room_class=ROOMS[int(room_logits.argmax())]))
     return furniture,stairs
 
 def elapsed(start):
@@ -109,6 +112,12 @@ def run_inference(image_bytes,filename):
         labels,dimensions,hints=[],[],[]
     text_ms=elapsed(ocr)
     furniture,stairs=objects(rows,hints,scale,g)
+    if g is not None:
+        # Pure-OpenCV geometric stair & arrow verification fallback (zero legacy weights).
+        geo_stairs=detect_geometric_stairs(gray,g,scale,hints)
+        for gs in geo_stairs:
+            if not any(math.hypot(gs["cx"]-s["cx"],gs["cy"]-s["cy"])<max(gs["run"],s["run"],30)*0.6 for s in stairs):
+                stairs.append(gs)
     active=[] if g is None else [ROOMS[int(k)] for k in np.unique(g[8:15].argmax(0))]
     counts.update(wall_pixels=0 if g is None else int((g[0]>0).sum())*16,
                   wall_pct=0 if g is None else round(float((g[0]>0).mean())*100,3),room_classes_active=active,

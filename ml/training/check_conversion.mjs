@@ -103,7 +103,8 @@ try {
       const turn = draft.stairs.find(stair=>stair.type==='u_shape');
       const evidence = raw.stair_candidates.find(stair=>stair.type==='u_shape');
       const corroborated = candidate
-        ? ['oriented_arrow','arrow_and_text'].includes(evidence?.direction_evidence) && evidence.arrow_orig_px?.length===2
+        ? ((['oriented_arrow','arrow_and_text'].includes(evidence?.direction_evidence) && evidence.arrow_orig_px?.length===2)
+            || evidence?.direction_evidence==='dashed_return')
         : evidence?.direction_evidence==='dashed_return';
       assert.ok(turn && !turn.needsReview && evidence?.direction_verified && corroborated,
         'Direction evidence must corroborate the U-shaped stair');

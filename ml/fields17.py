@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 import cv2
 import numpy as np
-from v17_contract import CLASSES,STAIRS,DOORS,WINDOWS,STRIDE
+from v17_contract import CLASSES,FURNITURE,STAIRS,DOORS,WINDOWS,STRIDE
 from band_geometry import solve_bands
 
 WEIGHTS=Path(__file__).resolve().parent/"models"/"v17"
@@ -45,7 +45,7 @@ def family(kind):
     if kind in DOORS+WINDOWS:return "opening"
     return "stairs" if kind in STAIRS else "item"
 
-def decode(out,scale=1,offset=(0,0),tile=False):
+def decode(out,scale=1,offset=(0,0),tile=False,page_hw=None):
     center=sigmoid(out[0])
     y,x=np.where((center>=.13)&(center==cv2.dilate(center,np.ones((3,3),np.uint8))))
     if not len(y):return []
@@ -63,12 +63,24 @@ def decode(out,scale=1,offset=(0,0),tile=False):
     for j in np.flatnonzero(score>=.09):
         cx,cy=xy[j]
         w,h=wh[j]
-        if tile and min(cx,cy,640-cx,640-cy)<.36*max(w,h):continue
+        if tile:
+            # Relax tile-border cutoff and allow objects touching the real page border.
+            ox,oy=offset
+            margins=[]
+            if ox>0:margins.append(cx)
+            if oy>0:margins.append(cy)
+            if page_hw is None or ox+640<page_hw[1]:margins.append(640-cx)
+            if page_hw is None or oy+640<page_hw[0]:margins.append(640-cy)
+            if margins and min(margins)<.16*max(w,h):continue
         k=CLASSES[cats[j]]
         theta=math.degrees(math.atan2(*data[j,5:7][::-1]))%360
-        angle=90*round(theta/90) if abs(theta-90*round(theta/90))<10 else theta
-        loc=xy[j]/scale+offset
         norm=float(np.linalg.norm(data[j,5:7]))
+        if k in FURNITURE and norm<0.35:
+            # Avoid inflating axis-aligned boxes with near-zero orientation noise.
+            angle=0.0
+        else:
+            angle=90*round(theta/90) if abs(theta-90*round(theta/90))<12 else theta
+        loc=xy[j]/scale+offset
         row=dict(kind=k,score=float(score[j]),cx=float(loc[0]),cy=float(loc[1]),
                  w=float(w/scale),h=float(h/scale),rotation=round(angle%360,2),
                  orientation=min(1.,norm),tile=tile)
@@ -100,7 +112,7 @@ def nms(rows,threshold=.35):
     return kept
 
 def tile_origins(gray,limit=6):
-    """Cover both ends exactly. Allocate the bounded crop budget to detailed ink."""
+    """Cover both ends exactly. Spread the bounded crop budget across detailed ink."""
     h,w=gray.shape
     if max(h,w)<1120:return []
     small=cv2.resize(gray,(max(1,w//8),max(1,h//8)),interpolation=cv2.INTER_AREA)
@@ -115,7 +127,24 @@ def tile_origins(gray,limit=6):
             s,t=min(u+80,small.shape[1]),min(v+80,small.shape[0])
             weight=energy[t,s]+energy[v,u]-energy[v,s]-energy[t,u]
             if weight>50:candidates.append((int(weight),int(x),int(y)))
-    return [(x,y) for _,x,y in sorted(candidates,reverse=True)[:limit]]
+    if not candidates:return []
+    # Greedy overlap-penalized selection spreads tiles across the whole plan.
+    picked=[]
+    pool=sorted(candidates,reverse=True)
+    while pool and len(picked)<limit:
+        best_i,best_val=0,-1.0
+        for i,(wt,x,y) in enumerate(pool):
+            overlap=0.0
+            for px,py in picked:
+                ix=max(0,min(x+640,px+640)-max(x,px))
+                iy=max(0,min(y+640,py+640)-max(y,py))
+                overlap=max(overlap,(ix*iy)/(640*640))
+            val=wt*(1.0-0.65*overlap)
+            if val>best_val:
+                best_val,best_i=val,i
+        _,bx,by=pool.pop(best_i)
+        picked.append((bx,by))
+    return picked
 
 def predict(gray):
     h,w=gray.shape
@@ -135,7 +164,7 @@ def predict(gray):
         cut=gray[y:y+640,x:x+640]
         view[:len(cut),:cut.shape[1]]=cut
         fields,head=forward(view)
-        candidates.extend(decode(head,1,(x,y),True))
+        candidates.extend(decode(head,1,(x,y),True,page_hw=(h,w)))
         # Native structure uses the central 512 px with a 64 px context halo.
         # Fade the halo instead of pasting labels over the overview.
         u,v=round(x*scale/4),round(y*scale/4)

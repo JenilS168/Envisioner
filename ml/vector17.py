@@ -231,7 +231,7 @@ def regularize(walls,g,scale):
         for v in vertices(e):incident.setdefault(v,set()).add(i)
     deleted=set()
     fields=sigmoid(g[[0,7,16,17]])
-    for _ in range(3):
+    for _ in range(5):
         prune=set()
         for v,ids in incident.items():
             if len(ids)!=1:continue
@@ -239,21 +239,21 @@ def regularize(walls,g,scale):
             e=walls[i]
             other=next(p for p in vertices(e) if p!=v)
             length=e["length_px"]*scale
-            if length>105:continue
+            if length>150:continue
             x,y=np.rint(np.linspace(v,other,20).T*scale/4-.5).astype(int)
             x,y=x.clip(0,g.shape[2]-1),y.clip(0,g.shape[1]-1)
             cx,cy=x[0],y[0]
             end=fields[1,max(0,cy-2):cy+3,max(0,cx-2):cx+3].max()
             strength=fields[0,y[:16],x[:16]].mean()
             port=fields[2:,y[:16],x[:16]].max()
-            if end>.54 or port>.65:continue
+            if end>.68 or port>.65:continue
             crossing=len(incident[other])>=3
             isolated=len(incident[other])==1
             # A small overshoot past a shared intersection is cheaper to
             # terminate there than to add an unobserved end node.
-            penalty=(26 if crossing else 17)+(20 if isolated else 0)
+            penalty=(46 if crossing else 30)+(25 if isolated else 0)
             credit=length*strength+16*end
-            if credit<penalty:prune.add(i)
+            if credit<penalty or strength<.52:prune.add(i)
         if not prune:break
         for i in prune:
             for p in vertices(walls[i]):incident[p].remove(i)
@@ -353,7 +353,7 @@ def apertures(walls,g,rows,scale,bands=None):
         values=ports[:,y.clip(0,g.shape[1]-1),x.clip(0,g.shape[2]-1)]
         for channel,kind in enumerate(("swing","window_single")):
             for cluster in runs((values[channel]>.46)&(values[channel]>=values[1-channel])):
-                if len(cluster)<4:continue
+                if len(cluster)<3:continue
                 center=grid[cluster].mean(0)
                 angle=math.degrees(math.atan2(*(b-a)[::-1]))
                 add(kind,center,len(cluster)*4/scale,wall["thickness_px"],angle,

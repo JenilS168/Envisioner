@@ -17,7 +17,7 @@ def recognizer():
 def strips(view,turns=(0,1,-1)):
     from tesserocr import RIL,PSM
     # Keep the coordinate map for every resized and rotated row.
-    scale=min(1.,1800/max(view.shape))
+    scale=min(1.,1700/max(view.shape))
     size=tuple(max(1,round(n*scale)) for n in view.shape[::-1])
     small=cv2.resize(view,size,interpolation=cv2.INTER_AREA) if scale<1 else view
     boxes=[]
@@ -186,6 +186,33 @@ def read(image,gray,walls,openings,*,require_stair_text=False):
         if not require_stair_text:
             compact=compact_reference(image,gray,api)
             if compact:return compact
+        # Fast batched path on compact sheets avoids 4x full-page Tesseract (>800ms).
+        if not soft and max(gray.shape)<=720:
+            up=cv2.resize(gray,None,fx=2.0,fy=2.0,interpolation=cv2.INTER_CUBIC)
+            labels,dims,hints=[],[],[]
+            flat=[]
+            for turn,words in strips(up,(0,)):
+                flat.extend([(t,c,a//2,b//2,x//2,y//2) for t,c,a,b,x,y in words])
+                dims.extend(room_dimensions([(t,c,a//2,b//2,x//2,y//2) for t,c,a,b,x,y in words],walls))
+                for word,token,conf,a,b,c,d in phrases(words):
+                    a,b,c,d=a//2,b//2,c//2,d//2
+                    x,y=(a+c)/2,(b+d)/2
+                    if token in ROOMS and conf>=67:
+                        labels.append(dict(name=ROOMS[token],cx=x,cy=y,confidence=round(conf/100,3)))
+                    if token in ("UP","DN","DOWN") and conf>=77:
+                        hints.append((token,x,y))
+                    length=metres(word)
+                    if conf>=74 and length and .25<=length<100:
+                        line=dimension_span(gray,(a,b,c-a,d-b),vertical=False)
+                        if line:
+                            dims.append(dict(text=word,refLine=line,refLengthMeters=length,confidence=min(.99,conf/100)))
+            if not dims:
+                for dim in (repeated_width(flat,walls),module_dimension(flat,openings)):
+                    if dim:dims.append(dim)
+            if not dims:
+                dims.extend(list(aligned_dimensions(gray,walls,openings))[:4])
+            if labels or dims or not require_stair_text:
+                return labels,dims[:8],hints
         labels,dims=read_plan_text(image,gray=gray,stair_hints=hints,walls=walls,openings=openings,
                                    normalize=soft,shared_reader=api)
         if not dims:dims=list(aligned_dimensions(gray,walls,openings))[:8]
