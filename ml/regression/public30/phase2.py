@@ -16,15 +16,16 @@ sys.path.insert(0,str(ML))
 from test_server import _multipart_body
 
 
-def run(port):
+def run(port,candidate=False):
     cache = score.CACHE
-    previous = cache.parent/"phase2/plan-symbols-15/public30"
-    out = cache.parent/"phase2/plan-symbols-16/public30"
+    expected=17 if candidate else 16
+    previous = cache.parent/f"phase2/plan-symbols-{expected-1}/public30"
+    out = cache.parent/f"phase2/plan-symbols-{expected}/public30"
     key_path = cache.parent/"window_study/public30/keys.json"
     keys = json.loads(key_path.read_bytes())
     endpoint = f"http://127.0.0.1:{port}"
     version = json.load(urlopen(endpoint+"/health"))["pipeline_version"]
-    if version!="plan-symbols-16":
+    if version!=f"plan-symbols-{expected}":
         raise ValueError(version)
     out.mkdir(parents=True,exist_ok=True)
     times = []
@@ -69,4 +70,4 @@ def run(port):
 
 
 if __name__=="__main__":
-    run(int(sys.argv[1]))
+    run(int(sys.argv[1]),"--v17" in sys.argv)

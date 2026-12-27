@@ -13,6 +13,26 @@ permissions:
   packages: write
 
 jobs:
+  candidate17:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check isolated ONNX candidate without publishing
+        run: |
+          docker build --target candidate17 -t envisioner-check-v17 ./ml
+          python3 -m venv .ci-venv
+          .ci-venv/bin/python -m pip install Pillow
+          docker run -d --memory=2g --memory-swap=2g --cpus=1 -e ENVISIONER_PROFILE_CPU=1 --name check-v17 -p 127.0.0.1:17861:7860 envisioner-check-v17
+          .ci-venv/bin/python ml/regression/container_peak.py http://127.0.0.1:17861 check-v17 --v17
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v17-cgroup
+          path: ml/training/external_cache/v17/container_peak.json
+          if-no-files-found: error
+
   build-and-push:
     runs-on: ubuntu-latest
     steps:
@@ -22,15 +42,21 @@ jobs:
       - name: Normalize lowercase repository owner
         run: echo "IMAGE_OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
 
-      - name: Build image for verification
-        run: docker build --tag envisioner-verification ./ml
+      - name: Build plan-symbols-17 ONNX image for verification
+        run: docker build --target candidate17 --tag envisioner-verification ./ml
 
       - name: Measure CPU conversion and peak container memory
         run: |
           python3 -m venv .ci-venv
           .ci-venv/bin/python -m pip install Pillow
           docker run -d --memory=2g --memory-swap=2g --cpus=1 -e ENVISIONER_PROFILE_CPU=1 --name phase2-check -p 127.0.0.1:17860:7860 envisioner-verification
-          .ci-venv/bin/python ml/regression/container_peak.py http://127.0.0.1:17860 phase2-check
+          .ci-venv/bin/python ml/regression/container_peak.py http://127.0.0.1:17860 phase2-check --v17
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v17-cgroup
+          path: ml/training/external_cache/v17/container_peak.json
+          if-no-files-found: error
 
       - name: Log in to GitHub Container Registry
         if: github.ref == 'refs/heads/main'
@@ -44,4 +70,6 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: |
           docker tag envisioner-verification ghcr.io/${{ env.IMAGE_OWNER }}/envisioner-ml:latest
+          docker tag envisioner-verification ghcr.io/${{ env.IMAGE_OWNER }}/envisioner-ml:v17
           docker push ghcr.io/${{ env.IMAGE_OWNER }}/envisioner-ml:latest
+          docker push ghcr.io/${{ env.IMAGE_OWNER }}/envisioner-ml:v17

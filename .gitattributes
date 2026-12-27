@@ -1,0 +1,5 @@
+ml/models/v17/*.onnx binary
+ml/models/v17/config.json text eol=lf
+ml/models/v17/SHA256SUMS text eol=lf
+ml/models/v17/NOTICE.md text eol=lf
+ml/ocrdata/LICENSE text eol=lf

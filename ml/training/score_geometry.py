@@ -73,6 +73,8 @@ if __name__ == "__main__":
     import sys
     if "--phase2-extra" in sys.argv:
         OUT = ML/"training/external_cache/phase2/plan-symbols-16/calibrated"
+        if "--v17" in sys.argv:
+            OUT = OUT.parents[1]/"plan-symbols-17/calibrated"
     results=score()
     print(json.dumps(results,indent=2))
     destination = OUT if "--phase2-extra" in sys.argv else Path(__file__).parent

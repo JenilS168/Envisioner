@@ -17,6 +17,22 @@ function convert(overrides = {}) {
 }
 
 describe('Phase 2 source coordinates and import defaults', () => {
+  it('resolves the server host by geometry even after a short wall is dropped', () => {
+    const segments_original_px = [
+      {x1:5,y1:5,x2:7,y2:5,orientation:'H',length_px:2},
+      {x1:100,y1:100,x2:900,y2:100,orientation:'H',length_px:800},
+      {x1:100,y1:130,x2:900,y2:130,orientation:'H',length_px:800},
+    ];
+    const host = {wall_index:1,t:.45,width_orig_px:85,segment_orig_px:[100,100,900,100]};
+    const opening = {type:'door',centroid_proc_px:{x:245,y:64},area_proc_px:400,
+      bbox_orig_px:{x1:445,y1:122,x2:535,y2:134},host};
+    const run = () => convert({segments_original_px,opening_candidates:[opening]});
+    const draft = run();
+    expect(draft.openings[0]).toMatchObject({wallId:draft.walls[0].id,position:.45,width:.85});
+    host.wall_index=99;
+    const fallback = run();
+    expect(fallback.openings[0].wallId).toBe(fallback.walls[1].id);
+  });
   it('requires a clear, well supported placement at an unassigned label', () => {
     const segments_original_px = [
       {x1:100,y1:100,x2:900,y2:100,orientation:'H',length_px:800},

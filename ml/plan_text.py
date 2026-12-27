@@ -545,7 +545,8 @@ def soft_monochrome(image,view):
 
 
 def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=(), gray=None, walls=(), openings=(),
-                   *, normalize=None):
+                   *, normalize=None, shared_reader=None):
+    from contextlib import nullcontext
     from tesserocr import PyTessBaseAPI, PSM, RIL
     labels, suggestions, symbols = [], {}, []
     view = np.asarray(image.convert("L")) if gray is None else gray
@@ -563,7 +564,7 @@ def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=(), gr
         result=read_plan_text(small,include_symbols,hints if stair_hints is not None else None,
                               list(map(scaled,stairs)),walls=list(map(scaled,walls)),
                               openings=[dict(o,bbox_orig_px=scaled(o["bbox_orig_px"])) for o in openings],
-                              normalize=False)
+                              normalize=False,shared_reader=shared_reader)
         if stair_hints is not None:
             stair_hints.extend((t,x*sx,y*sy) for t,x,y in hints)
         for row in result[0]+(result[2] if include_symbols else []):
@@ -576,7 +577,11 @@ def read_plan_text(image, include_symbols=False, stair_hints=None, stairs=(), gr
         return result
     page_zoom = 4 if max(image.size)<=512 else 2 if max(image.size)<1250 else 1
     unrotated=[]
-    with PyTessBaseAPI(path=str(DATA),lang="eng",psm=PSM.SPARSE_TEXT) as reader:
+    with (nullcontext(shared_reader) if shared_reader is not None else
+          PyTessBaseAPI(path=str(DATA),lang="eng",psm=PSM.SPARSE_TEXT)) as reader:
+        if shared_reader is not None:
+            reader.SetPageSegMode(PSM.SPARSE_TEXT)
+            reader.ClearAdaptiveClassifier()
         seen=set()
         for tile,left,top,turn in ocr_tiles(view):
             # The dedicated margin reader below still handles exterior ticks.

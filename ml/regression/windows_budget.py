@@ -69,15 +69,21 @@ def main():
     peak=limit_worker()
     print("Worker CPU",proc.cpu_affinity(),"commit limit",LIMIT,"bytes, startup peak",peak(),flush=True)
     sys.path.insert(0,str(ML))
-    import server
-    import onnx_cpu
     import cv2
-    import torch
-    torch.set_num_threads(1)
     cv2.setNumThreads(1)
-    server._device=torch.device("cpu")
-    server._checkpoint_path=str(ML/"models/envisioner_review.pkl")
-    server._model=onnx_cpu.structural_predictor(server._checkpoint_path)
+    v17="--v17" in sys.argv
+    if v17:
+        import server17 as server
+        server.engine("fields")
+        server.engine("bands")
+    else:
+        import server
+        import onnx_cpu
+        import torch
+        torch.set_num_threads(1)
+        server._device=torch.device("cpu")
+        server._checkpoint_path=str(ML/"models/envisioner_review.pkl")
+        server._model=onnx_cpu.structural_predictor(server._checkpoint_path)
     rows=[]
     for path in (ML/"fixtures/plan_a_colored_residential.jpg", CACHE/"public30/cc5k_7037.scan.png",
                  CACHE/"square16mp.png", CACHE/"public30/cc5k_1319.scan.png",
@@ -96,8 +102,17 @@ def main():
     result=dict(version=server.PIPELINE_VERSION,limit=LIMIT,peak_committed=peak(),
                 peak_working_set=proc.memory_info().peak_wset,requests=rows)
     dest=CACHE/"v16/windows_budget.json"
+    if v17:
+        import statistics
+        from hashlib import sha256
+        dest=CACHE/"v17/windows_budget.json"
+        times=[r["seconds"] for r in rows]
+        result.update(median=statistics.median(times),p95=statistics.quantiles(times,n=100,method="inclusive")[94],
+                      manifest=sha256((ML/"models/v17/SHA256SUMS").read_bytes()).hexdigest(),cpus=1)
     dest.parent.mkdir(parents=True,exist_ok=True)
     dest.write_text(json.dumps(result,indent=2))
+    if v17:
+        assert peak()<LIMIT and result["median"]<=3.5 and result["p95"]<=5
 
 
 if __name__=="__main__":

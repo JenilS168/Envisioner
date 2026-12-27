@@ -38,13 +38,15 @@ def inventory():
     models=ML/"models"
     results={}
     for manifest in sorted(models.rglob("SHA256SUMS*")):
+        if models/"v17" in manifest.parents:continue
         for line in manifest.read_text(encoding="utf8").splitlines():
             digest,name=line.split()
             path=manifest.parent/name
             require(path.resolve().is_relative_to(models.resolve()),name)
             require(name not in results and sha256(path.read_bytes()).hexdigest()==digest,name)
             results[name]=dict(sha256=digest,rights=STATUS.get(name,"unknown"))
-    actual={p.name for p in models.rglob("*") if p.suffix in (".pt",".pkl",".onnx",".npz")}
+    actual={p.name for p in models.rglob("*") if models/"v17" not in p.parents
+            and p.suffix in (".pt",".pkl",".onnx",".npz")}
     require(set(results)==actual,"unmanifested or missing model")
     ocr=ML/"ocrdata/eng.traineddata"
     digest=sha256(ocr.read_bytes()).hexdigest()
@@ -177,11 +179,35 @@ def audit_transfer(index):
     return dict(counts=counts,epoch=data["epoch"],sha256=digest(path),**provenance())
 
 
+def candidate17(check_data=False):
+    """Verify just the files of the separate ONNX build, never grandfather legacy assets."""
+    from verify17 import package
+    results=package()
+    if check_data:
+        from audit17 import check_data as corpus
+        from pages17 import ROOT as cache, digest
+        meta=json.loads((ML/"models/v17/config.json").read_bytes())
+        info=meta["structure"]
+        for file,expected in (("data.json",info["data"]),("adapt.json",info["adapt"]),
+                              ("adapted.pt",info["weights"]),("metrics.json",meta["metrics"])):
+            require(digest(cache/file)==expected,file)
+        require(corpus(adapt=True)==meta["corpus"],"changed training inputs")
+        results["corpus"]=meta["corpus"]
+    return results
+
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--check-data",action="store_true")
     parser.add_argument("--require-commercial",action="store_true")
+    parser.add_argument("--release",choices=["plan-symbols-16","plan-symbols-17"],default="plan-symbols-16")
     args=parser.parse_args()
+    if args.release=="plan-symbols-17":
+        report=candidate17(args.check_data)
+        print(json.dumps(report,indent=2))
+        if args.require_commercial and report["commercial_blockers"]:
+            raise SystemExit("Unresolved candidate rights")
+        raise SystemExit(0)
     models=inventory()
     blocked=[k for k,v in models.items() if v["rights"] not in ALLOWED]
     report=dict(files=models,commercial_blockers=blocked)

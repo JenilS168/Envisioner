@@ -1,9 +1,12 @@
 """Build an offline comparison of 51 paired cases."""
 import json
+import sys
 from pathlib import Path
 from compare_phase2 import RUNS, ROOT, VERSIONS, read
 
 ML = Path(__file__).resolve().parents[1]
+if "--v17" in sys.argv:
+    VERSIONS=["plan-symbols-16","plan-symbols-17"]
 
 
 def source(key,domain):
@@ -41,6 +44,8 @@ def build():
                 names=raw["room_labels"],dims=raw["scale_suggestions"]))
         pages[key] = page
     template = Path(__file__).with_name("phase2_review.html").read_text(encoding="utf8")
+    if "--v17" in sys.argv:
+        template=template.replace("v16","v17").replace("v15","v16")
     data = json.dumps(pages,separators=(",",":")).replace("<",r"\u003c")
     (dest/"review.html").write_text(template.replace("/*PAGES*/{}",data),encoding="utf8")
 
