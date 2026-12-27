@@ -30,12 +30,15 @@ function checkShadedExterior(segments) {
 const port = Number(process.argv[2] ?? '7437');
 const endpoint = `http://127.0.0.1:${port}`;
 const extra = process.argv.includes('--phase2-extra');
+const candidate = process.argv.includes('--v17');
+const failures = [];
 const saved = extra || process.argv.includes('--saved');
 if (!saved) {
   const health = await (await fetch(endpoint+'/health')).json();
   assert.equal(health.pipeline_version,'plan-symbols-16');
 }
-const out = resolve('ml/training/external_cache', extra ? 'phase2/plan-symbols-16/calibrated' : 'release');
+if (candidate && !extra) throw new Error('Use the saved v17 replay with --phase2-extra');
+const out = resolve('ml/training/external_cache', extra ? `phase2/plan-symbols-${candidate ? 17 : 16}/calibrated` : 'release');
 await mkdir(out,{recursive:true});
 globalThis.FileReader ??= class {
   async readAsArrayBuffer(blob) { this.result = await blob.arrayBuffer(); this.onload?.(); this.onloadend?.(); }
@@ -54,9 +57,11 @@ try {
     : { name: 'control', path: 'ml/fixtures/plan_a_colored_residential.jpg', px, meters });
   // Approximate garage width for the screenshot-derived review project.
   plans.push({name:'shaded-family',path:'ml/fixtures/shaded_family_plan.png',px:96,meters:6.4});
+  if (candidate) plans.push({name:'complex-color',px:320,meters:6.858});
   const results = [];
   for (const {name,path,px,meters} of plans) {
-    const key = name === 'control' ? 'color' : name === 'shaded-family' ? 'shaded' : 'style-'+name;
+    const key = name === 'control' ? 'color' : name === 'shaded-family' ? 'shaded' :
+      name === 'complex-color' ? name : 'style-'+name;
     const rawPath = extra ? join(out,'../extra',key+'.raw.json') : join(out,name+'.raw.json');
     let raw;
     if (saved) {
@@ -70,7 +75,10 @@ try {
       raw = await response.json();
       await writeFile(rawPath,JSON.stringify(raw));
     }
-    if (name === 'shaded-family') checkShadedExterior(raw.segments_original_px);
+    if (name === 'shaded-family') {
+      try { checkShadedExterior(raw.segments_original_px); }
+      catch (err) { if (!candidate) throw err; failures.push(err.message); }
+    }
     const draft = adaptMlResponse(raw,{refLine:{x1:0,y1:0,x2:px,y2:0},refLengthMeters:meters},name);
     const items = [...draft.furniture,...draft.stairs].map(item=>({...item,excluded:item.needsReview}));
     const {design}=assembleReviewedProject(draft.walls,draft.rooms,draft.openings,items,new Set(),true);
@@ -89,11 +97,16 @@ try {
         objects.map(item=>item.id).sort());
     }
     await writeFile(join(out,name+'.glb'),buffer);
-    if (name === 'plan6') {
+    const verifiedTurn = raw.stair_candidates.some(s => s.type==='u_shape' && s.direction_verified && !s.needs_review);
+    if (name === 'plan6' && candidate && !verifiedTurn) failures.push('Missing verified U-shaped stair');
+    if (name === 'plan6' && (!candidate || verifiedTurn)) {
       const turn = draft.stairs.find(stair=>stair.type==='u_shape');
       const evidence = raw.stair_candidates.find(stair=>stair.type==='u_shape');
-      assert.ok(turn && !turn.needsReview && evidence?.direction_verified &&
-        evidence.direction_evidence==='dashed_return','The dashed return must corroborate the U-shaped stair');
+      const corroborated = candidate
+        ? ['oriented_arrow','arrow_and_text'].includes(evidence?.direction_evidence) && evidence.arrow_orig_px?.length===2
+        : evidence?.direction_evidence==='dashed_return';
+      assert.ok(turn && !turn.needsReview && evidence?.direction_verified && corroborated,
+        'Direction evidence must corroborate the U-shaped stair');
       assert.ok(floor.stairs.some(stair=>stair.id===turn.id && stair.type==='u_shape'));
       const withoutTurn = items.map(item=>item.id===turn.id ? {...item,excluded:true} : item);
       const rejected = assembleReviewedProject(draft.walls,draft.rooms,draft.openings,withoutTurn,new Set(),true);
@@ -125,4 +138,6 @@ try {
     console.log(JSON.stringify(row));
   }
   await writeFile(join(out,'replay.json'),JSON.stringify(results,null,2));
+  if (candidate) await writeFile(join(out,'regressions.json'),JSON.stringify(failures));
+  assert.deepEqual(failures,[]);
 } finally {await app.close();}

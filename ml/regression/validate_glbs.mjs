@@ -6,13 +6,16 @@ import { fileURLToPath } from 'node:url';
 import { Box3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
-const root = fileURLToPath(new URL('../training/external_cache/phase2/plan-symbols-16/', import.meta.url));
+const version = process.argv.includes('--v17') ? 17 : 16;
+const root = fileURLToPath(new URL(`../training/external_cache/phase2/plan-symbols-${version}/`, import.meta.url));
 const results = {};
 const loader = new GLTFLoader();
 for (const [domain, expected] of [['public30', 30], ['extra', 21], ['calibrated', 10]]) {
   const folder = join(root, domain);
   const files = (await readdir(folder)).filter(path => path.endsWith('.glb')).sort();
-  assert.equal(files.length, expected, domain);
+  const hasTurn = version===17 && domain==='calibrated' &&
+    !(JSON.parse(await readFile(join(folder,'regressions.json'),'utf8'))).includes('Missing verified U-shaped stair');
+  assert.equal(files.length, expected + Number(hasTurn), domain);
   for (const name of files) {
     const bytes = await readFile(join(folder, name));
     const { scene } = await loader.parseAsync(

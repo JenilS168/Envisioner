@@ -13,6 +13,25 @@ permissions:
   packages: write
 
 jobs:
+  candidate17:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check isolated ONNX candidate without publishing
+        run: |
+          docker build --target candidate17 -t envisioner-check-v17 ./ml
+          python3 -m venv .ci-venv
+          .ci-venv/bin/python -m pip install Pillow
+          docker run -d --memory=2g --memory-swap=2g --cpus=1 -e ENVISIONER_PROFILE_CPU=1 --name check-v17 -p 127.0.0.1:17861:7860 envisioner-check-v17
+          .ci-venv/bin/python ml/regression/container_peak.py http://127.0.0.1:17861 check-v17 --v17
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v17-cgroup
+          path: ml/training/external_cache/v17/container_peak.json
+          if-no-files-found: error
+
   build-and-push:
     runs-on: ubuntu-latest
     steps:

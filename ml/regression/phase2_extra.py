@@ -43,7 +43,7 @@ def cases():
 def run(port):
     endpoint = f"http://127.0.0.1:{port}"
     version = json.load(urlopen(endpoint+"/health",timeout=10))["pipeline_version"]
-    if version !="plan-symbols-16":
+    if version !=("plan-symbols-17" if "--v17" in sys.argv else "plan-symbols-16"):
         raise ValueError(version)
     out = CACHE/"phase2"/version/"extra"
     out.mkdir(exist_ok=True,parents=True)

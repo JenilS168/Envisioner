@@ -161,8 +161,29 @@ export function adaptMlResponse(serverResponse, calibration, runId) {
   const openingCandidates = rawCandidates.map((c) => {
     // Candidates carry proc-pixel centroid/bbox; convert to world
     const centroidWorld = xform.procToWorld(c.centroid_proc_px.x, c.centroid_proc_px.y);
+    // Short segments may have disappeared when the editor snapped endpoints.
+    // Verify both ends rather than indexing the filtered wall array directly.
+    const host = c.host;
+    const segment = Number.isInteger(host?.wall_index) && r.segments_original_px?.[host.wall_index];
+    let projection = null;
+    if (segment && host.t > 0 && host.t < 1 && Number.isFinite(host.t)
+        && Number.isFinite(host.width_orig_px) && host.width_orig_px > 0
+        && ['x1','y1','x2','y2'].every((k,i) => segment[k] === host.segment_orig_px?.[i])) {
+      const a = xform.procToWorld(segment.x1*imgScale,segment.y1*imgScale);
+      const b = xform.procToWorld(segment.x2*imgScale,segment.y2*imgScale);
+      const close = (p,q) => Math.hypot(p.x-q.x,p.y-q.y) <= snapTol;
+      for (const wall of walls) {
+        const forward = close(a,wall.start) && close(b,wall.end);
+        if (forward || (close(b,wall.start) && close(a,wall.end))) {
+          projection = {wallId:wall.id, t:forward ? host.t : 1-host.t, width:host.width_orig_px/ppmOriginal};
+          break;
+        }
+      }
+    }
     return {
       type:           c.type,
+      projection,
+      subtype:        c.subtype,
       centroidProc:   c.centroid_proc_px,
       centroidOrig:   c.centroid_orig_px,
       centroidWorld,
@@ -186,8 +207,9 @@ export function adaptMlResponse(serverResponse, calibration, runId) {
     const catalog = FURNITURE_CATALOG[item.type];
     if (!catalog || ![item.cx, item.cy, item.width, item.height, item.rotation].every(Number.isFinite)) return [];
     const turned = Math.round(item.rotation / 90) % 2 !== 0;
-    const width = (turned ? item.height : item.width) / ppmOriginal;
-    const depth = (turned ? item.width : item.height) / ppmOriginal;
+    const oriented = [item.local_width_px,item.local_depth_px].every(v => Number.isFinite(v) && v>0);
+    const width = (oriented ? item.local_width_px : turned ? item.height : item.width) / ppmOriginal;
+    const depth = (oriented ? item.local_depth_px : turned ? item.width : item.height) / ppmOriginal;
     // Very small marks and room-sized outlines can resemble beds in image space.
     // Use the user's calibration before offering these uncertain symbol matches.
     if (item.needs_review && item.type === 'bed') {
@@ -394,6 +416,12 @@ export function _assignOpeningsToWalls(candidates, walls) {
     let bestDist = Infinity;
 
     for (const wall of walls) {
+      if (cand.projection) {
+        if (wall.id !== cand.projection.wallId) continue;
+        bestWall = wall;
+        bestT = cand.projection.t;
+        break;
+      }
       const ax = wall.start.x, ay = wall.start.y;
       const bx = wall.end.x,   by = wall.end.y;
       const dx = bx - ax, dy = by - ay;
@@ -430,7 +458,7 @@ export function _assignOpeningsToWalls(candidates, walls) {
     );
     const ux = Math.abs(bestWall.end.x - bestWall.start.x) / wallLen;
     const uy = Math.abs(bestWall.end.y - bestWall.start.y) / wallLen;
-    const projectedWidth = cand.bboxWidthM * ux + cand.bboxDepthM * uy;
+    const projectedWidth = cand.projection?.width ?? (cand.bboxWidthM * ux + cand.bboxDepthM * uy);
     if (cand.areaPx < 12 && projectedWidth < 0.25) continue;
     const isAmbiguous = cand.ambiguous === true;
 
@@ -454,7 +482,7 @@ export function _assignOpeningsToWalls(candidates, walls) {
       });
     } else {
       const defaultWidth = cand.type === 'door' ? 0.9 : 1.2;
-      const passage = cand.evidence === 'opposed_jamb_passage';
+      const passage = cand.evidence === 'opposed_jamb_passage' || cand.subtype === 'passage';
       const observedWidth = passage ? projectedWidth :
         projectedWidth >= 0.45 ? Math.min(projectedWidth, cand.type === 'door' ? 2.4 : 3.5) : defaultWidth;
       const width = Math.min(observedWidth, 2 * wallLen * Math.min(bestT, 1-bestT));

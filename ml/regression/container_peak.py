@@ -40,7 +40,7 @@ def verify_clean(endpoint):
     assert sorted(c["type"] for c in response["opening_candidates"])==["door","window","window"]
 
 
-def http_checks(endpoint):
+def http_checks(endpoint,v17=False):
     for attempt in range(90):
         try:
             health = json.load(urlopen(endpoint+"/health",timeout=3))
@@ -49,7 +49,7 @@ def http_checks(endpoint):
             if attempt==89:
                 raise
             time.sleep(1)
-    assert health["pipeline_version"]=="plan-symbols-16"
+    assert health["pipeline_version"]==("plan-symbols-17" if v17 else "plan-symbols-16")
     verify_clean(endpoint)
     times = []
     for case in ("complex-color","symbol-stepped","symbol-compact","style-plan1","style-plan2"):
@@ -82,12 +82,12 @@ def http_checks(endpoint):
         assert response["segments_original_px"] and "scale_suggestions" in response
         assert not any("Plan text unavailable" in s for s in response["warnings"])
         if square:
-            assert 0<response["input"]["detail_tiles"]<=2
+            assert 0<response["input"]["detail_tiles"]<=(6 if v17 else 2)
             assert sorted(r["name"] for r in response["room_labels"])==["Bedroom","Bedroom","Hall"]
             assert any(s["refLine"]["x1"]==s["refLine"]["x2"] and
                        abs(s["refLengthMeters"]-12.8016)<.01 for s in response["scale_suggestions"])
         if size>=1500 and not square:
-            assert response["input"]["detail_tiles"]==0
+            assert 0<=response["input"]["detail_tiles"]<=(6 if v17 else 0)
             assert sorted(r["name"] for r in response["room_labels"])==["Bedroom","Bedroom","Hall"]
             assert any(r["refLine"]["x1"]==r["refLine"]["x2"] and abs(r["refLengthMeters"]-12.8016)<.01
                        for r in response["scale_suggestions"])
@@ -96,8 +96,8 @@ def http_checks(endpoint):
     return health,times
 
 
-def check(endpoint,container):
-    health,times=http_checks(endpoint)
+def check(endpoint,container,v17=False):
+    health,times=http_checks(endpoint,v17)
     def cgroup(name):
         return subprocess.check_output(["docker","exec",container,"cat","/sys/fs/cgroup/"+name]).decode()
     peak = int(cgroup("memory.peak"))
@@ -112,19 +112,37 @@ def check(endpoint,container):
         assert len(stages)>=len(times)
         for sample,profile in zip(times,stages[-len(times):]):
             sample.update(profile)
-            assert profile["calls"].get("sheet_items")==1,profile
-    if os.getenv("GITHUB_ACTIONS"):
+            if v17:
+                assert profile["calls"]["bands"]==0 and 1<=profile["calls"]["fields"]<=7,profile
+                if "tiles" in sample:assert profile["calls"]["fields"]==sample["tiles"]+1
+            else:
+                assert profile["calls"].get("sheet_items")==1,profile
+    if v17 or os.getenv("GITHUB_ACTIONS"):
         assert stages
     report = dict(health=health,requests=times,peak_bytes=peak,peak_MiB=peak/2**20,
                   limit_bytes=limit,events=events)
+    if v17:
+        import statistics
+        from hashlib import sha256
+        elapsed=[r["seconds"] for r in times]
+        manifest=subprocess.check_output(["docker","exec",container,"cat","/app/models/v17/SHA256SUMS"])
+        assert manifest==(ML/"models/v17/SHA256SUMS").read_bytes()
+        report.update(median=statistics.median(elapsed),p95=statistics.quantiles(elapsed,n=100,method="inclusive")[94],
+                      manifest=sha256(manifest).hexdigest(),cpus=1)
     print(json.dumps(report))
     if os.getenv("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
             f.write("### Conversion smoke test\n\n```json\n"+json.dumps(report,indent=2)+"\n```\n")
     assert 0<peak<limit==2*1024**3
     assert int(events["oom"])==0 and int(events["oom_kill"])==0
-    assert all(r["under_target"] for r in times),[r for r in times if not r["under_target"]]
+    if v17:
+        assert report["median"]<=3.5 and report["p95"]<=5
+        dest=ML/"training/external_cache/v17/container_peak.json"
+        dest.parent.mkdir(parents=True,exist_ok=True)
+        dest.write_text(json.dumps(report,indent=2))
+    else:
+        assert all(r["under_target"] for r in times),[r for r in times if not r["under_target"]]
 
 
 if __name__=="__main__":
-    check(*sys.argv[1:])
+    check(*sys.argv[1:3],v17="--v17" in sys.argv)
