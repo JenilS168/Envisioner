@@ -33,68 +33,75 @@
   ],
   "cuts": {
     "bed": 0.18,
-    "sofa": 0.38,
-    "armchair": 0.52,
-    "chair": 0.18,
-    "table": 0.28,
+    "sofa": 0.24,
+    "armchair": 0.44,
+    "chair": 0.2,
+    "table": 0.18,
     "coffee_table": 0.54,
-    "wardrobe": 0.42,
-    "kitchen_counter": 0.34,
-    "kitchen_island": 0.58,
+    "wardrobe": 0.44,
+    "kitchen_counter": 0.38,
+    "kitchen_island": 0.42,
     "stove": 0.4,
-    "fridge": 0.38,
+    "fridge": 0.4,
     "sink": 0.38,
-    "toilet": 0.48,
-    "bathtub": 0.28,
+    "toilet": 0.5,
+    "bathtub": 0.26,
     "shower": 0.28,
-    "desk": 0.36,
-    "washer_dryer": 0.28,
+    "desk": 0.5,
+    "washer_dryer": 0.18,
     "swing": 0.58,
     "double": 0.62,
-    "sliding": 0.5,
-    "pocket": 0.3,
-    "bifold": 0.38,
-    "passage": 0.5,
-    "window_single": 0.28,
-    "window_multi": 0.44,
-    "window_bay": 0.32,
-    "straight": 0.32,
+    "sliding": 0.54,
+    "pocket": 0.36,
+    "bifold": 0.48,
+    "passage": 0.48,
+    "window_single": 0.26,
+    "window_multi": 0.4,
+    "window_bay": 0.58,
+    "straight": 0.38,
     "l_shape": 0.32,
     "u_shape": 0.24,
-    "spiral": 0.54
+    "spiral": 0.64
   },
   "structure": {
-    "sha256": "8a581ba16e5f26964eaf5b048348f088be2bf21647fe96ec16619094e56947f6",
+    "sha256": "d77c0f1a96d51b85820bcc61dfee690f631e214295992dc223f206fd60b6d50c",
     "data": "d223f4e30eae1aa695513175b51eecb1b208d2c6600efa0c2f6a739555225524",
-    "weights": "8261ef25dab57b8e6fbcc44d07dddb4c4bb2ca123fd4d5866da0a0bd5aff58b4",
-    "epoch": 30,
+    "weights": "c0492c3a19cadc1755c3a307ca98f7bd43b2c80f2eb55371078b70b9acfcfa58",
+    "epoch": 13,
     "params": 2319997,
     "validation": {
-      "score": 0.7016,
-      "wall_f1": 0.7874,
-      "door_f1": 0.6945,
-      "win_f1": 0.6301,
-      "fix_f1": 0.6667,
+      "joint": 0.6879,
+      "cad_f1": 0.6356,
+      "cad_counts": [
+        150,
+        35,
+        137
+      ],
+      "score": 0.7083,
+      "wall_f1": 0.7688,
+      "door_f1": 0.6879,
+      "win_f1": 0.6256,
+      "fix_f1": 0.7016,
       "fix_counts": [
-        64,
-        30,
-        34
+        67,
+        26,
+        31
       ]
     },
     "errors": [
-      5.4836273193359375e-06,
-      1.52587890625e-05,
-      6.198883056640625e-06,
-      1.33514404296875e-05,
-      7.62939453125e-06,
-      1.811981201171875e-05
+      5.7220458984375e-06,
+      9.059906005859375e-06,
+      6.67572021484375e-06,
+      1.0013580322265625e-05,
+      1.1920928955078125e-05,
+      1.239776611328125e-05
     ],
     "timings_1cpu": {
-      "512": 0.187,
-      "640": 0.282,
-      "1024": 0.687
+      "512": 0.406,
+      "640": 0.625,
+      "1024": 1.687
     },
-    "arch": "FieldsV2_ResSE_stride32"
+    "arch": "FieldsV2_ResSE_stride32_stage2"
   },
   "clean": {
     "source": "ac328e7549a1da10dbbc57ad254d84158e8d9e1c62692210c6a42dbd9d74bdba",
@@ -150,5 +157,5 @@
     "floorplancad_noncommercial_review",
     "resplan_attribution_review"
   ],
-  "metrics": "a36a942b8f6db70d19968f157cabebc5044e9eafcc119f7df2222740acdb90df"
+  "metrics": "12c6c6aec3808aba3e52d3f386c74182c6c467e193d2157f0d09ed56c56fe0ad"
 }
