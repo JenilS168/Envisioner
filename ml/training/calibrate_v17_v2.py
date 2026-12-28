@@ -137,7 +137,7 @@ def eval_cad_val():
     cat = json.loads((CACHE / "v11/catalog-split.json").read_bytes())["validation"]
     gt_counts = Counter()
     matches = defaultdict(list)
-    for row in cat[:60]:
+    for row in cat:
         p = CACHE / row["path"]
         gray = cv2.imread(str(p), cv2.IMREAD_GRAYSCALE)
         if gray is None:
@@ -149,13 +149,13 @@ def eval_cad_val():
         g, rows, scale, _ = fields17.predict(gray)
         gt = defaultdict(list)
         for name, x, y, bw, bh in row["boxes"]:
-            if name not in ("bed", "sofa", "chair", "table"):
+            if name not in CAD_CLASSES:
                 continue
             x1, y1 = max(0.0, float(x)) * iw, max(0.0, float(y)) * ih
             x2, y2 = min(1.0, float(x + bw)) * iw, min(1.0, float(y + bh)) * ih
             if min(x2 - x1, y2 - y1) >= 6.0:
                 gt[name].append(((0.5 * (x1 + x2), 0.5 * (y1 + y2)), (x2 - x1, y2 - y1), 0.0))
-        match_boxes(rows, gt, matches, gt_counts, allowed={"bed", "sofa", "chair", "table"})
+        match_boxes(rows, gt, matches, gt_counts, allowed=set(CAD_CLASSES))
     return gt_counts, matches
 
 
@@ -191,7 +191,7 @@ def main():
     manifest = json.loads((OUT / "manifest.json").read_bytes())
     print("Calibrating on 12 real CubiCasa scan/validation layouts...", flush=True)
     scan_gt, scan_m = eval_scan_val(manifest)
-    print("Calibrating on 60 real FloorPlanCAD validation sheets...", flush=True)
+    print("Calibrating on 120 real FloorPlanCAD validation sheets...", flush=True)
     cad_gt, cad_m = eval_cad_val()
     print("Calibrating on 96 v17 synthetic validation layouts...", flush=True)
     syn_gt, syn_m = eval_v17_val()
@@ -211,6 +211,12 @@ def main():
             cut, st = best_cut(scan_m[k], scan_gt[k], default=0.30, beta=1.0)
             cuts[k] = max(0.16, min(0.65, cut))
             report["scan_val"][k] = st
+        elif k in ("bathtub", "washer_dryer") and cad_gt[k] >= 5:
+            # Use real FloorPlanCAD validation when CubiCasa val has <= 5 examples.
+            cut, st = best_cut(cad_m[k], cad_gt[k], default=0.28, beta=0.95)
+            cuts[k] = max(0.18, min(0.55, cut))
+            report["cad_val"][k] = st
+            _, report["scan_val"][k] = best_cut(scan_m[k], scan_gt[k], default=cuts[k])
         elif k in ("bathtub", "washer_dryer", "shower"):
             # Avoid overfitting threshold on <= 5 val instances; use balanced default.
             cuts[k] = 0.28

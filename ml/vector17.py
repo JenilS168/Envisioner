@@ -180,19 +180,30 @@ def pair_nodes(lines,evidence,junctions):
 
 
 def align(edges):
-    """Constrained least-squares alignment of connected near-axis chains."""
+    """Constrained span-weighted alignment of connected near-axis chains."""
     pairs=[(tuple(s[:2]),tuple(s[2:4])) for s in edges]
     points=sorted({p for e in pairs for p in e})
     result={p:list(p) for p in points}
+    # Measure each vertex's longest incident span so major exterior walls anchor intersections.
     for axis in (0,1):
+        weight={p:0.0 for p in points}
+        for a,b in pairs:
+            span=abs(a[1-axis]-b[1-axis])
+            if abs(a[axis]-b[axis])<=min(7,.13*span):
+                weight[a]=max(weight[a],span)
+                weight[b]=max(weight[b],span)
         groups={p:{p} for p in points}
-        for a,b in sorted(pairs,key=lambda e:abs(e[0][axis]-e[1][axis])):
+        # Anchor long near-axis runs first so short interior stubs cannot bend exterior lines.
+        ordered=sorted(pairs,key=lambda e:(-max(0,abs(e[0][1-axis]-e[1][1-axis])),abs(e[0][axis]-e[1][axis])))
+        for a,b in ordered:
             if groups[a] is groups[b]:continue
-            if abs(a[axis]-b[axis])>min(7,.13*abs(a[1-axis]-b[1-axis])):continue
+            span=abs(a[1-axis]-b[1-axis])
+            if abs(a[axis]-b[axis])>min(7,.13*span):continue
             group=groups[a]|groups[b]
             coords=[v[axis] for v in group]
             if max(coords)-min(coords)>8:continue
-            val=sum(coords)/len(coords)
+            wts=[max(1.0,weight[v]) for v in group]
+            val=sum(c*w for c,w in zip(coords,wts))/sum(wts)
             for p in group:
                 groups[p]=group
                 result[p][axis]=val

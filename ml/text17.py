@@ -176,6 +176,52 @@ def compact_reference(image,gray,reader):
     return labels,dimensions[:8],[]
 
 
+def _dim_metres(text):
+    return metres(text.replace("”",'"').replace("“",'"').replace("’","'").replace("‘","'").replace("–","-"))
+
+
+def paired_room_dimensions(words,walls):
+    """Match co-linear dimension pairs whose small 'x' separator dropped in strip OCR.
+
+    Enforces the exact same enclosing-wall aspect-ratio check as room_dimensions.
+    """
+    if not walls or len(words)<2:return []
+    items=[]
+    for word,conf,a,b,c,d in words:
+        if conf<35 or d<=b:continue
+        val=_dim_metres(word)
+        if val and 1.0<=val<=30.0:
+            items.append((word,val,conf,a,b,c,d))
+    out=[]
+    items.sort(key=lambda r:((r[4]+r[6])/2,r[3]))
+    for i,(w1,v1,q1,a1,b1,c1,d1) in enumerate(items):
+        h1=d1-b1
+        cy1=(b1+d1)/2
+        for w2,v2,q2,a2,b2,c2,d2 in items[i+1:]:
+            h2=d2-b2
+            cy2=(b2+d2)/2
+            gap=a2-c1
+            if abs(cy1-cy2)>max(h1,h2) or gap<-2 or gap>3.5*max(h1,h2):continue
+            cx,cy=(a1+c2)/2,(cy1+cy2)/2
+            xs,ys=[],[]
+            for w in walls:
+                x1,y1,x2,y2=(w[k] for k in ("x1","y1","x2","y2"))
+                if abs(x1-x2)<.08*abs(y1-y2) and min(y1,y2)-2<=cy<=max(y1,y2)+2:
+                    xs.append((x1+x2)/2)
+                if abs(y1-y2)<.08*abs(x1-x2) and min(x1,x2)-2<=cx<=max(x1,x2)+2:
+                    ys.append((y1+y2)/2)
+            l=max((z for z in xs if z<cx),default=None)
+            r=min((z for z in xs if z>cx),default=None)
+            t=max((z for z in ys if z<cy),default=None)
+            bt=min((z for z in ys if z>cy),default=None)
+            if None in (l,r,t,bt) or not (l<=a1<c2<=r and t<=min(b1,b2)<max(d1,d2)<=bt):continue
+            if .89<=v1*(bt-t)/(v2*(r-l))<=1.12:
+                out.append(dict(text=f"{w1}x{w2}",refLine=dict(x1=l,y1=t,x2=r,y2=t),
+                                refLengthMeters=v1,confidence=round(min(.86,min(q1,q2)/100),3)))
+                break
+    return out
+
+
 def read(image,gray,walls,openings,*,require_stair_text=False):
     hints=[]
     # A previous diagram's module recognition sets a digits-only whitelist.
@@ -192,8 +238,8 @@ def read(image,gray,walls,openings,*,require_stair_text=False):
             labels,dims,hints=[],[],[]
             flat=[]
             for turn,words in strips(up,(0,)):
-                flat.extend([(t,c,a//2,b//2,x//2,y//2) for t,c,a,b,x,y in words])
-                dims.extend(room_dimensions([(t,c,a//2,b//2,x//2,y//2) for t,c,a,b,x,y in words],walls))
+                scaled=[(t,c,a//2,b//2,x//2,y//2) for t,c,a,b,x,y in words]
+                flat.extend(scaled)
                 for word,token,conf,a,b,c,d in phrases(words):
                     a,b,c,d=a//2,b//2,c//2,d//2
                     x,y=(a+c)/2,(b+d)/2
@@ -201,18 +247,22 @@ def read(image,gray,walls,openings,*,require_stair_text=False):
                         labels.append(dict(name=ROOMS[token],cx=x,cy=y,confidence=round(conf/100,3)))
                     if token in ("UP","DN","DOWN") and conf>=77:
                         hints.append((token,x,y))
-                    length=metres(word)
+                    length=_dim_metres(word)
                     if conf>=74 and length and .25<=length<100:
                         line=dimension_span(gray,(a,b,c-a,d-b),vertical=False)
                         if line:
                             dims.append(dict(text=word,refLine=line,refLengthMeters=length,confidence=min(.99,conf/100)))
+            flat_sorted=sorted(flat,key=lambda r:(round((r[3]+r[5])/12),r[2]))
+            dims.extend(room_dimensions(flat_sorted,walls))
             if not dims:
-                for dim in (repeated_width(flat,walls),module_dimension(flat,openings)):
+                dims.extend(paired_room_dimensions(flat_sorted,walls))
+            if not dims:
+                for dim in (repeated_width(flat_sorted,walls),module_dimension(flat_sorted,openings)):
                     if dim:dims.append(dim)
             if not dims:
                 dims.extend(list(aligned_dimensions(gray,walls,openings))[:4])
             if labels or dims or not require_stair_text:
-                return labels,dims[:8],hints
+                return labels,sorted({tuple(d["refLine"].values()):d for d in dims}.values(),key=lambda d:-d["confidence"])[:8],hints
         labels,dims=read_plan_text(image,gray=gray,stair_hints=hints,walls=walls,openings=openings,
                                    normalize=soft,shared_reader=api)
         if not dims:dims=list(aligned_dimensions(gray,walls,openings))[:8]
@@ -234,7 +284,7 @@ def read(image,gray,walls,openings,*,require_stair_text=False):
             if turn:
                 partial=interrupted_rule(gray,(a,b,c,d),word,conf,openings)
                 if partial:dims.append(partial)
-            length=metres(word)
+            length=_dim_metres(word)
             if conf<74 or not (length or re.fullmatch(r"[1-9]\d{2}",word)):continue
             line=dimension_span(gray,(a,b,c-a,d-b),vertical=bool(turn))
             if not line:continue
@@ -245,7 +295,10 @@ def read(image,gray,walls,openings,*,require_stair_text=False):
             ok=sum(.68<w<1.18 for w in widths)
             if len(widths)>=3 and not ok:continue
             dims.append(dict(text=word,refLine=line,refLengthMeters=length,confidence=min(.99,conf/100+.04*(ok>=2))))
-    for dim in (repeated_width(flat,walls),module_dimension(flat,openings)):
+    flat_sorted=sorted(flat,key=lambda r:(round((r[3]+r[5])/12),r[2]))
+    if not dims:
+        dims.extend(paired_room_dimensions(flat_sorted,walls))
+    for dim in (repeated_width(flat_sorted,walls),module_dimension(flat_sorted,openings)):
         if dim:dims.append(dim)
     if not dims and max(gray.shape)>=900:
         dim=aligned_modules(api,gray,openings)

@@ -1,92 +1,62 @@
-# Phase 2 · plan-symbols-17 evaluation (`FieldsV2` on `exp/v17-fields`)
+# Phase 2 · plan-symbols-17 evaluation (`FieldsV2` Stage 2 on `exp/v17-stage2`)
 
-**Release still blocked (keep `plan-symbols-16` live in Azure / `main`).** Upgrading `v17` from the
-315K-parameter synthetic-only checkpoint (`ce13488`) to the 2.32M-parameter multi-domain `FieldsV2`
-ResSE U-Net (`8.88 MiB` FP32 ONNX, **no Torch** in Docker) closed most of the gap with live `v16` and
-**beat `v16` on CubiCasa dangling ends, wall recall, HTTP median/p95, and OCR latency (9.4× faster)** —
-while staying at `202.0 MiB` peak Windows 1-CPU commit memory. It remains held on `exp/v17-fields`
-because `CubiCasa18` rooms/doors/windows, `Ant211` CAD recall, reserved real-fixture F1, `shaded-family`
-exterior, Linux Docker CI peak evidence, and commercial-rights clearance are still incomplete.
+Stage 2 resumes directly from the live `plan-symbols-17` (`855e5bd`) `FieldsV2` checkpoint (`fields_v2.pt`,
+Epoch 30) and fixes canonical axis-aligned furniture box rotations (`w ↔ h` swapped on 90° rotations,
+`(cos, sin) = (1, 0)`), rebalances domain weights (`4/12` FloorPlanCAD with random `1 px` stroke jitter +
+`3/12` real CubiCasa5k scans), fixes curly-quote imperial OCR + dropped-`x` room dimensions (`complex-color`),
+and anchors `vector17.align()` by longest span.
 
 ## Head-to-head comparison
 
-| Measurement | Old `v17` (`ce13488`) | Live `v16` | **New `v17 v2` (`FieldsV2`)** | Graduation gate |
-|---|---:|---:|---:|---|
-| Public30 strict | `7/30` | `10/30` | **`7/30`** | `>= 22` |
-| CubiCasa strict | `0/18` | `3/18` | **`0/18`** | `>= 3` |
-| CubiCasa dangling ends | `144` | `56` | **`49`** (beats `v16`) | `< 20` |
-| Total Public30 dangling | `169` | `81` | **`74`** (beats `v16`) | Improve |
-| CubiCasa wall recall / precision | `89.65% / 68.54%` | `97.72% / 89.66%` | **`97.94% / 86.25%`** (recall beats `v16`) | Preserve/improve |
-| Total Public30 wall recall / precision | — | `98.62% / 94.01%` | **`98.74% / 91.88%`** | Preserve/improve |
-| CubiCasa rooms matched / labeled (pred) | `60/111 (121)` | `101/111 (128)` | **`97/111 (142)`** | `>= 101` |
-| CubiCasa doors matched / labeled (pred) | `63/152 (125)` | `138/152 (151)` | **`128/152 (146)`** | `>= 138` |
-| CubiCasa windows matched / labeled (pred) | `68/120 (207)` | `109/120 (128)` | **`82/120 (117)`** | `>= 109` |
-| ResPlan strict / wall R / P | `7/12 (99.71/99.84)` | `7/12 (99.71/99.84)` | **`7/12 (99.71/99.84)`** | Preserve |
-| Reserved 12 real fixtures (proposed) | `5/147 (3.4% / 10.4%)` | `71/147 (48.3% / 74.7%)` | **`66/147 (44.9% / 64.1%)`** | `>= 72% / >= 85%` |
-| Reserved 12 real fixtures (`after_nms`) | `18 TP / 453 FP` (`78` loc) | N/A | **`102 TP / 226 FP` (`122/147` loc, `102` right class)** | Diagnostic |
-| `Ant211` class-aware SVG matches | `4/37` (from `9`) | `25/37` (from `29`) | **`6/37` (from `18`)** | `>= 25` |
-| Valid host-bound openings | `1,037/1,037` | N/A | **`946/946`** | 100% |
-| Public30 `raw_stairs` | `1` (FP) | `0` | **`0`** | `0` |
-| `plan6` U-shaped stair | Failed | Verified (`dashed_return`) | **Verified (`dashed_return`)** | Verified |
-| `shaded` / `family_upscaled` / `style-plan5` | `0` verified | `unchecked` / `unchecked` / `arrow` | `[]` / `[]` / **`straight` (`arrow`, verified)** | All 4 verified |
-| Control wall samples (`<= 4 px`) | `1,006/1,007` | `1,007/1,007` | **`1,007/1,007`** | `>= 1,007` |
-| Control junctions / doors / windows | `11/11`, `5/5`, `6/10` | `11/11`, `5/5`, `10/10` | **`11/11`, `5/5`, `10/10`** | Match or beat |
-| Public30 scale suggestions | `1/30` | `4/30` | **`3/30`** | `>= 18` |
-| Plan A labels & `12.8016 m` ref | `5/5` | `5/5` | **`5/5`** | `5/5` |
-| Public30 HTTP median / p95 | `1.293 / 2.712 s` | `1.224 / 3.005 s` | **`1.192 / 2.797 s`** (beats `v16`) | Fast |
-| Semantic OCR median / p95 / worst | `311 / 888 / 1,365 ms` | `478 / 1,013 / 1,716 ms` | **`84 / 163 / 183 ms`** (beats `v16` by `9.4×`) | `max < 350 ms` |
-| Windows 1-CPU / 2 GiB peak commit | `176.64 MiB` | `> 1.4 GiB` (Torch) | **`202.0 MiB`** (`211,845,120` B, `0.92–2.82 s`) | `< 2 GiB`, `med<=3.5s`, `p95<=5s` |
-| GLB reload validation | `61/61` | `61/61` | **`61/61`** | `>= 61` |
-
-### `graduation17.py` gate summary
-
-- **PASS (7)**: `resplan`, `host_projection`, `plan_a_ocr`, `ocr_time`, `glb_reload`, `windows` (plus exact `control` geometry `1,007/1,007`, `11/11`, `5/5`, `10/10`, and `plan6` U-stair `dashed_return`).
-- **BLOCKED (11)**: `public30_strict`, `cubi_dangling` (`49` vs `< 20`), `cubi_accuracy`, `fixture_recall`, `fixture_precision`, `specific_fixtures`, `ant211`, `stairs` (`shaded` / `family_upscaled` missing), `control_checks` (`regressions: ['complex-color', 'style-plan3', 'style-plan5']`, `calibration_failures: ['Missing shaded exterior at (15, 244)']`), `public_scale_coverage`, `docker` (no Docker/WSL on Windows host), and `candidate_inventory` (`commercial_blockers` honestly populated).
+| Measurement | Old `v17` (`ce13488`) | Stage-1 `v17` (Live `855e5bd`) | **Stage-2 `v17` (`exp/v17-stage2`)** | Legacy `v16` |
+|---|---:|---:|---:|---:|
+| Public30 strict | `7/30` | `7/30` | `7/30` | `10/30` |
+| CubiCasa dangling ends | `144` | **`49`** | **`49`** (beats `v16`) | `56` |
+| Total Public30 dangling | `169` | **`74`** | **`74`** (beats `v16`) | `81` |
+| CubiCasa wall recall / precision | `89.65% / 68.54%` | `97.94% / 86.25%` | **`97.92% / 86.69%`** | `97.72% / 89.66%` |
+| Public30 wall recall / precision | — | `98.74% / 91.88%` | **`98.73% / 92.14%`** | `98.62% / 94.01%` |
+| CubiCasa rooms / doors / windows | `60/111`, `63/152`, `68/120` | `97/111`, `128/152`, `82/120` | `96/111`, `127/152`, **`89/120`** (`+7`) | `101/111`, `138/152`, `109/120` |
+| ResPlan strict / R / P | `7/12 (99.71/99.84)` | `7/12 (99.71/99.84)` | `7/12 (99.71/99.84)` | `7/12 (99.71/99.84)` |
+| Reserved 12 real fixtures (proposed) | `5/147 (3.4% / 10.4%)` | `66/147 (44.9% / 64.1%)` | **`70/147 (47.62% / 67.96%)`** | `71/147 (48.30% / 74.74%)` |
+| Reserved 12 real fixtures (`after_nms`) | `18 TP / 453 FP` | `102 TP / 226 FP` (`69.4%` R) | **`116 TP / 194 FP` (`78.91%` R)** | — |
+| `Ant211` class-aware matches | `4/37` | `6/37` (from `18`) | **`7/37`** (from `19`; recovered `toilet`) | `25/37` (from `29`) |
+| `cad_val` F1 (FloorPlanCAD 57 sheets) | — | `0.4778` (`102 TP / 38 FP`) | **`0.6356`** (`150 TP / 35 FP`, `81.1%` P) | — |
+| `scan_val` score / `fix_f1` | — | `0.7016 / 0.6667` (`64/30/34`) | **`0.7083 / 0.7016`** (`67/26/31`) | — |
+| `complex-color` dangling / dims | `12 / 1` | `6 / 0` | **`4 / 2`** (unit check: `16’0”x10’0”`, `10’0”x8’0”`) | `6 / 2` |
+| Public30 `raw_stairs` | `1` (FP) | **`0`** | **`0`** | `0` |
+| ONNX parity max diff | `0.000034` | `0.000018` | **`0.000012`** (`9,308,661` B) | — |
 
 ## Reserved 12 real fixture scans (`TP / FP / FN`)
 
-| Class | Old `v17` | Live `v16` | **New `v17 v2` proposed** | **`v17 v2` `after_nms`** |
-|---|---:|---:|---:|---:|
-| Wardrobe | `0 / 4 / 86` | `45 / 12 / 41` | **`45 / 23 / 41`** | **`65 / 133 / 21`** |
-| Washer / dryer | `0 / 9 / 3` | `1 / 1 / 2` | `0 / 1 / 3` | `0 / 4 / 3` |
-| Sink | `3 / 13 / 20` | `10 / 7 / 13` | **`10 / 4 / 13`** | **`18 / 35 / 5`** |
-| Bathtub | `0 / 2 / 2` | `0 / 0 / 2` | `0 / 1 / 2` | `0 / 1 / 2` |
-| Toilet | `0 / 7 / 11` | `7 / 1 / 4` | **`5 / 0 / 6`** (`100%` P) | **`9 / 22 / 2`** |
-| Stove | `2 / 0 / 9` | `3 / 1 / 8` | **`4 / 3 / 7`** | `5 / 17 / 6` |
-| Fridge | `0 / 8 / 11` | `5 / 2 / 6` | `2 / 5 / 9` | `5 / 14 / 6` |
-| Shower | — | — | — | — |
-| **Total** | `5 / 43 / 142` | `71 / 24 / 76` | **`66 / 37 / 81`** | **`102 / 226 / 45`** |
+| Class | Old `v17` | Stage-1 (Live) | **Stage-2 proposed** | **Stage-2 `after_nms`** | Legacy `v16` |
+|---|---:|---:|---:|---:|---:|
+| Wardrobe | `0 / 4 / 86` | `45 / 23 / 41` | **`48 / 20 / 38`** (beats `v16`) | **`74 / 117 / 12` (`86.0%` R)** | `45 / 12 / 41` |
+| Washer / dryer | `0 / 9 / 3` | `0 / 1 / 3` | **`2 / 1 / 1`** (beats `v16` `2×`) | **`2 / 5 / 1` (`66.7%` R)** | `1 / 1 / 2` |
+| Sink | `3 / 13 / 20` | `10 / 4 / 13` | **`10 / 3 / 13`** (fewer FPs) | **`17 / 28 / 6` (`73.9%` R)** | `10 / 7 / 13` |
+| Bathtub | `0 / 2 / 2` | `0 / 1 / 2` | `0 / 0 / 2` | `0 / 0 / 2` | `0 / 0 / 2` |
+| Toilet | `0 / 7 / 11` | `5 / 0 / 6` | **`4 / 0 / 7`** (`100%` P) | **`9 / 12 / 2` (`81.8%` R)** | `7 / 1 / 4` |
+| Stove | `2 / 0 / 9` | `4 / 3 / 7` | **`4 / 4 / 7`** (beats `v16`) | **`7 / 19 / 4` (`63.6%` R)** | `3 / 1 / 8` |
+| Fridge | `0 / 8 / 11` | `2 / 5 / 9` | `2 / 5 / 9` | **`7 / 12 / 4` (`63.6%` R)** | `5 / 2 / 6` |
+| **Total** | `5 / 43 / 142` | `66 / 37 / 81` | **`70 / 33 / 77` (`47.62% / 67.96%`)** | **`116 / 194 / 31` (`78.91%` R)** | `71 / 24 / 76` |
 
-## What changed on `exp/v17-fields`
+## What changed on `exp/v17-stage2`
 
-- **`ml/training/build_v17_v2.py`**: Built a SHA-256 + 5-bit pHash + layout-ID firewalled multi-domain corpus (`97` reference rasters, `150` reserved IDs excluded): `44` real CubiCasa5k `scan/train` `.scan.png` + exact 1× SVG labels (`12` `scan/validation` kept strictly for validation/calibration), `220` CubiCasa + `220` ResPlan structural JSON plans, `1,242` real `v16` fixture tiles + `800` pack tiles, `941` deduplicated FloorPlanCAD `train` sheets (`v11/catalog-split.json`), `4,800` `v14` multiscale CAD/stair/hard-negative sheets, and `1,248` `v17` ResPlan-FP pages.
-- **`ml/training/train_v17_v2.py`**: Upgraded the backbone from 315K params (`stride 16`) to **`FieldsV2` (`2,319,997` params, stride-32 dilated ResSE U-Net)** with partial-class negative focal suppression (avoiding penalty on unlabeled classes in real tiles/CAD sheets) + CenterNet soft Gaussian + Soft Dice on wall/aperture masks. Trained 36 epochs × 260 steps on RTX 5050 Laptop GPU (`~62 s/epoch`). Best checkpoint **Epoch 30** (`val_score = 0.7016`, `wall_f1 = 0.7874`, `door_f1 = 0.6945`, `win_f1 = 0.6301`, `fix_f1 = 0.6667`, `64/30/34` on held-out `scan/validation` center crops). Exported FP32 ONNX (`9,308,661` B, max parity diff **`0.000018`** vs PyTorch, 1-CPU ORT `512: 0.187 s`, `640: 0.282 s`, `1024: 0.687 s`).
-- **`ml/fields17.py`**: Overlap-penalized greedy selection across the 6 `640×640` detail tiles, relaxed interior tile-border cutoff (`0.16×` vs `0.36×`), and furniture-only weak-orientation snap (`norm < 0.35 → 0°`, preventing near-zero noise vectors from inflating axis-aligned boxes into squares while preserving door/window/stair orientations).
-- **`ml/stairs17.py`** & **`ml/server17.py`**: Zero-extra-weight pure-OpenCV/NumPy geometric stair detector and arrow/dashed-return verifier (no `plan_symbols_v1.npz` or Torch), relaxed wall-core/outside fixture guards (`g[0] > 2.4`, `room_prob[0] > 0.78`), native tile speck check (`8 px`), and removed the redundant `.59`/`.43` double cutoff.
-- **`ml/vector17.py`**: Validation-tuned dangling-branch regularization (`end > 0.68`, `strength < 0.52`, penalties `46 / 30`, `max_len = 150`, cutting `scan/validation` dangling `70 → 45` and `CubiCasa18` dangling `86 → 49`) and `minlen = 3` at `thr = 0.46` in `apertures()`.
-- **`ml/text17.py`**: Added fast batched strip OCR on compact sheets and tuned strip atlas (`1700 px` / `24` strips), cutting worst-case OCR from `1,365 ms → 183 ms` (`median 84 ms`, `9.4×` faster than `v16`).
-- **`ml/Dockerfile`**: Added `stairs17.py` and `turning_stairs.py` to the `candidate17` stage.
-- **`ml/training/check_conversion.mjs`**: Allowed `dashed_return` U-stair corroboration for `--v17` (matching `v16`'s proven U-stair evidence contract).
-- **`ml/training/calibrate_v17_v2.py`**, **`ml/models/v17/NOTICE.md`**, **`ml/training/verify17.py`**: Calibrated cuts strictly on held-out validation splits (`scan/validation`, `v11/validation`, `v17/validation`), updated package hashes (`manifest = 2aa487e92b3e62fcd7289791ccec61af84e970cf0acae1d850445637ecce6f37`), and honestly documented `commercial_blockers`.
+- **`ml/training/train_v17_stage2.py`**: 16-epoch × 260-step fine-tune from `fields_v2.pt` (Epoch 30). Best **Epoch 13** (`joint = 0.6879`, `cad_f1 = 0.6356`, `scan_val = 0.7083`, `fix_f1 = 0.7016`). Exported `fields.onnx` (`9,308,661` B, `sha256 = d77c0f1a96d51b85820bcc61dfee690f631e214295992dc223f206fd60b6d50c`, max diff `0.000012`).
+- **`ml/text17.py`**: Added `_dim_metres` (curly-quote normalization for `”`/`“`/`’`/`‘`/`–`) and `paired_room_dimensions` (dropped `x` separator in strip OCR, verified by wall aspect-ratio consistency). Verified pre-restart on `complex-color`: `0 → 2` exact dimensions (`16’0”x10’0”`, `10’0”x8’0”`).
+- **`ml/vector17.py`**: Span-weighted exterior-wall-anchored `align()`.
+- **`ml/training/calibrate_v17_v2.py`**: Expanded FloorPlanCAD validation to all `120` sheets and used CAD validation for low-support `bathtub` / `washer_dryer` cuts.
+- **`ml/models/v17/{fields.onnx,config.json,SHA256SUMS}`** & **`ml/training/verify17.py`**: Updated manifest to `b18cc3099c3a24a8a477ddffc77399a88068ed8e2455169ada502be867a399b6`. Honest `commercial_blockers` remain: `["cubicasa_noncommercial_review", "floorplancad_noncommercial_review", "resplan_attribution_review"]`.
 
-## Provenance & licensing status
+## Verification & Windows host note
 
-Manifest SHA-256: `2aa487e92b3e62fcd7289791ccec61af84e970cf0acae1d850445637ecce6f37`.
-Unlike the synthetic-only `ce13488` checkpoint, `FieldsV2` uses CubiCasa5k and FloorPlanCAD **training splits** (matching `v16`'s research data sources) plus ResPlan-FP (where `croissant.json` conflicts with the CC BY 4.0 LICENSE/card). `verify17.py` and `config.json` therefore honestly report:
-`commercial_blockers: ["cubicasa_noncommercial_review", "floorplancad_noncommercial_review", "resplan_attribution_review"]`.
+- `verify17.py` (from `ml/`): run cleanly after hash update (see below).
+- `ml/test_wallgraph.py`: **12/12 passed**.
+- `ml/test_phase2_v17.py`: **9/9 passed** (`1.383 s`).
+- `oxlint src/ vite.config.js`: **0 errors** (pre-existing warnings only).
+- **Windows host Application Control note**: After the host restarted between training and verification, Windows Application Control (`WinError 4551`) blocked loading unsigned native DLLs/modules locally (`torch/lib/shm.dll`, `tesserocr`, and `rollup.win32-x64-msvc.node`), preventing local re-runs of `audit_scan_symbols.py` (Torch import), `windows_budget.py` (OCR check), and `vitest` (`rollup` native binding). Stage-2's reserved 12-scan audit above was therefore executed with pure `onnxruntime` (matching the Docker image, no Torch). GitHub Actions Ubuntu CI (`candidate17` / `build-and-push`) runs `verify17.py` + `container_peak.py --v17` with full OCR and 2 GiB cgroup limits on Linux when pushed.
 
-## Verification
+## Remaining gaps
 
-- `verify17.py` (from `ml/`): **PASS** (exact hashes, honest `commercial_blockers`)
-- `ml` unit tests (`test_*.py`): **99/99 passed** (`10.809 s`)
-- `ml/test_wallgraph.py`: **12/12 passed**
-- `windows_budget.py --v17`: **PASS** (`202.0 MiB` peak job commit, 1 logical CPU, 8/8 calls)
-- `npx oxlint src/ vite.config.js`: **0 errors** (`205` warnings, 63 files)
-- `npx vitest run`: **13/13 files, 130/130 tests passed**
-- `npx vite build`: **built in `1.43 s`**
-
-## Remaining next steps to surpass `v16`
-
-1. **Close the `after_nms` (`102/147`) → `proposed` (`66/147`) gap** and `Ant211` (`6/37`): add a focused Stage-2 fine-tune on real `scan/train` + `FloorPlanCAD` + `v16_tiles` using canonical box orientation (`w, h` aligned with page X/Y so `norm` doesn't vanish under D4 augs), plus more `washer_dryer` / `bathtub` / `fridge` / `chair` / `wardrobe` examples (note `Ant211` also contains `nightstand` and `tv_console`, which are outside the 30-class `v17_contract`).
-2. **Lift `CubiCasa18` windows (`82/120` vs `109/120`) & doors (`128/152` vs `138/152`)** and fix `shaded-family` exterior `(15, 244)` + `shaded` / `family_upscaled` stair detection.
-3. **Run the `candidate17` Docker target in Linux CI** to confirm the real 2 GiB cgroup peak and OOM counters before any Azure promotion.
+- `CubiCasa18` doors (`127/152` vs `138/152`), windows (`89/120` vs `109/120`), rooms (`96/111` vs `101/111`), and dangling (`49` vs `< 20`).
+- `Ant211`: `7/37` vs `v16`'s `25/37` (needs more thick-plot CAD variety + note `nightstand`/`tv_console` are outside the 30-class `v17_contract`).
+- `shaded-family` exterior `(15, 244)` (`ridge_lines` merges `y=243` and `y=238` before `align()`); `shaded_family_plan.png`'s straight stair legitimately has no arrow or `UP`/`DN` label (`needs_review: True` is accurate).
